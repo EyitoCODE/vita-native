@@ -1,0 +1,22 @@
+<resources>
+    <style name="VitaNative" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#7AC1AB</item>
+        <item name="android:colorBackground">#0A1820</item>
+        <item name="android:windowBackground">#0A1820</item>
+        <item name="android:textColorPrimary">#EFF2F0</item>
+        <item name="android:textColorSecondary">#B3C2C4</item>
+        <item name="android:colorControlHighlight">#2C675B</item>
+        <item name="android:colorButtonNormal">#1B3033</item>
+        <item name="android:alertDialogTheme">@style/VitaNativeDialog</item>
+    </style>
+    <style name="VitaNativeDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#7AC1AB</item>
+        <item name="android:colorBackground">#1B3033</item>
+        <item name="android:windowBackground">@drawable/dialog_background</item>
+        <item name="android:textColorPrimary">#EFF2F0</item>
+        <item name="android:textColorSecondary">#B3C2C4</item>
+        <item name="android:colorButtonNormal">#2C675B</item>
+    </style>
+</resources>

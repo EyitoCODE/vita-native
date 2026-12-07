@@ -636,12 +636,32 @@ public final class LibraryActivity extends Activity {
 
     private void driverSettings(LinearLayout page, Game game) {
         String uri = driverUri(game);
-        heading(page, uri.isEmpty() ? "System GPU driver" : "Custom GPU driver selected", 23, TEXT);
+        GpuDrivers drivers = new GpuDrivers(this);
+        heading(page, drivers.label(uri), 23, TEXT);
+        action(page, "Select GPU driver", false, () -> {
+            List<GpuDrivers.Driver> available = drivers.all();
+            String[] labels = new String[available.size() + 1];
+            labels[0] = "System GPU driver";
+            int checked = 0;
+            for (int i = 0; i < available.size(); i++) {
+                labels[i + 1] = available.get(i).label();
+                if (available.get(i).uri().equals(uri)) checked = i + 1;
+            }
+            new AlertDialog.Builder(this).setTitle("Select GPU driver")
+                    .setSingleChoiceItems(labels, checked, (dialog, index) -> {
+                        preferences.edit().putString(key(game, "driver_uri"), index == 0 ? "" : available.get(index - 1).uri()).apply();
+                        dialog.dismiss();
+                        showPage(false);
+                    }).setNegativeButton("Cancel", null).show();
+        });
         heading(page, "Driver changes apply on the next game start. Incompatible drivers fall back to the system driver.", 15, SUBTLE);
         action(page, "Import GPU driver ZIP", false, () -> {
             driverScope = key(game, "driver_uri");
             Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/zip")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    .putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(
+                            "content://com.android.externalstorage.documents/document/1214-13D1%3ADownload"))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try { startActivityForResult(picker, IMPORT_DRIVER); }
             catch (ActivityNotFoundException error) { status.setText("No Android file picker is available."); }
@@ -1112,14 +1132,34 @@ public final class LibraryActivity extends Activity {
         if (request == IMPORT_DRIVER) {
             String scope = driverScope;
             driverScope = null;
-            if (scope != null && result == RESULT_OK && data != null && data.getData() != null) {
-                try {
-                    getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    preferences.edit().putString(scope, data.getData().toString()).apply();
-                    showPage(false);
-                } catch (SecurityException error) {
-                    status.setText("Could not keep access to the selected driver.");
-                }
+            if (scope != null && result == RESULT_OK && data != null) {
+                java.util.ArrayList<Uri> imports = new java.util.ArrayList<>();
+                if (data.getClipData() != null) {
+                    for (int i = 0; i < data.getClipData().getItemCount(); i++) imports.add(data.getClipData().getItemAt(i).getUri());
+                } else if (data.getData() != null) imports.add(data.getData());
+                SharedPreferences importingProfile = preferences;
+                status.setText("Reading driver packages…");
+                new Thread(() -> {
+                    GpuDrivers drivers = new GpuDrivers(this);
+                    int added = 0;
+                    for (Uri uri : imports) {
+                        try {
+                            GpuDrivers.Driver driver = drivers.inspect(uri);
+                            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            drivers.add(driver);
+                            if (imports.size() == 1) importingProfile.edit().putString(scope, uri.toString()).apply();
+                            added++;
+                        } catch (Exception ignored) {
+                            // Report rejected packages in the import result.
+                        }
+                    }
+                    final int count = added;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        showPage(false);
+                        status.setText(count + " drivers added" + (count < imports.size() ? " · " + (imports.size() - count) + " rejected" : ""));
+                    });
+                }, "driver-library-import").start();
             }
             return;
         }

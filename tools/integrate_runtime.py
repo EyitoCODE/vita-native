@@ -187,6 +187,8 @@ def main():
         start = a.index("    private boolean vitaEdge;")
         activity.write_text(a[:start] + SIDEBAR + "\n}\n")
         print("Vita Native runtime integration already installed.")
+        subprocess.run([sys.executable, str(Path(__file__).with_name("theme_runtime.py")),
+                        str(args.exporter)], check=True)
         return
     s = replace_once(s, "        startActivity(game);", '''        if (getIntent().hasExtra("dev.vitanative.graphics.v1")) {
             game.removeExtra(DriverStore.EXTRA_DRIVER);
@@ -214,6 +216,8 @@ def main():
     activity.write_text(a)
     pipeline.write_text(p)
     print("Integrated Vita Native runtime controls, drivers, and sidebar.")
+    subprocess.run([sys.executable, str(Path(__file__).with_name("theme_runtime.py")),
+                    str(args.exporter)], check=True)
 
 
 if __name__ == "__main__":

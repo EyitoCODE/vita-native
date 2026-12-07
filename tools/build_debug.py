@@ -53,7 +53,9 @@ def build(jdk, platform, tools):
         manifest_path = tmp / "AndroidManifest.xml"
         manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
         unsigned = tmp / "unsigned.apk"
-        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-o", unsigned)
+        compiled = tmp / "resources.zip"
+        run(aapt, "compile", "--dir", APP / "res", "-o", compiled)
+        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-o", unsigned, compiled)
         sources = sorted((APP / "java").rglob("*.java"))
         run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
             "-d", classes, *sources)

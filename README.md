@@ -126,7 +126,10 @@ the native APK to enable driver selection, touch controls and the game sidebar.
 This includes the graphics integration. Exported packages need the same signing
 key and package ID for an in-place update.
 
-Choose a driver ZIP under **Graphics → Driver**. Vita Native grants the game read
+Import one or several ZIPs under **Graphics → Driver**, then use **Select GPU driver**
+to switch between the named packages or the system driver. Imports are stored as
+links with persistent access. Keep the original ZIPs in their selected folders.
+The RP6 picker starts in the SD card Download folder. Vita Native grants the game read
 access on launch. The native build validates and installs it with nativ-SP's
 DriverStore and AdrenoTools integration. An unavailable or incompatible custom
 driver uses the system driver with a message. Driver selection and touch controls
@@ -141,3 +144,7 @@ controller Guide button to open the Vita Native sidebar. It offers Resume,
 Game settings, FPS overlay, and Exit to library. Game settings opens the existing
 native runtime editor for button mapping, touch layout, graphics and audio.
 The gameplay continues while the Android sidebar is open.
+
+The launcher, prompts, sidebar, and native settings editor share the Vita Native
+teal palette. The runtime integration script applies the theme when preparing an
+exporter. Android's file picker follows the device's system theme.
