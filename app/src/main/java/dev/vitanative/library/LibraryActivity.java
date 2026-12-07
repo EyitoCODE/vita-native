@@ -1,29 +1,39 @@
 package dev.vitanative.library;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ActivityOptions;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.StateListDrawable;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.StatFs;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.text.InputFilter;
 import android.text.format.Formatter;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -32,12 +42,14 @@ import android.widget.TextView;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 public final class LibraryActivity extends Activity {
     private static final String PLAY = "dev.vitanative.library.PLAY";
     private static final String TITLE_ID = "title_id";
     private static final int EXPORT = 1;
     private static final int EXPORT_FOLDER = 2;
+    private static final int IMPORT_USER = 3;
     private static final int TEXT = Color.rgb(239, 242, 240);
     private static final int SUBTLE = Color.rgb(179, 194, 196);
     private static final int SURFACE = Color.rgb(27, 48, 51);
@@ -47,6 +59,9 @@ public final class LibraryActivity extends Activity {
     private static final String PROJECT = "https://github.com/EyitoCODE/vita-native";
     private static final String[] SHORTCUT_CHOICES = {"Ask each time", "Export .psvita", "Pin Android shortcut"};
     private static final String[] LAUNCH_CHOICES = {"Open immediately", "Confirm before opening"};
+    private static final String[] DISPLAY_CHOICES = {"Android default", "Prefer a secondary display"};
+    private static final String SHOULDER_NAV = "shoulder_navigation";
+    private static final String STARTUP = "startup";
     private enum Tab {
         LIBRARY("Library"), BUILDS("Builds"), STORAGE("Storage"), SETTINGS("Settings");
 
@@ -57,12 +72,28 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    private enum Section {
+        LIBRARY("Library"), CONSOLE("Console"), GRAPHICS("Graphics"), CONTROLS("Controls"),
+        SCREENS("Screens"), USERS("Users"), APP("App"), HELP("Help"), DEVELOPER("Developer"),
+        ABOUT("About");
+
+        final String label;
+
+        Section(String label) {
+            this.label = label;
+        }
+    }
+
     private Tab active = Tab.LIBRARY;
+    private Section section = Section.LIBRARY;
+    private Button sectionButton;
+    private UserProfiles profiles;
     private SharedPreferences preferences;
     private Game selected = Game.SUPPORTED.get(0);
     private Game exporting;
     private Game editingGame;
     private String folderScope;
+    private Uri pendingVita3kUser;
     private TextView title;
     private TextView details;
     private Button playButton;
@@ -70,22 +101,30 @@ public final class LibraryActivity extends Activity {
     private TextView buildState;
     private Button buildPlay;
     private TextView availableSpace;
+    private TextView connectedDisplay;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        preferences = getSharedPreferences("library", MODE_PRIVATE);
+        profiles = new UserProfiles(this);
+        preferences = profiles.settings();
+        if (effectiveChoice(null, STARTUP) == 1) {
+            active = Tab.valueOf(preferences.getString("last_tab", Tab.LIBRARY.name()));
+        }
         if (state != null) {
             String savedTab = state.getString("tab");
             if (savedTab != null) active = Tab.valueOf(savedTab);
+            section = Section.valueOf(state.getString("section", Section.LIBRARY.name()));
             Game restored = Game.find(state.getString("selected"));
             if (restored != null) selected = restored;
             exporting = Game.find(state.getString("exporting"));
             editingGame = Game.find(state.getString("editing_game"));
             folderScope = state.getString("folder_scope");
+            pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
         }
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         showPage(false);
+        if (pendingVita3kUser != null) addProfile(pendingVita3kUser);
         handleLaunch(getIntent());
     }
 
@@ -103,22 +142,26 @@ public final class LibraryActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("selected", selected.titleId());
         state.putString("tab", active.name());
+        state.putString("section", section.name());
         if (exporting != null) state.putString("exporting", exporting.titleId());
         if (editingGame != null) state.putString("editing_game", editingGame.titleId());
         if (folderScope != null) state.putString("folder_scope", folderScope);
+        if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
         super.onSaveInstanceState(state);
     }
 
     private void showPage(boolean focusTab) {
-        title = details = buildState = availableSpace = null;
+        title = details = buildState = availableSpace = connectedDisplay = null;
         playButton = buildPlay = null;
+        sectionButton = null;
         ScrollView viewport = new ScrollView(this);
         viewport.setFillViewport(true);
         viewport.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{BACKGROUND, Color.rgb(21, 50, 53), Color.rgb(11, 32, 39)}));
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(32), dp(24), dp(32), dp(24));
+        int sidePadding = getResources().getConfiguration().screenWidthDp < 480 ? dp(12) : dp(32);
+        page.setPadding(sidePadding, dp(24), sidePadding, dp(24));
         viewport.addView(page);
 
         heading(page, "Vita Native", 20, TEXT);
@@ -159,6 +202,7 @@ public final class LibraryActivity extends Activity {
         if (tab == active) return;
         editingGame = null;
         active = tab;
+        rememberTab();
         showPage(focusTab);
     }
 
@@ -169,7 +213,8 @@ public final class LibraryActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if (key == KeyEvent.KEYCODE_BUTTON_L1 || key == KeyEvent.KEYCODE_BUTTON_R1) {
+        if (effectiveChoice(null, SHOULDER_NAV) == 0
+                && (key == KeyEvent.KEYCODE_BUTTON_L1 || key == KeyEvent.KEYCODE_BUTTON_R1)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 switchAdjacentTab(active, key == KeyEvent.KEYCODE_BUTTON_R1);
             }
@@ -180,8 +225,7 @@ public final class LibraryActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (editingGame != null) {
-            editingGame = null;
-            showPage(!getWindow().getDecorView().isInTouchMode());
+            closeGameSettings();
         } else if (active != Tab.LIBRARY) switchTab(Tab.LIBRARY, !getWindow().getDecorView().isInTouchMode());
         else super.onBackPressed();
     }
@@ -250,36 +294,287 @@ public final class LibraryActivity extends Activity {
 
     private void buildSettings(LinearLayout page) {
         Game game = editingGame;
-        heading(page, game == null ? "Global settings" : game.name() + " settings", 34, TEXT);
-        if (game != null) {
-            action(page, "Back to global settings", false, () -> {
-                editingGame = null;
-                showPage(false);
-            });
+        if (game == null) {
+            heading(page, profiles.active().name() + " profile", 15, SUBTLE);
+        } else {
+            heading(page, game.name() + " settings", 30, TEXT);
+            action(page, "Back to global settings", false, this::closeGameSettings);
         }
-        heading(page, "Launch and shortcuts", 23, TEXT);
+        buildSectionTabs(page, game != null);
+        heading(page, section.label, 23, TEXT).setPadding(0, dp(12), 0, dp(4));
+        Game target = game == null ? selected : game;
+        switch (section) {
+            case LIBRARY -> buildLibrarySettings(page, game);
+            case CONSOLE -> {
+                heading(page, target.name() + " (" + target.titleId() + ")", 19, TEXT);
+                heading(page, "Audio and other game runtime options are configured in the installed build.", 15, SUBTLE);
+                nativeSetupAction(page, target);
+            }
+            case GRAPHICS -> {
+                heading(page, "Open native setup to change the game's graphics and frame rate options.", 15, SUBTLE);
+                nativeSetupAction(page, target);
+            }
+            case CONTROLS -> {
+                if (game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
+                        new String[]{"On", "Off"}, null);
+                heading(page, "Configure in-game touch and controller options in native setup.", 15, SUBTLE);
+                nativeSetupAction(page, target);
+            }
+            case SCREENS -> {
+                settingChoice(page, "Game launch display", "game_display", DISPLAY_CHOICES, game);
+                connectedDisplay = heading(page, "", 15, SUBTLE);
+                heading(page, "Android uses its default display if the native build cannot open on a secondary screen.", 15, SUBTLE);
+            }
+            case USERS -> buildUserSettings(page);
+            case APP -> {
+                settingChoice(page, "Startup page", STARTUP, new String[]{"Library", "Last main tab"}, null);
+                action(page, "Android app settings", false, () -> openSystem(
+                        new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+            }
+            case HELP -> {
+                action(page, "Build and setup guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
+                action(page, "Frontend shortcut guide", false, () -> openWeb(PROJECT + "#shortcuts"));
+                action(page, "GitHub issues", false, () -> openWeb(PROJECT + "/issues"));
+            }
+            case DEVELOPER -> {
+                String diagnostics = diagnostics(target);
+                heading(page, diagnostics, 15, SUBTLE);
+                action(page, "Copy diagnostics", false, () -> {
+                    getSystemService(ClipboardManager.class).setPrimaryClip(
+                            ClipData.newPlainText("Vita Native diagnostics", diagnostics));
+                    status.setText("Diagnostics copied.");
+                });
+            }
+            case ABOUT -> {
+                heading(page, "Vita Native " + version(), 19, TEXT);
+                action(page, "Project and credits", false, () -> openWeb(PROJECT + "#credits"));
+            }
+        }
+    }
+
+    private void buildSectionTabs(LinearLayout page, boolean perGame) {
+        int columns = getResources().getConfiguration().screenWidthDp < 480 ? 3 : 5;
+        int count = perGame ? Section.SCREENS.ordinal() + 1 : Section.values().length;
+        for (int first = 0; first < count; first += columns) {
+            LinearLayout row = new LinearLayout(this);
+            page.addView(row);
+            for (int index = first; index < first + columns; index++) {
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
+                slot.setMargins(0, dp(4), dp(5), 0);
+                if (index >= count) {
+                    row.addView(new View(this), slot);
+                    continue;
+                }
+                Section entry = Section.values()[index];
+                Button tab = button(entry.label, entry == section);
+                tab.setPadding(dp(2), 0, dp(2), 0);
+                tab.setSelected(entry == section);
+                if (entry == section) sectionButton = tab;
+                tab.setOnClickListener(view -> switchSection(entry, !view.isInTouchMode()));
+                row.addView(tab, slot);
+            }
+        }
+    }
+
+    private void switchSection(Section entry, boolean focusSection) {
+        if (section == entry) return;
+        section = entry;
+        refreshSettings(focusSection);
+    }
+
+    private void refreshSettings(boolean focusSection) {
+        showPage(false);
+        if (focusSection && sectionButton != null) sectionButton.requestFocusFromTouch();
+    }
+
+    private void buildLibrarySettings(LinearLayout page, Game game) {
         settingChoice(page, "Preferred shortcut", "shortcut", SHORTCUT_CHOICES, game);
         settingChoice(page, "Launch behavior", "launch", LAUNCH_CHOICES, game);
         exportFolderSetting(page, game);
-        if (game != null) {
-            heading(page, "Native runtime", 23, TEXT).setPadding(0, dp(12), 0, 0);
-            heading(page, "Set graphics, frame rate, audio, and controls in the installed native build.", 15, SUBTLE);
-            action(page, "Open native setup", false, () -> openBuild(game)).setEnabled(installed(game));
-            return;
-        }
+        if (game != null) return;
         boolean supported = getSystemService(ShortcutManager.class).isRequestPinShortcutSupported();
-        heading(page, supported ? "The current home launcher accepts pinned shortcuts."
-                : "The current home launcher does not support pinned shortcuts.", 15, SUBTLE);
+        heading(page, supported ? "Your Android home app accepts pinned shortcuts."
+                : "Your Android home app does not accept pinned shortcuts.", 15, SUBTLE);
         action(page, "Android home app settings", false, () -> openSystem(new Intent(Settings.ACTION_HOME_SETTINGS)));
-        action(page, "Game settings  ·  " + selected.name(), false, this::openGameSettings);
-        heading(page, "About", 23, TEXT).setPadding(0, dp(12), 0, 0);
-        action(page, "Project and credits", false, () -> openWeb(PROJECT + "#credits"));
+        action(page, selected.name() + " settings", false, this::openGameSettings);
+    }
+
+    private void nativeSetupAction(LinearLayout page, Game game) {
+        action(page, "Open " + game.name() + " setup", false, () -> openBuild(game));
     }
 
     private void openGameSettings() {
         active = Tab.SETTINGS;
         editingGame = selected;
-        showPage(false);
+        section = Section.LIBRARY;
+        rememberTab();
+        refreshSettings(!getWindow().getDecorView().isInTouchMode());
+    }
+
+    private void closeGameSettings() {
+        editingGame = null;
+        refreshSettings(!getWindow().getDecorView().isInTouchMode());
+    }
+
+    private void rememberTab() {
+        preferences.edit().putString("last_tab", active.name()).apply();
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException error) {
+            return "";
+        }
+    }
+
+    private String diagnostics(Game game) {
+        return "Vita Native " + version() + "\n" + Build.MANUFACTURER + " " + Build.MODEL
+                + "\nAndroid " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
+                + "\nABIs: " + String.join(", ", Build.SUPPORTED_ABIS)
+                + "\n" + game.titleId() + " / " + game.nativePackage()
+                + (installed(game) ? " installed" : " missing");
+    }
+
+    private void buildUserSettings(LinearLayout page) {
+        UserProfiles.Profile current = profiles.active();
+        heading(page, "Each profile has its own launcher defaults and per-game overrides.", 15, SUBTLE);
+        action(page, "Switch profile  ·  " + current.name(), false, this::chooseProfile);
+        action(page, "Add local profile", false, () -> addProfile(null));
+        action(page, "Import Vita3K user", false, this::pickVita3kUser);
+        if (current.vita3kFolder() != null) {
+            Uri folder = Uri.parse(current.vita3kFolder());
+            boolean linked = hasReadAccess(folder);
+            heading(page, linked ? "Vita3K user folder linked." : "Vita3K folder access expired.", 15, SUBTLE);
+        }
+        heading(page, "Import links the folder to a new profile. Game saves are managed by the native build.",
+                15, SUBTLE);
+        if (profiles.canRemove(current)) {
+            action(page, "Remove current profile", false, () -> confirmRemoveProfile(current));
+        }
+    }
+
+    private boolean hasReadAccess(Uri folder) {
+        return getContentResolver().getPersistedUriPermissions().stream()
+                .anyMatch(permission -> permission.isReadPermission() && folder.equals(permission.getUri()));
+    }
+
+    private void confirmRemoveProfile(UserProfiles.Profile profile) {
+        new AlertDialog.Builder(this).setTitle("Remove " + profile.name() + "?")
+                .setMessage("This deletes the profile's Vita Native preferences. Game saves stay in their original folders.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Remove profile", (dialog, which) -> {
+                    profiles.remove(profile);
+                    String folder = profile.vita3kFolder();
+                    if (folder != null && profiles.all().stream().noneMatch(other -> folder.equals(other.vita3kFolder()))) {
+                        Uri uri = Uri.parse(folder);
+                        if (hasReadAccess(uri)) {
+                            try {
+                                getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            } catch (SecurityException ignored) {
+                                // Access may have been revoked outside the app.
+                            }
+                        }
+                    }
+                    applyProfile();
+                }).show();
+    }
+
+    private void chooseProfile() {
+        List<UserProfiles.Profile> available = profiles.all();
+        String activeId = profiles.active().id();
+        String[] names = new String[available.size()];
+        int checked = 0;
+        for (int i = 0; i < names.length; i++) {
+            UserProfiles.Profile profile = available.get(i);
+            names[i] = profile.name() + (profile.vita3kFolder() == null ? "" : " (Vita3K)");
+            if (profile.id().equals(activeId)) checked = i;
+        }
+        new AlertDialog.Builder(this).setTitle("Switch profile").setSingleChoiceItems(names, checked, (dialog, index) -> {
+            profiles.switchTo(available.get(index));
+            dialog.dismiss();
+            applyProfile();
+        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void pickVita3kUser() {
+        new AlertDialog.Builder(this).setTitle("Import Vita3K user")
+                .setMessage("Choose the Vita3K user folder that contains savedata, such as ux0/user/00. "
+                        + "If Android hides your Vita3K folder, use a copy in shared storage.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Choose folder", (dialog, which) -> {
+                    Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try {
+                        startActivityForResult(picker, IMPORT_USER);
+                    } catch (ActivityNotFoundException error) {
+                        status.setText("No Android folder picker is available.");
+                    }
+                }).show();
+    }
+
+    private boolean isVita3kUserFolder(Uri folder) {
+        try {
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(folder,
+                    DocumentsContract.getTreeDocumentId(folder));
+            try (Cursor cursor = getContentResolver().query(children, new String[]{
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE
+            }, null, null, null)) {
+                if (cursor == null) return false;
+                while (cursor.moveToNext()) {
+                    if ("savedata".equalsIgnoreCase(cursor.getString(0))
+                            && DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1))) {
+                        return true;
+                    }
+                }
+            }
+        } catch (IllegalArgumentException | SecurityException error) {
+            return false;
+        }
+        return false;
+    }
+
+    private void addProfile(Uri vita3kFolder) {
+        EditText nameField = new EditText(this);
+        nameField.setSingleLine(true);
+        nameField.setHint("Profile name");
+        nameField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(36)});
+        if (vita3kFolder != null) nameField.setText("Vita3K user");
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(vita3kFolder == null ? "Add local profile" : "Import Vita3K user")
+                .setView(nameField).setNegativeButton("Cancel", null)
+                .setPositiveButton("Create profile", null).create();
+        dialog.setOnDismissListener(ignored -> pendingVita3kUser = null);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String name = nameField.getText().toString().trim();
+            if (name.isEmpty()) {
+                nameField.setError("Enter a profile name.");
+                return;
+            }
+            if (profiles.all().stream().anyMatch(profile -> name.equalsIgnoreCase(profile.name()))) {
+                nameField.setError("That profile name is already used.");
+                return;
+            }
+            if (vita3kFolder != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(vita3kFolder, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (SecurityException error) {
+                    dialog.dismiss();
+                    status.setText("Could not keep access to that folder. Choose another folder to try again.");
+                    return;
+                }
+            }
+            profiles.add(name, vita3kFolder == null ? null : vita3kFolder.toString());
+            dialog.dismiss();
+            applyProfile();
+        });
+    }
+
+    private void applyProfile() {
+        preferences = profiles.settings();
+        rememberTab();
+        refreshSettings(!getWindow().getDecorView().isInTouchMode());
     }
 
     private String key(Game game, String name) {
@@ -306,8 +601,9 @@ public final class LibraryActivity extends Activity {
             new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(choices, checked, (dialog, index) -> {
                 if (override && index == 0) preferences.edit().remove(preference).apply();
                 else preferences.edit().putInt(preference, override ? index - 1 : index).apply();
+                rememberTab();
                 dialog.dismiss();
-                showPage(!getWindow().getDecorView().isInTouchMode());
+                refreshSettings(!getWindow().getDecorView().isInTouchMode());
             }).setNegativeButton("Cancel", null).show();
         });
     }
@@ -354,6 +650,15 @@ public final class LibraryActivity extends Activity {
             long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
             availableSpace.setText(Formatter.formatFileSize(this, free) + " free on internal storage");
         }
+        if (connectedDisplay != null) {
+            Display[] displays = secondaryDisplays();
+            connectedDisplay.setText(displays.length == 0 ? "No secondary display available."
+                    : "Secondary display available: " + displays[0].getName());
+        }
+    }
+
+    private Display[] secondaryDisplays() {
+        return getSystemService(DisplayManager.class).getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
     }
 
     private void createShortcut() {
@@ -435,6 +740,19 @@ public final class LibraryActivity extends Activity {
             return;
         }
         try {
+            if (effectiveChoice(game, "game_display") == 1) {
+                ActivityManager manager = getSystemService(ActivityManager.class);
+                for (Display display : secondaryDisplays()) {
+                    int displayId = display.getDisplayId();
+                    if (!manager.isActivityStartAllowedOnDisplay(this, displayId, launch)) continue;
+                    try {
+                        startActivity(launch, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle());
+                        return;
+                    } catch (IllegalArgumentException | SecurityException ignored) {
+                        // Android may disconnect or revoke access to the display between checks.
+                    }
+                }
+            }
             startActivity(launch);
         } catch (ActivityNotFoundException | SecurityException error) {
             status.setText("Could not open the installed native build.");
@@ -490,6 +808,16 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == IMPORT_USER) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                Uri folder = data.getData();
+                if (isVita3kUserFolder(folder)) {
+                    pendingVita3kUser = folder;
+                    addProfile(folder);
+                } else status.setText("Choose the Vita3K user folder that contains a savedata directory.");
+            }
+            return;
+        }
         if (request == EXPORT_FOLDER) {
             String preference = folderScope;
             folderScope = null;
