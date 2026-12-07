@@ -1,0 +1,82 @@
+"""Build a local debug APK using Android SDK tools and JDK 17."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build"
+APP = ROOT / "app" / "src" / "main"
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+
+
+def run(*arguments):
+    subprocess.run([str(argument) for argument in arguments], check=True, cwd=ROOT)
+
+
+def build(jdk, platform, tools):
+    suffix = ".exe" if os.name == "nt" else ""
+    java = jdk / "bin" / ("java" + suffix)
+    javac = jdk / "bin" / ("javac" + suffix)
+    keytool = jdk / "bin" / ("keytool" + suffix)
+    aapt = tools / ("aapt2" + suffix)
+    zipalign = tools / ("zipalign" + suffix)
+    d8 = tools / "lib" / "d8.jar"
+    signer = tools / "lib" / "apksigner.jar"
+    android = platform / "android.jar"
+    for required in (java, javac, keytool, aapt, zipalign, d8, signer, android):
+        if not required.is_file():
+            raise FileNotFoundError(required)
+
+    BUILD.mkdir(exist_ok=True)
+    key = BUILD / "debug.keystore"
+    if not key.exists():
+        run(keytool, "-genkeypair", "-keystore", key, "-storepass", "android",
+            "-keypass", "android", "-alias", "androiddebugkey", "-dname", "CN=Android Debug",
+            "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000")
+
+    with tempfile.TemporaryDirectory(prefix="apk-", dir=BUILD) as staging:
+        tmp = Path(staging)
+        classes = tmp / "classes"
+        dex = tmp / "dex"
+        classes.mkdir()
+        dex.mkdir()
+        ET.register_namespace("android", ANDROID_NS)
+        manifest = ET.parse(APP / "AndroidManifest.xml")
+        manifest.getroot().set("package", "dev.vitanative.library")
+        min_sdk = manifest.find("uses-sdk").attrib[f"{{{ANDROID_NS}}}minSdkVersion"]
+        manifest_path = tmp / "AndroidManifest.xml"
+        manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
+        unsigned = tmp / "unsigned.apk"
+        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-o", unsigned)
+        sources = sorted((APP / "java").rglob("*.java"))
+        run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
+            "-d", classes, *sources)
+        run(java, "-cp", d8, "com.android.tools.r8.D8", "--lib", android,
+            "--min-api", min_sdk, "--output", dex, *sorted(classes.rglob("*.class")))
+        with zipfile.ZipFile(unsigned, "a") as archive:
+            for item in sorted(dex.glob("classes*.dex")):
+                archive.write(item, item.name, compress_type=zipfile.ZIP_DEFLATED)
+        aligned = tmp / "aligned.apk"
+        run(zipalign, "4", unsigned, aligned)
+        signed = tmp / "launcher.apk"
+        run(java, "-jar", signer, "sign", "--ks", key, "--ks-pass", "pass:android",
+            "--key-pass", "pass:android", "--out", signed, aligned)
+        run(java, "-jar", signer, "verify", signed)
+        output = BUILD / "vita-native-debug.apk"
+        signed.replace(output)
+        return output
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jdk", type=Path, required=True)
+    parser.add_argument("--platform", type=Path, required=True)
+    parser.add_argument("--build-tools", type=Path, required=True)
+    args = parser.parse_args()
+    print(build(args.jdk.resolve(), args.platform.resolve(), args.build_tools.resolve()))

@@ -1,6 +1,12 @@
 # Vita Native
 
-Vita Native is a planned Android library and local build workflow for supported PS Vita games. Muramasa Rebirth US (`PCSE00240`, version 1.00) is the first test title. Its private RP6 build has verified physical and touch controls, music, repeated save/load, and a 30 FPS gameplay baseline.
+Vita Native is an Android library prototype for supported PS Vita games. The first app opens an existing native Android package for Muramasa Rebirth US (`PCSE00240`, version 1.00), and creates Android and frontend shortcuts. Its private RP6 build has verified physical and touch controls, music, repeated save/load, and a 30 FPS gameplay baseline. Preparing and installing native packages still uses Project Nativ on the PC.
+
+## Build and use the app
+
+Build `app` in Android Studio with JDK 17 and Android SDK Platform 35, or use
+`python tools/build_debug.py --jdk <jdk> --platform <sdk-platform> --build-tools <build-tools>`.
+The standalone tool writes `build/vita-native-debug.apk`. Install on Android 13 or later alongside your own Project Nativ build of Muramasa. The Play button opens that package's setup screen, where you can start the game.
 
 ## First milestone
 
@@ -15,6 +21,20 @@ Vita Native is a planned Android library and local build workflow for supported 
 - **ES-DE** exports a plain UTF-8 text file named for the game, such as `Muramasa Rebirth.psvita`, containing `PCSE00240` on one line. The user selects the frontend's `ROMs/psvita` folder with Android's directory picker. ES-DE's default Vita command opens Vita3K. Vita Native needs its own alternate emulator entry to route the same title ID to the native build. Other frontends will be tested separately.
 
 [Android pinned shortcuts](https://developer.android.com/reference/android/content/pm/ShortcutManager.html) · [ES-DE PlayStation Vita setup](https://docs.es-de.org/userguide/)
+
+For ES-DE on Android, add this command to the `psvita` system in your custom
+`es_systems.xml`, alongside any existing Vita3K commands. Choose **Vita Native
+(Standalone)** as the alternate emulator for Muramasa.
+
+```xml
+<command label="Vita Native (Standalone)">%ANDROIDAPP%=dev.vitanative.library/dev.vitanative.library.LibraryActivity %ACTION%=dev.vitanative.library.PLAY %EXTRA_title_id%=%INJECT%=%ROM%</command>
+```
+
+The direct Android launch entry point can also be tested with:
+
+```text
+adb shell am start -n dev.vitanative.library/.LibraryActivity -a dev.vitanative.library.PLAY --es title_id PCSE00240
+```
 
 ## Interface
 

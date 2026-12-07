@@ -1,0 +1,19 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'dev.vitanative.library'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.vitanative.library'
+        minSdk 33
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0-dev'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
