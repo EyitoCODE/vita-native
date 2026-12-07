@@ -193,6 +193,10 @@ final class LibraryFiles {
     }
 
     static String readSfoTitleId(byte[] bytes) {
+        return readSfoString(bytes, "TITLE_ID");
+    }
+
+    static String readSfoString(byte[] bytes, String field) {
         ByteBuffer sfo = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         if (bytes.length < 20 || sfo.getInt(0) != 0x46535000) return "";
         int keys = sfo.getInt(8);
@@ -202,15 +206,57 @@ final class LibraryFiles {
         for (int i = 0; i < count; i++) {
             int entry = 20 + i * 16;
             int keyOffset = Short.toUnsignedInt(sfo.getShort(entry));
-            if (keyOffset > values - keys - 9) continue;
+            if (keyOffset > values - keys - field.length() - 1) continue;
             int key = keys + keyOffset;
-            if (!new String(bytes, key, 9, StandardCharsets.US_ASCII).equals("TITLE_ID\0")) continue;
+            if (!new String(bytes, key, field.length() + 1, StandardCharsets.US_ASCII).equals(field + "\0")) continue;
             int relative = sfo.getInt(entry + 12);
             if (relative >= 0 && relative <= bytes.length - values - 9 && sfo.getInt(entry + 4) >= 9) {
-                return new String(bytes, values + relative, 9, StandardCharsets.US_ASCII);
+                int start = values + relative;
+                int end = start;
+                int length = Math.min(sfo.getInt(entry + 4), bytes.length - start);
+                while (end < start + length && bytes[end] != 0) end++;
+                return new String(bytes, start, end - start, StandardCharsets.UTF_8);
             }
         }
         return "";
+    }
+
+    record Entry(Game game, android.graphics.drawable.Drawable artwork) {}
+
+    List<Entry> entries() {
+        Map<String, Entry> games = new LinkedHashMap<>();
+        for (Game game : Game.SUPPORTED) games.put(game.titleId(), new Entry(game, null));
+        for (Item item : scan().items()) {
+            if (item.titleId().isEmpty()) continue;
+            String name = item.name();
+            android.graphics.drawable.Drawable artwork = null;
+            if (item.directory()) {
+                try {
+                    for (Child folder : children(item.uri())) {
+                        if (!folder.name().equalsIgnoreCase("sce_sys") || !folder.directory()) continue;
+                        for (Child child : children(folder.uri())) {
+                            if (child.name().equalsIgnoreCase("param.sfo")) {
+                                try (InputStream input = input(child.uri())) {
+                                    String title = readSfoString(readPrefix(input, 128 * 1024), "TITLE");
+                                    if (!title.isEmpty()) name = title.replace('\n', ' ');
+                                }
+                            } else if (child.name().equalsIgnoreCase("icon0.png")) {
+                                try (InputStream input = input(child.uri())) {
+                                    android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(input);
+                                    if (bitmap != null) artwork = new android.graphics.drawable.BitmapDrawable(bitmap);
+                                }
+                            }
+                        }
+                    }
+                } catch (IOException | RuntimeException ignored) {
+                    // Keep the entry if metadata became unavailable after scanning.
+                }
+            }
+            Game supported = Game.find(item.titleId());
+            if (supported != null) name = supported.name();
+            games.put(item.titleId(), new Entry(new Game(item.titleId(), name, ""), artwork));
+        }
+        return new ArrayList<>(games.values());
     }
 
     private List<Child> children(Uri directory) throws IOException {

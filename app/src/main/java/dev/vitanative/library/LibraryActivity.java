@@ -95,6 +95,8 @@ public final class LibraryActivity extends Activity {
     private UserProfiles profiles;
     private SharedPreferences preferences;
     private LibrarySettings librarySettings;
+    private List<LibraryFiles.Entry> libraryEntries = List.of(
+            new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
     private Game selected = Game.SUPPORTED.get(0);
     private Game exporting;
     private Game editingGame;
@@ -133,6 +135,14 @@ public final class LibraryActivity extends Activity {
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         showPage(false);
+        new Thread(() -> {
+            List<LibraryFiles.Entry> discovered = new LibraryFiles(this).entries();
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                libraryEntries = discovered;
+                if (active == Tab.LIBRARY) showPage(false);
+            });
+        }, "vita-library-scan").start();
         if (pendingVita3kUser != null) addProfile(pendingVita3kUser);
         handleLaunch(getIntent());
     }
@@ -275,11 +285,17 @@ public final class LibraryActivity extends Activity {
         cards.setPadding(0, dp(10), dp(8), dp(12));
         rail.addView(cards);
         page.addView(rail);
-        for (Game game : Game.SUPPORTED) {
-            Button card = button(game.name(), true);
+        for (LibraryFiles.Entry entry : libraryEntries) {
+            Game game = entry.game();
+            Button card = button(game.name() + "\n" + gameStatus(game), true);
             card.setContentDescription(game.name() + ", select game");
             card.setTextSize(20);
-            addInstalledIcon(card, game);
+            if (entry.artwork() != null) {
+                Drawable artwork = entry.artwork();
+                artwork.setBounds(0, 0, dp(100), dp(100));
+                card.setCompoundDrawables(null, artwork, null, null);
+                card.setCompoundDrawablePadding(dp(8));
+            } else addInstalledIcon(card, game);
             card.setOnFocusChangeListener((view, focused) -> {
                 if (focused) {
                     updateSelection(game);
@@ -295,7 +311,7 @@ public final class LibraryActivity extends Activity {
                 openGameSettings();
                 return true;
             });
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(240), dp(86));
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(210), dp(210));
             position.rightMargin = dp(10);
             cards.addView(card, position);
         }
@@ -774,12 +790,17 @@ public final class LibraryActivity extends Activity {
         boolean installed = installed(game);
         title.setText(game.name());
         details.setText(game.titleId() + "  ·  " + game.version() + "  ·  "
-                + (installed ? "Native build installed" : "Install the PC-built Android package to play"));
+                + gameStatus(game));
         playButton.setEnabled(installed);
     }
 
     private boolean installed(Game game) {
         return getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null;
+    }
+
+    private String gameStatus(Game game) {
+        if (installed(game)) return "Ready to play";
+        return Game.find(game.titleId()) == null ? "Not supported yet" : "Needs a build";
     }
 
     private void addInstalledIcon(Button card, Game game) {
