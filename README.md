@@ -49,7 +49,7 @@ Builds shows installation status and links to the PC build instructions.
 
 | Settings tab | What it controls |
 | --- | --- |
-| Library | Default shortcut type, launch confirmation, and shortcut export folder. |
+| Library | Game/build/frontend folders, rescans, build preferences, storage tools, and recent playtime. |
 | Console | Information about where to set in-game audio. Per-game settings can also open native setup. |
 | Graphics | Render scale, anti-aliasing, sharpening, and the FPS overlay. |
 | Controls | L1/R1 navigation in Vita Native. Per-game settings can open native setup. |
@@ -71,6 +71,24 @@ directory that contains `savedata`, for example `ux0/user/00`. If Android's
 folder picker hides that location, use a copy in shared storage. The profile
 keeps read access to that directory. The installed native build manages its
 own saves, audio, and in-game controls.
+
+### Library storage and playtime
+
+**Settings → Library → Folders** registers directories on internal storage or
+an SD card through Android's folder picker. Rescan finds Vita game folders
+containing `sce_sys/param.sfo`, Vita PKG headers, and APK files in build folders.
+Pick **Rescan a game** to filter sources by title ID. The frontend folder is the
+default starting point for shortcut exports unless an existing preference
+overrides it.
+
+**Builds** saves charging and overnight preferences. Building still happens on
+the PC and is not scheduled by these settings. **Space** links PKGs or extracted
+folders in place. A compatible native APK is still required to play. Duplicate
+cleanup compares complete files and asks which copy to remove. Moving a PKG
+or APK verifies the destination before removing the source.
+
+**Playtime** uses Android Usage Access if you enable it. It shows native game
+sessions from available recent history, up to seven days.
 
 ### Native graphics integration
 

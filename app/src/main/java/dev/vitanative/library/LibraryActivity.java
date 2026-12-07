@@ -94,6 +94,7 @@ public final class LibraryActivity extends Activity {
     private Button sectionButton;
     private UserProfiles profiles;
     private SharedPreferences preferences;
+    private LibrarySettings librarySettings;
     private Game selected = Game.SUPPORTED.get(0);
     private Game exporting;
     private Game editingGame;
@@ -113,6 +114,7 @@ public final class LibraryActivity extends Activity {
         super.onCreate(state);
         profiles = new UserProfiles(this);
         preferences = profiles.settings();
+        librarySettings = new LibrarySettings(this, state, () -> showPage(false), value -> status.setText(value));
         if (effectiveChoice(null, STARTUP) == 1) {
             active = Tab.valueOf(preferences.getString("last_tab", Tab.LIBRARY.name()));
         }
@@ -137,7 +139,9 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        refreshPage();
+        if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
+                && librarySettings.showingPlaytime()) showPage(false);
+        else refreshPage();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -155,6 +159,7 @@ public final class LibraryActivity extends Activity {
         state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
         if (folderScope != null) state.putString("folder_scope", folderScope);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
+        librarySettings.save(state);
         super.onSaveInstanceState(state);
     }
 
@@ -329,12 +334,34 @@ public final class LibraryActivity extends Activity {
 
     private void buildSettings(LinearLayout page) {
         Game game = editingGame;
-        if (game == null) {
-            heading(page, profiles.active().name() + " profile", 15, SUBTLE);
+        boolean rail = game == null && getResources().getConfiguration().screenWidthDp >= 650;
+        LinearLayout body = page;
+        if (rail) {
+            LinearLayout split = new LinearLayout(this);
+            page.addView(split);
+            LinearLayout navigation = new LinearLayout(this);
+            navigation.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(dp(140), -2);
+            slot.rightMargin = dp(14);
+            split.addView(navigation, slot);
+            heading(navigation, profiles.active().name() + " profile", 14, SUBTLE);
+            for (Section entry : Section.values()) {
+                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, dp(36));
+                position.topMargin = dp(3);
+                navigation.addView(settingsTab(entry), position);
+            }
+            body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            split.addView(body, new LinearLayout.LayoutParams(0, -2, 1));
+        } else {
+            if (game == null) heading(page, profiles.active().name() + " profile", 15, SUBTLE);
+            buildSectionTabs(page, game != null);
+            page.addView(new View(this), new LinearLayout.LayoutParams(-1, dp(12)));
         }
-        buildSectionTabs(page, game != null);
-        View gap = new View(this);
-        page.addView(gap, new LinearLayout.LayoutParams(-1, dp(12)));
+        buildSettingsSection(body, game);
+    }
+
+    private void buildSettingsSection(LinearLayout page, Game game) {
         Game target = game == null ? selected : game;
         switch (section) {
             case LIBRARY -> buildLibrarySettings(page, game);
@@ -395,15 +422,18 @@ public final class LibraryActivity extends Activity {
                     row.addView(new View(this), slot);
                     continue;
                 }
-                Section entry = Section.values()[index];
-                Button tab = button(entry.label, entry == section);
-                tab.setPadding(dp(2), 0, dp(2), 0);
-                tab.setSelected(entry == section);
-                if (entry == section) sectionButton = tab;
-                tab.setOnClickListener(view -> switchSection(entry, !view.isInTouchMode()));
-                row.addView(tab, slot);
+                row.addView(settingsTab(Section.values()[index]), slot);
             }
         }
+    }
+
+    private Button settingsTab(Section entry) {
+        Button tab = button(entry.label, entry == section);
+        tab.setPadding(dp(2), 0, dp(2), 0);
+        tab.setSelected(entry == section);
+        if (entry == section) sectionButton = tab;
+        tab.setOnClickListener(view -> switchSection(entry, !view.isInTouchMode()));
+        return tab;
     }
 
     private void switchSection(Section entry, boolean focusSection) {
@@ -418,6 +448,11 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrarySettings(LinearLayout page, Game game) {
+        if (game == null) librarySettings.show(page, () -> buildShortcutSettings(page, null));
+        else buildShortcutSettings(page, game);
+    }
+
+    private void buildShortcutSettings(LinearLayout page, Game game) {
         settingChoice(page, "Preferred shortcut", "shortcut", SHORTCUT_CHOICES, game);
         settingChoice(page, "Launch behavior", "launch", LAUNCH_CHOICES, game);
         exportFolderSetting(page, game);
@@ -656,7 +691,9 @@ public final class LibraryActivity extends Activity {
     }
 
     private String exportFolder(Game game) {
-        return preferences.getString(key(game, "export_folder"), preferences.getString("export_folder", ""));
+        Uri frontend = librarySettings.frontend();
+        String fallback = frontend == null ? "" : LibraryFiles.treeDocument(frontend).toString();
+        return preferences.getString(key(game, "export_folder"), preferences.getString("export_folder", fallback));
     }
 
     private void exportFolderSetting(LinearLayout page, Game game) {
@@ -877,6 +914,7 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (librarySettings.result(request, result, data)) return;
         if (request == IMPORT_USER) {
             if (result == RESULT_OK && data != null && data.getData() != null) {
                 Uri folder = data.getData();
