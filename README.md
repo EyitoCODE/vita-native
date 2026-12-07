@@ -60,7 +60,8 @@ Builds shows installation status and links to the PC build instructions.
 | Developer | Copy device, app version, and installed build diagnostics. |
 | About | App version, project links, and credits. |
 
-**Game settings** on a library entry mirrors the game-related tabs. A game can
+Press and hold a game tile in Library, or select **Game settings** on the entry,
+to open that game's settings. A game can
 override shortcut type, export folder, launch confirmation, graphics, and display selection,
 or inherit the active profile's defaults. The Default profile keeps settings
 from earlier Vita Native versions.

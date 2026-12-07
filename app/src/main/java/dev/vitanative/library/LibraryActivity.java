@@ -285,6 +285,11 @@ public final class LibraryActivity extends Activity {
                 updateSelection(game);
                 playButton.requestFocus();
             });
+            card.setOnLongClickListener(view -> {
+                updateSelection(game);
+                openGameSettings();
+                return true;
+            });
             LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(240), dp(86));
             position.rightMargin = dp(10);
             cards.addView(card, position);
