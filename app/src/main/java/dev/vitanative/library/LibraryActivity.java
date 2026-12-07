@@ -50,6 +50,7 @@ public final class LibraryActivity extends Activity {
     private static final int EXPORT = 1;
     private static final int EXPORT_FOLDER = 2;
     private static final int IMPORT_USER = 3;
+    private static final int IMPORT_DRIVER = 4;
     private static final int TEXT = Color.rgb(239, 242, 240);
     private static final int SUBTLE = Color.rgb(179, 194, 196);
     private static final int SURFACE = Color.rgb(27, 48, 51);
@@ -105,6 +106,7 @@ public final class LibraryActivity extends Activity {
     private Game editingGame;
     private boolean gameSettingsFromLibrary;
     private String folderScope;
+    private String driverScope;
     private Uri pendingVita3kUser;
     private TextView title;
     private TextView details;
@@ -135,6 +137,7 @@ public final class LibraryActivity extends Activity {
             editingGame = Game.find(state.getString("editing_game"));
             gameSettingsFromLibrary = state.getBoolean("game_settings_from_library");
             folderScope = state.getString("folder_scope");
+            driverScope = state.getString("driver_scope");
             pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
         }
         getWindow().setStatusBarColor(BACKGROUND);
@@ -175,6 +178,7 @@ public final class LibraryActivity extends Activity {
         if (editingGame != null) state.putString("editing_game", editingGame.titleId());
         state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
         if (folderScope != null) state.putString("folder_scope", folderScope);
+        if (driverScope != null) state.putString("driver_scope", driverScope);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
         librarySettings.save(state);
         super.onSaveInstanceState(state);
@@ -424,7 +428,7 @@ public final class LibraryActivity extends Activity {
         }
         String[] groups = switch (section) {
             case CONSOLE -> new String[]{"Runtime", "Game"};
-            case GRAPHICS -> new String[]{"Image", "Performance"};
+            case GRAPHICS -> new String[]{"Image", "Performance", "Driver"};
             case CONTROLS -> new String[]{"Navigation", "Game controls"};
             case SCREENS -> new String[]{"Displays", "Android"};
             case USERS -> new String[]{"Profiles", "Vita3K"};
@@ -483,7 +487,12 @@ public final class LibraryActivity extends Activity {
                 if (settingsPage == 0 && game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
                         new String[]{"On", "Off"}, null);
                 if (settingsPage == 0) heading(page, "Use the D-pad to move, confirm to select, and Back to return. Hold a game tile for its configuration.", 15, SUBTLE);
-                else heading(page, "Touch controls and button mapping currently use the native game's configuration.", 15, SUBTLE);
+                else {
+                    settingChoice(page, "Touch controls", "touch_controls",
+                            new String[]{"Native build default", "Automatic", "Always show", "Hide"}, game);
+                    heading(page, "Swipe in from the left edge, press Back, or press the controller Guide button to open the game sidebar.", 15, SUBTLE);
+                    heading(page, "Open Game settings from the sidebar to edit button mapping and the touch layout.", 15, SUBTLE);
+                }
             }
             case SCREENS -> {
                 if (settingsPage == 1) {
@@ -602,6 +611,10 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildGraphicsSettings(LinearLayout page, Game game) {
+        if (settingsPage == 2) {
+            driverSettings(page, game);
+            return;
+        }
         Game target = game == null ? selected : game;
         Intent launch = getPackageManager().getLaunchIntentForPackage(target.nativePackage());
         heading(page, supportsGraphics(launch)
@@ -615,6 +628,32 @@ public final class LibraryActivity extends Activity {
         settingChoice(page, "Render scale", "render_scale", RENDER_SCALES, game);
         settingChoice(page, "Anti-aliasing", "post_aa", GRAPHICS_TOGGLE, game);
         settingChoice(page, "Sharpening", "sharpen", SHARPENING, game);
+    }
+
+    private String driverUri(Game game) {
+        return preferences.getString(key(game, "driver_uri"), preferences.getString("driver_uri", ""));
+    }
+
+    private void driverSettings(LinearLayout page, Game game) {
+        String uri = driverUri(game);
+        heading(page, uri.isEmpty() ? "System GPU driver" : "Custom GPU driver selected", 23, TEXT);
+        heading(page, "Driver changes apply on the next game start. Incompatible drivers fall back to the system driver.", 15, SUBTLE);
+        action(page, "Import GPU driver ZIP", false, () -> {
+            driverScope = key(game, "driver_uri");
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/zip")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(picker, IMPORT_DRIVER); }
+            catch (ActivityNotFoundException error) { status.setText("No Android file picker is available."); }
+        });
+        action(page, "Use system driver", false, () -> {
+            preferences.edit().putString(key(game, "driver_uri"), "").apply();
+            showPage(false);
+        });
+        if (game != null) action(page, "Use global driver", false, () -> {
+            preferences.edit().remove(key(game, "driver_uri")).apply();
+            showPage(false);
+        });
     }
 
     private void openGameSettings() {
@@ -989,10 +1028,17 @@ public final class LibraryActivity extends Activity {
         }
         if (applyGraphics && supportsGraphics(launch)) {
             Bundle graphics = new Bundle();
-            for (String key : new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay"}) {
+            for (String key : new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "touch_controls"}) {
                 graphics.putInt(key, effectiveChoice(game, key));
             }
             launch.putExtra(NATIVE_GRAPHICS, graphics);
+            String driver = driverUri(game);
+            if (!driver.isEmpty()) {
+                Uri uri = Uri.parse(driver);
+                graphics.putString("driver_uri", driver);
+                launch.setClipData(ClipData.newRawUri("GPU driver", uri));
+                launch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
         }
         try {
             if (effectiveChoice(game, "game_display") == 1) {
@@ -1063,6 +1109,20 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == IMPORT_DRIVER) {
+            String scope = driverScope;
+            driverScope = null;
+            if (scope != null && result == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    preferences.edit().putString(scope, data.getData().toString()).apply();
+                    showPage(false);
+                } catch (SecurityException error) {
+                    status.setText("Could not keep access to the selected driver.");
+                }
+            }
+            return;
+        }
         if (librarySettings.result(request, result, data)) return;
         if (request == IMPORT_USER) {
             if (result == RESULT_OK && data != null && data.getData() != null) {
