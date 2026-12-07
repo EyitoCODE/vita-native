@@ -60,6 +60,11 @@ public final class LibraryActivity extends Activity {
     private static final String[] SHORTCUT_CHOICES = {"Ask each time", "Export .psvita", "Pin Android shortcut"};
     private static final String[] LAUNCH_CHOICES = {"Open immediately", "Confirm before opening"};
     private static final String[] DISPLAY_CHOICES = {"Android default", "Prefer a secondary display"};
+    private static final String NATIVE_GRAPHICS = "dev.vitanative.graphics.v1";
+    private static final String[] RENDER_SCALES = {"Native build default", "1× · 960 × 544",
+            "2× · 1920 × 1088", "3× · 2880 × 1632"};
+    private static final String[] GRAPHICS_TOGGLE = {"Native build default", "Off", "On"};
+    private static final String[] SHARPENING = {"Native build default", "Off", "Light", "Strong"};
     private static final String SHOULDER_NAV = "shoulder_navigation";
     private static final String STARTUP = "startup";
     private enum Tab {
@@ -92,6 +97,7 @@ public final class LibraryActivity extends Activity {
     private Game selected = Game.SUPPORTED.get(0);
     private Game exporting;
     private Game editingGame;
+    private boolean gameSettingsFromLibrary;
     private String folderScope;
     private Uri pendingVita3kUser;
     private TextView title;
@@ -118,6 +124,7 @@ public final class LibraryActivity extends Activity {
             if (restored != null) selected = restored;
             exporting = Game.find(state.getString("exporting"));
             editingGame = Game.find(state.getString("editing_game"));
+            gameSettingsFromLibrary = state.getBoolean("game_settings_from_library");
             folderScope = state.getString("folder_scope");
             pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
         }
@@ -145,6 +152,7 @@ public final class LibraryActivity extends Activity {
         state.putString("section", section.name());
         if (exporting != null) state.putString("exporting", exporting.titleId());
         if (editingGame != null) state.putString("editing_game", editingGame.titleId());
+        state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
         if (folderScope != null) state.putString("folder_scope", folderScope);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
         super.onSaveInstanceState(state);
@@ -154,17 +162,20 @@ public final class LibraryActivity extends Activity {
         title = details = buildState = availableSpace = connectedDisplay = null;
         playButton = buildPlay = null;
         sectionButton = null;
+        int sidePadding = getResources().getConfiguration().screenWidthDp < 480 ? dp(12) : dp(32);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{BACKGROUND, Color.rgb(21, 50, 53), Color.rgb(11, 32, 39)}));
+        buildToolbar(root, sidePadding);
         ScrollView viewport = new ScrollView(this);
         viewport.setFillViewport(true);
-        viewport.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{BACKGROUND, Color.rgb(21, 50, 53), Color.rgb(11, 32, 39)}));
+        root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        int sidePadding = getResources().getConfiguration().screenWidthDp < 480 ? dp(12) : dp(32);
-        page.setPadding(sidePadding, dp(24), sidePadding, dp(24));
+        page.setPadding(sidePadding, 0, sidePadding, dp(24));
         viewport.addView(page);
 
-        heading(page, "Vita Native", 20, TEXT);
         LinearLayout tabs = new LinearLayout(this);
         tabs.setPadding(0, dp(10), 0, dp(18));
         page.addView(tabs);
@@ -194,8 +205,30 @@ public final class LibraryActivity extends Activity {
         status.setPadding(0, dp(8), 0, 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         refreshPage();
-        setContentView(viewport);
+        setContentView(root);
         if (focusTab && selectedTab != null) selectedTab.requestFocusFromTouch();
+    }
+
+    private void buildToolbar(LinearLayout root, int sidePadding) {
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(sidePadding, dp(6), sidePadding, dp(6));
+        root.addView(toolbar);
+        Button back = button("←", false);
+        back.setTextSize(27);
+        back.setPadding(0, 0, 0, 0);
+        back.setContentDescription("Back");
+        back.setOnClickListener(view -> onBackPressed());
+        LinearLayout.LayoutParams backSlot = new LinearLayout.LayoutParams(dp(48), dp(48));
+        backSlot.rightMargin = dp(12);
+        toolbar.addView(back, backSlot);
+        String label = active.label;
+        if (active == Tab.SETTINGS) {
+            label = (editingGame == null ? "Settings" : editingGame.name()) + " / " + section.label;
+        }
+        TextView toolbarTitle = heading(toolbar, label, 22, TEXT);
+        toolbarTitle.setAccessibilityHeading(true);
+        toolbarTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
     }
 
     private void switchTab(Tab tab, boolean focusTab) {
@@ -231,7 +264,6 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrary(LinearLayout page) {
-        heading(page, "Library", 34, TEXT);
         HorizontalScrollView rail = new HorizontalScrollView(this);
         rail.setHorizontalScrollBarEnabled(false);
         LinearLayout cards = new LinearLayout(this);
@@ -272,7 +304,6 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildStatus(LinearLayout page) {
-        heading(page, "Builds", 34, TEXT);
         heading(page, selected.name(), 25, TEXT);
         buildState = heading(page, "", 15, SUBTLE);
         heading(page, "Build and install your native APK on the PC using Project Nativ.", 15, SUBTLE);
@@ -281,7 +312,6 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildStorage(LinearLayout page) {
-        heading(page, "Storage", 34, TEXT);
         availableSpace = heading(page, "", 22, TEXT);
         heading(page, "Shortcut exports go to the folder you choose. Native game data stays with the installed game.", 15, SUBTLE);
         action(page, "Export " + selected.name() + " .psvita", true, this::pickExport);
@@ -296,29 +326,24 @@ public final class LibraryActivity extends Activity {
         Game game = editingGame;
         if (game == null) {
             heading(page, profiles.active().name() + " profile", 15, SUBTLE);
-        } else {
-            heading(page, game.name() + " settings", 30, TEXT);
-            action(page, "Back to global settings", false, this::closeGameSettings);
         }
         buildSectionTabs(page, game != null);
-        heading(page, section.label, 23, TEXT).setPadding(0, dp(12), 0, dp(4));
+        View gap = new View(this);
+        page.addView(gap, new LinearLayout.LayoutParams(-1, dp(12)));
         Game target = game == null ? selected : game;
         switch (section) {
             case LIBRARY -> buildLibrarySettings(page, game);
             case CONSOLE -> {
-                heading(page, target.name() + " (" + target.titleId() + ")", 19, TEXT);
-                heading(page, "Audio and other game runtime options are configured in the installed build.", 15, SUBTLE);
-                nativeSetupAction(page, target);
+                if (game != null) heading(page, game.name() + " (" + game.titleId() + ")", 19, TEXT);
+                heading(page, "Game audio is configured in the native game.", 15, SUBTLE);
+                if (game != null) nativeSetupAction(page, game);
             }
-            case GRAPHICS -> {
-                heading(page, "Open native setup to change the game's graphics and frame rate options.", 15, SUBTLE);
-                nativeSetupAction(page, target);
-            }
+            case GRAPHICS -> buildGraphicsSettings(page, game);
             case CONTROLS -> {
                 if (game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
                         new String[]{"On", "Off"}, null);
-                heading(page, "Configure in-game touch and controller options in native setup.", 15, SUBTLE);
-                nativeSetupAction(page, target);
+                heading(page, "Configure in-game touch and controller options in the game.", 15, SUBTLE);
+                if (game != null) nativeSetupAction(page, game);
             }
             case SCREENS -> {
                 settingChoice(page, "Game launch display", "game_display", DISPLAY_CHOICES, game);
@@ -400,10 +425,23 @@ public final class LibraryActivity extends Activity {
     }
 
     private void nativeSetupAction(LinearLayout page, Game game) {
-        action(page, "Open " + game.name() + " setup", false, () -> openBuild(game));
+        action(page, "Open " + game.name() + " setup", false, () -> launchBuild(game, false));
+    }
+
+    private void buildGraphicsSettings(LinearLayout page, Game game) {
+        Game target = game == null ? selected : game;
+        Intent launch = getPackageManager().getLaunchIntentForPackage(target.nativePackage());
+        heading(page, supportsGraphics(launch)
+                ? "Changes apply the next time you start the game from Vita Native."
+                : "These settings require a compatible native build to take effect.", 15, SUBTLE);
+        settingChoice(page, "Render scale", "render_scale", RENDER_SCALES, game);
+        settingChoice(page, "Anti-aliasing", "post_aa", GRAPHICS_TOGGLE, game);
+        settingChoice(page, "Sharpening", "sharpen", SHARPENING, game);
+        settingChoice(page, "FPS overlay", "fps_overlay", GRAPHICS_TOGGLE, game);
     }
 
     private void openGameSettings() {
+        gameSettingsFromLibrary = active == Tab.LIBRARY;
         active = Tab.SETTINGS;
         editingGame = selected;
         section = Section.LIBRARY;
@@ -412,6 +450,10 @@ public final class LibraryActivity extends Activity {
     }
 
     private void closeGameSettings() {
+        if (gameSettingsFromLibrary) {
+            switchTab(Tab.LIBRARY, !getWindow().getDecorView().isInTouchMode());
+            return;
+        }
         editingGame = null;
         refreshSettings(!getWindow().getDecorView().isInTouchMode());
     }
@@ -734,10 +776,32 @@ public final class LibraryActivity extends Activity {
     }
 
     private void openBuild(Game game) {
+        launchBuild(game, true);
+    }
+
+    private boolean supportsGraphics(Intent launch) {
+        if (launch == null || launch.getComponent() == null) return false;
+        try {
+            Bundle metadata = getPackageManager()
+                    .getActivityInfo(launch.getComponent(), PackageManager.GET_META_DATA).metaData;
+            return metadata != null && metadata.getBoolean(NATIVE_GRAPHICS);
+        } catch (PackageManager.NameNotFoundException error) {
+            return false;
+        }
+    }
+
+    private void launchBuild(Game game, boolean applyGraphics) {
         Intent launch = getPackageManager().getLaunchIntentForPackage(game.nativePackage());
         if (launch == null) {
             status.setText("Install the native Android build for " + game.name() + " first.");
             return;
+        }
+        if (applyGraphics && supportsGraphics(launch)) {
+            Bundle graphics = new Bundle();
+            for (String key : new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay"}) {
+                graphics.putInt(key, effectiveChoice(game, key));
+            }
+            launch.putExtra(NATIVE_GRAPHICS, graphics);
         }
         try {
             if (effectiveChoice(game, "game_display") == 1) {

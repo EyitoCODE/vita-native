@@ -41,16 +41,18 @@ adb shell am start -n dev.vitanative.library/.LibraryActivity -a dev.vitanative.
 Start with a controller-first, PS4-inspired horizontal library and a separate utility row for settings and storage. Use an original color palette, typography, icons, motion, and layout proportions. Each game tile opens a detail screen with Play, Build, and Shortcuts. The D-pad and touch must work through the same actions, with a visible focus indicator and Back returning to the previous game tile. Keep navigation independent of the theme so other console-inspired themes can be added later.
 
 The main tabs are **Library**, **Builds**, **Storage**, and **Settings**.
-Use touch or the D-pad to navigate. L1 and R1 switch main tabs by default.
+The top toolbar shows the current tab beside Back, including the current
+Settings section. Use touch or the D-pad to navigate. L1 and R1 switch main
+tabs by default.
 Storage shows free internal space and links to Android's storage controls.
 Builds shows installation status and links to the PC build instructions.
 
 | Settings tab | What it controls |
 | --- | --- |
 | Library | Default shortcut type, launch confirmation, and shortcut export folder. |
-| Console | The selected title and a link to its native setup for game runtime options such as audio. |
-| Graphics | A link to the installed native build's graphics and frame rate settings. |
-| Controls | L1/R1 navigation in Vita Native and a link to the game's native controls. |
+| Console | Information about where to set in-game audio. Per-game settings can also open native setup. |
+| Graphics | Render scale, anti-aliasing, sharpening, and the FPS overlay. |
+| Controls | L1/R1 navigation in Vita Native. Per-game settings can open native setup. |
 | Screens | Android's default display or a secondary display when Android permits the native build to start there. The setting routes the launch and does not split gameplay across two screens. |
 | Users | Create and switch local launcher profiles, or create a profile linked to a Vita3K user directory. |
 | App | Startup page and a link to Android's app settings. |
@@ -59,15 +61,27 @@ Builds shows installation status and links to the PC build instructions.
 | About | App version, project links, and credits. |
 
 **Game settings** on a library entry mirrors the game-related tabs. A game can
-override shortcut type, export folder, launch confirmation, and display selection,
+override shortcut type, export folder, launch confirmation, graphics, and display selection,
 or inherit the active profile's defaults. The Default profile keeps settings
 from earlier Vita Native versions.
 
 To link Vita3K, choose **Settings → Users → Import Vita3K user** and pick the user
 directory that contains `savedata`, for example `ux0/user/00`. If Android's
 folder picker hides that location, use a copy in shared storage. The profile
-keeps read access to that directory. The installed native build still manages
-its own saves, graphics, audio, and in-game controls.
+keeps read access to that directory. The installed native build manages its
+own saves, audio, and in-game controls.
+
+### Native graphics integration
+
+For a compatible nativ-SP checkout, run
+`python tools/enable_nativ_graphics.py <nativ-source-directory>` before exporting
+the game APK. Install the exported APK alongside Vita Native. For an in-place
+update use the same package name, export signing key, and game data as before.
+
+Vita Native sends the active profile's graphics choices on Play, including
+Android and frontend shortcuts. Compatible builds apply them at game startup.
+**Native build default** uses the installed game's settings for that option.
+Older APKs still launch and keep their existing settings.
 
 [Sony's PS4 home screen guide](https://manuals.playstation.net/document/en/ps4/basic/screens.html)
 informed the separation of the library and utility row. Peanuts Native's
