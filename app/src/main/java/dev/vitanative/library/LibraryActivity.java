@@ -89,6 +89,8 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    private static final String[] FILTERS = {"All", "Ready", "Needs a build", "Not supported"};
+    private int filter;
     private Tab active = Tab.LIBRARY;
     private Section section = Section.LIBRARY;
     private Button sectionButton;
@@ -121,6 +123,7 @@ public final class LibraryActivity extends Activity {
             active = Tab.valueOf(preferences.getString("last_tab", Tab.LIBRARY.name()));
         }
         if (state != null) {
+            filter = state.getInt("filter");
             String savedTab = state.getString("tab");
             if (savedTab != null) active = Tab.valueOf(savedTab);
             section = Section.valueOf(state.getString("section", Section.LIBRARY.name()));
@@ -163,6 +166,7 @@ public final class LibraryActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("selected", selected.titleId());
         state.putString("tab", active.name());
+        state.putInt("filter", filter);
         state.putString("section", section.name());
         if (exporting != null) state.putString("exporting", exporting.titleId());
         if (editingGame != null) state.putString("editing_game", editingGame.titleId());
@@ -191,24 +195,27 @@ public final class LibraryActivity extends Activity {
         page.setPadding(sidePadding, 0, sidePadding, dp(24));
         viewport.addView(page);
 
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(0, dp(10), 0, dp(18));
-        page.addView(tabs);
         Button selectedTab = null;
-        for (Tab tab : Tab.values()) {
-            Button item = button(tab.label, tab == active);
-            item.setSelected(tab == active);
-            if (tab == active) selectedTab = item;
-            item.setOnClickListener(view -> switchTab(tab, !view.isInTouchMode()));
-            item.setOnKeyListener((view, key, event) -> {
-                if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
-                if (event.getAction() == KeyEvent.ACTION_DOWN) switchAdjacentTab(tab, key == KeyEvent.KEYCODE_DPAD_RIGHT);
-                return true;
-            });
-            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
-            slot.rightMargin = dp(5);
-            item.setPadding(dp(3), 0, dp(3), 0);
-            tabs.addView(item, slot);
+        if (active == Tab.LIBRARY) {
+            LinearLayout tabs = new LinearLayout(this);
+            tabs.setPadding(0, dp(10), 0, dp(18));
+            page.addView(tabs);
+            for (int i = 0; i < FILTERS.length; i++) {
+                int index = i;
+                Button item = button(FILTERS[i], i == filter);
+                item.setSelected(i == filter);
+                if (i == filter) selectedTab = item;
+                item.setOnClickListener(view -> selectFilter(index, !view.isInTouchMode()));
+                item.setOnKeyListener((view, key, event) -> {
+                    if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) adjacentFilter(key == KeyEvent.KEYCODE_DPAD_RIGHT);
+                    return true;
+                });
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
+                slot.rightMargin = dp(5);
+                item.setPadding(dp(3), 0, dp(3), 0);
+                tabs.addView(item, slot);
+            }
         }
         switch (active) {
             case LIBRARY -> buildLibrary(page);
@@ -244,6 +251,13 @@ public final class LibraryActivity extends Activity {
         TextView toolbarTitle = heading(toolbar, label, 22, TEXT);
         toolbarTitle.setAccessibilityHeading(true);
         toolbarTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Button settings = button("⚙", active == Tab.SETTINGS);
+        settings.setTextSize(27);
+        settings.setPadding(0, 0, 0, 0);
+        settings.setContentDescription("Settings");
+        settings.setOnClickListener(view -> switchTab(Tab.SETTINGS, false));
+        toolbar.addView(settings, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
     }
 
     private void switchTab(Tab tab, boolean focusTab) {
@@ -254,9 +268,24 @@ public final class LibraryActivity extends Activity {
         showPage(focusTab);
     }
 
-    private void switchAdjacentTab(Tab tab, boolean forward) {
-        int index = tab.ordinal() + (forward ? 1 : -1);
-        if (index >= 0 && index < Tab.values().length) switchTab(Tab.values()[index], true);
+    private void selectFilter(int index, boolean focus) {
+        filter = index;
+        showPage(focus);
+    }
+
+    private void adjacentFilter(boolean forward) {
+        if (active != Tab.LIBRARY) return;
+        int index = filter + (forward ? 1 : -1);
+        if (index >= 0 && index < FILTERS.length) selectFilter(index, true);
+    }
+
+    private boolean matchesFilter(Game game) {
+        return switch (filter) {
+            case 1 -> installed(game);
+            case 2 -> !installed(game) && Game.find(game.titleId()) != null;
+            case 3 -> !installed(game) && Game.find(game.titleId()) == null;
+            default -> true;
+        };
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -264,7 +293,7 @@ public final class LibraryActivity extends Activity {
         if (effectiveChoice(null, SHOULDER_NAV) == 0
                 && (key == KeyEvent.KEYCODE_BUTTON_L1 || key == KeyEvent.KEYCODE_BUTTON_R1)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                switchAdjacentTab(active, key == KeyEvent.KEYCODE_BUTTON_R1);
+                adjacentFilter(key == KeyEvent.KEYCODE_BUTTON_R1);
             }
             return true;
         }
@@ -279,6 +308,13 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrary(LinearLayout page) {
+        List<LibraryFiles.Entry> visible = libraryEntries.stream()
+                .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
+        if (visible.isEmpty()) {
+            heading(page, "No games in this filter", 22, SUBTLE);
+            return;
+        }
+        if (!matchesFilter(selected)) selected = visible.get(0).game();
         HorizontalScrollView rail = new HorizontalScrollView(this);
         rail.setHorizontalScrollBarEnabled(false);
         LinearLayout cards = new LinearLayout(this);
@@ -287,6 +323,7 @@ public final class LibraryActivity extends Activity {
         page.addView(rail);
         for (LibraryFiles.Entry entry : libraryEntries) {
             Game game = entry.game();
+            if (!matchesFilter(game)) continue;
             Button card = button(game.name() + "\n" + gameStatus(game), true);
             card.setContentDescription(game.name() + ", select game");
             card.setTextSize(20);
@@ -740,7 +777,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void refreshPage() {
-        if (active == Tab.LIBRARY) updateSelection(selected);
+        if (active == Tab.LIBRARY && title != null) updateSelection(selected);
         if (active == Tab.BUILDS) {
             boolean installed = installed(selected);
             buildState.setText(installed ? "Native Android package installed" : "Native Android package needed");
