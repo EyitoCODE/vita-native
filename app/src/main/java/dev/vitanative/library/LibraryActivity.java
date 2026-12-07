@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -13,8 +14,13 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.StatFs;
+import android.provider.Settings;
+import android.text.format.Formatter;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
@@ -36,31 +42,49 @@ public final class LibraryActivity extends Activity {
     private static final int FOCUS = Color.rgb(94, 150, 135);
     private static final int ACCENT = Color.rgb(44, 103, 91);
     private static final int BACKGROUND = Color.rgb(10, 24, 32);
+    private static final String PROJECT = "https://github.com/EyitoCODE/vita-native";
+    private static final String[] SHORTCUT_CHOICES = {"Ask each time", "Export .psvita", "Pin Android shortcut"};
+    private enum Tab {
+        LIBRARY("Library"), BUILDS("Builds"), STORAGE("Storage"), SETTINGS("Settings");
 
+        final String label;
+
+        Tab(String label) {
+            this.label = label;
+        }
+    }
+
+    private Tab active = Tab.LIBRARY;
+    private SharedPreferences preferences;
     private Game selected = Game.SUPPORTED.get(0);
     private Game exporting;
     private TextView title;
     private TextView details;
     private Button playButton;
-    private Button pinButton;
     private TextView status;
+    private TextView buildState;
+    private Button buildPlay;
+    private TextView availableSpace;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        preferences = getSharedPreferences("library", MODE_PRIVATE);
         if (state != null) {
+            String savedTab = state.getString("tab");
+            if (savedTab != null) active = Tab.valueOf(savedTab);
             Game restored = Game.find(state.getString("selected"));
             if (restored != null) selected = restored;
             exporting = Game.find(state.getString("exporting"));
         }
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
-        buildLibrary();
+        showPage(false);
         handleLaunch(getIntent());
     }
 
     @Override protected void onResume() {
         super.onResume();
-        updateSelection(selected);
+        refreshPage();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -71,11 +95,14 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("selected", selected.titleId());
+        state.putString("tab", active.name());
         if (exporting != null) state.putString("exporting", exporting.titleId());
         super.onSaveInstanceState(state);
     }
 
-    private void buildLibrary() {
+    private void showPage(boolean focusTab) {
+        title = details = buildState = availableSpace = null;
+        playButton = buildPlay = null;
         ScrollView viewport = new ScrollView(this);
         viewport.setFillViewport(true);
         viewport.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -86,6 +113,67 @@ public final class LibraryActivity extends Activity {
         viewport.addView(page);
 
         heading(page, "Vita Native", 20, TEXT);
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setPadding(0, dp(10), 0, dp(18));
+        page.addView(tabs);
+        Button selectedTab = null;
+        for (Tab tab : Tab.values()) {
+            Button item = button(tab.label, tab == active);
+            item.setSelected(tab == active);
+            if (tab == active) selectedTab = item;
+            item.setOnClickListener(view -> switchTab(tab, !view.isInTouchMode()));
+            item.setOnKeyListener((view, key, event) -> {
+                if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                if (event.getAction() == KeyEvent.ACTION_DOWN) switchAdjacentTab(tab, key == KeyEvent.KEYCODE_DPAD_RIGHT);
+                return true;
+            });
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
+            slot.rightMargin = dp(5);
+            item.setPadding(dp(3), 0, dp(3), 0);
+            tabs.addView(item, slot);
+        }
+        switch (active) {
+            case LIBRARY -> buildLibrary(page);
+            case BUILDS -> buildStatus(page);
+            case STORAGE -> buildStorage(page);
+            case SETTINGS -> buildSettings(page);
+        }
+        status = heading(page, "", 15, TEXT);
+        status.setPadding(0, dp(8), 0, 0);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        refreshPage();
+        setContentView(viewport);
+        if (focusTab && selectedTab != null) selectedTab.requestFocusFromTouch();
+    }
+
+    private void switchTab(Tab tab, boolean focusTab) {
+        if (tab == active) return;
+        active = tab;
+        showPage(focusTab);
+    }
+
+    private void switchAdjacentTab(Tab tab, boolean forward) {
+        int index = tab.ordinal() + (forward ? 1 : -1);
+        if (index >= 0 && index < Tab.values().length) switchTab(Tab.values()[index], true);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if (key == KeyEvent.KEYCODE_BUTTON_L1 || key == KeyEvent.KEYCODE_BUTTON_R1) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                switchAdjacentTab(active, key == KeyEvent.KEYCODE_BUTTON_R1);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public void onBackPressed() {
+        if (active != Tab.LIBRARY) switchTab(Tab.LIBRARY, !getWindow().getDecorView().isInTouchMode());
+        else super.onBackPressed();
+    }
+
+    private void buildLibrary(LinearLayout page) {
         heading(page, "Library", 34, TEXT);
         HorizontalScrollView rail = new HorizontalScrollView(this);
         rail.setHorizontalScrollBarEnabled(false);
@@ -122,13 +210,84 @@ public final class LibraryActivity extends Activity {
                 ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         page.addView(actions);
         playButton = action(actions, "Play", true, () -> play(selected));
-        pinButton = action(actions, "Pin Android shortcut", false, this::pin);
-        action(actions, "Export .psvita", false, this::pickExport);
-        status = heading(page, "", 15, TEXT);
-        status.setPadding(0, dp(8), 0, 0);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        updateSelection(selected);
-        setContentView(viewport);
+        action(actions, "Create shortcut", false, this::createShortcut);
+    }
+
+    private void buildStatus(LinearLayout page) {
+        heading(page, "Builds", 34, TEXT);
+        heading(page, selected.name(), 25, TEXT);
+        buildState = heading(page, "", 15, SUBTLE);
+        heading(page, "Build and install your native APK on the PC using Project Nativ.", 15, SUBTLE);
+        buildPlay = action(page, "Open installed build", true, () -> play(selected));
+        action(page, "View build guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
+    }
+
+    private void buildStorage(LinearLayout page) {
+        heading(page, "Storage", 34, TEXT);
+        availableSpace = heading(page, "", 22, TEXT);
+        heading(page, "Shortcut exports go to the folder you choose. Native game data stays with the installed game.", 15, SUBTLE);
+        action(page, "Export " + selected.name() + " .psvita", true, this::pickExport);
+        if (installed(selected)) {
+            action(page, "Manage installed game storage", false, () -> openSystem(
+                    new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + selected.nativePackage()))));
+        }
+    }
+
+    private void buildSettings(LinearLayout page) {
+        heading(page, "Settings", 34, TEXT);
+        heading(page, "Shortcuts", 23, TEXT);
+        int current = preferences.getInt("shortcut", 0);
+        action(page, "Preferred action  ·  " + SHORTCUT_CHOICES[current], true, () ->
+                new AlertDialog.Builder(this).setTitle("Preferred shortcut action")
+                        .setSingleChoiceItems(SHORTCUT_CHOICES, current, (dialog, index) -> {
+                            preferences.edit().putInt("shortcut", index).apply();
+                            dialog.dismiss();
+                            showPage(!getWindow().getDecorView().isInTouchMode());
+                        }).setNegativeButton("Cancel", null).show());
+        boolean supported = getSystemService(ShortcutManager.class).isRequestPinShortcutSupported();
+        heading(page, supported ? "The current home launcher accepts pinned shortcuts."
+                : "The current home launcher does not support pinned shortcuts.", 15, SUBTLE);
+        action(page, "Android home app settings", false, () -> openSystem(new Intent(Settings.ACTION_HOME_SETTINGS)));
+        heading(page, "About", 23, TEXT).setPadding(0, dp(12), 0, 0);
+        action(page, "Project and credits", false, () -> openWeb(PROJECT + "#credits"));
+    }
+
+    private void refreshPage() {
+        if (active == Tab.LIBRARY) updateSelection(selected);
+        if (active == Tab.BUILDS) {
+            boolean installed = installed(selected);
+            buildState.setText(installed ? "Native Android package installed" : "Native Android package needed");
+            buildPlay.setEnabled(installed);
+        }
+        if (active == Tab.STORAGE) {
+            long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
+            availableSpace.setText(Formatter.formatFileSize(this, free) + " free on internal storage");
+        }
+    }
+
+    private void createShortcut() {
+        switch (preferences.getInt("shortcut", 0)) {
+            case 1 -> pickExport();
+            case 2 -> pin();
+            default -> new AlertDialog.Builder(this).setTitle("Create shortcut")
+                    .setItems(new String[]{"Export .psvita", "Pin Android shortcut"}, (dialog, index) -> {
+                        if (index == 0) pickExport();
+                        else pin();
+                    }).setNegativeButton("Cancel", null).show();
+        }
+    }
+
+    private void openWeb(String url) {
+        openSystem(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+    }
+
+    private void openSystem(Intent intent) {
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            status.setText("This action is unavailable on this device.");
+        }
     }
 
     private void updateSelection(Game game) {
@@ -138,7 +297,6 @@ public final class LibraryActivity extends Activity {
         details.setText(game.titleId() + "  ·  " + game.version() + "  ·  "
                 + (installed ? "Native build installed" : "Install the PC-built Android package to play"));
         playButton.setEnabled(installed);
-        pinButton.setEnabled(installed);
     }
 
     private boolean installed(Game game) {
@@ -164,6 +322,8 @@ public final class LibraryActivity extends Activity {
             status.setText("Vita Native does not support that title ID.");
             return;
         }
+        selected = requested;
+        switchTab(Tab.LIBRARY, false);
         updateSelection(requested);
         play(requested);
     }
@@ -182,6 +342,10 @@ public final class LibraryActivity extends Activity {
     }
 
     private void pin() {
+        if (!installed(selected)) {
+            status.setText("Install the native build before pinning an Android shortcut.");
+            return;
+        }
         ShortcutManager manager = getSystemService(ShortcutManager.class);
         if (!manager.isRequestPinShortcutSupported()) {
             status.setText("The current Android home launcher does not support pinned shortcuts.");

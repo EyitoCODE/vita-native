@@ -40,7 +40,16 @@ adb shell am start -n dev.vitanative.library/.LibraryActivity -a dev.vitanative.
 
 Start with a controller-first, PS4-inspired horizontal library and a separate utility row for settings and storage. Use an original color palette, typography, icons, motion, and layout proportions. Each game tile opens a detail screen with Play, Build, and Shortcuts. The D-pad and touch must work through the same actions, with a visible focus indicator and Back returning to the previous game tile. Keep navigation independent of the theme so other console-inspired themes can be added later.
 
-Peanuts Native's library on the RP6 informed the quick Continue entry and the grouping of Find, Sort, View, and Settings. Its frontend documentation is also a reference for using one launch entry point for both shortcuts.
+The first utility row has **Library**, **Builds**, **Storage**, and **Settings**.
+Left and right move between focused tabs. L1 and R1 change tabs from anywhere
+on a page. Settings stores which action **Create shortcut** opens. Storage shows
+free internal space and links to Android's storage controls for the installed
+game. Builds shows installation status and links to the PC build instructions.
+
+[Sony's PS4 home screen guide](https://manuals.playstation.net/document/en/ps4/basic/screens.html)
+informed the separation of the library and utility row. Peanuts Native's
+library and grouped Settings screens on the RP6 informed how Vita Native
+organizes shortcuts, storage, and project information.
 
 ## Credits
 
