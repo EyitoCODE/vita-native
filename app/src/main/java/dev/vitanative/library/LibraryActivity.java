@@ -93,6 +93,7 @@ public final class LibraryActivity extends Activity {
     private int filter;
     private Tab active = Tab.LIBRARY;
     private Section section = Section.LIBRARY;
+    private int settingsPage;
     private Button sectionButton;
     private UserProfiles profiles;
     private SharedPreferences preferences;
@@ -127,6 +128,7 @@ public final class LibraryActivity extends Activity {
             String savedTab = state.getString("tab");
             if (savedTab != null) active = Tab.valueOf(savedTab);
             section = Section.valueOf(state.getString("section", Section.LIBRARY.name()));
+            settingsPage = state.getInt("settings_page");
             Game restored = Game.find(state.getString("selected"));
             if (restored != null) selected = restored;
             exporting = Game.find(state.getString("exporting"));
@@ -168,6 +170,7 @@ public final class LibraryActivity extends Activity {
         state.putString("tab", active.name());
         state.putInt("filter", filter);
         state.putString("section", section.name());
+        state.putInt("settings_page", settingsPage);
         if (exporting != null) state.putString("exporting", exporting.titleId());
         if (editingGame != null) state.putString("editing_game", editingGame.titleId());
         state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
@@ -415,38 +418,106 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildSettingsSection(LinearLayout page, Game game) {
+        if (section == Section.LIBRARY) {
+            buildLibrarySettings(page, game);
+            return;
+        }
+        String[] groups = switch (section) {
+            case CONSOLE -> new String[]{"Runtime", "Game"};
+            case GRAPHICS -> new String[]{"Image", "Performance"};
+            case CONTROLS -> new String[]{"Navigation", "Game controls"};
+            case SCREENS -> new String[]{"Displays", "Android"};
+            case USERS -> new String[]{"Profiles", "Vita3K"};
+            case APP -> new String[]{"Startup", "Android"};
+            case HELP -> new String[]{"Guides", "Support"};
+            case DEVELOPER -> new String[]{"Diagnostics", "Runtime"};
+            case ABOUT -> new String[]{"Overview", "Credits"};
+            default -> throw new IllegalStateException();
+        };
+        LinearLayout tabs = new LinearLayout(this);
+        page.addView(tabs);
+        for (int i = 0; i < groups.length; i++) {
+            int index = i;
+            Button tab = button(groups[i], i == settingsPage);
+            tab.setTag("settings-page-" + i);
+            tab.setSelected(i == settingsPage);
+            tab.setOnClickListener(view -> {
+                boolean focus = !view.isInTouchMode();
+                settingsPage = index;
+                showPage(false);
+                View selected = getWindow().getDecorView().findViewWithTag("settings-page-" + index);
+                if (focus && selected != null) selected.requestFocusFromTouch();
+            });
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(44), 1);
+            slot.rightMargin = dp(5);
+            tabs.addView(tab, slot);
+        }
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(12), dp(12), dp(12), dp(12));
+        panel.setBackground(shape(SURFACE, false));
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2);
+        position.topMargin = dp(12);
+        page.addView(panel, position);
+        buildGroupedSettings(panel, game);
+    }
+
+    private void buildGroupedSettings(LinearLayout page, Game game) {
         Game target = game == null ? selected : game;
         switch (section) {
             case LIBRARY -> buildLibrarySettings(page, game);
             case CONSOLE -> {
-                if (game != null) heading(page, game.name() + " (" + game.titleId() + ")", 19, TEXT);
-                heading(page, "Game audio is configured in the native game.", 15, SUBTLE);
-                if (game != null) nativeSetupAction(page, game);
+                if (settingsPage == 0) {
+                    heading(page, "Native Vita runtime", 23, TEXT);
+                    heading(page, "Graphics defaults are applied by Vita Native when a compatible game starts.", 15, SUBTLE);
+                    heading(page, "Audio and game timing currently use the native runtime configuration.", 15, SUBTLE);
+                } else {
+                    heading(page, target.name(), 23, TEXT);
+                    heading(page, target.titleId() + " · " + gameStatus(target), 15, SUBTLE);
+                    if (installed(target)) action(page, "Installed game details", false, () -> openSystem(
+                            new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + target.nativePackage()))));
+                }
             }
             case GRAPHICS -> buildGraphicsSettings(page, game);
             case CONTROLS -> {
-                if (game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
+                if (settingsPage == 0 && game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
                         new String[]{"On", "Off"}, null);
-                heading(page, "Configure in-game touch and controller options in the game.", 15, SUBTLE);
-                if (game != null) nativeSetupAction(page, game);
+                if (settingsPage == 0) heading(page, "Use the D-pad to move, confirm to select, and Back to return. Hold a game tile for its configuration.", 15, SUBTLE);
+                else heading(page, "Touch controls and button mapping currently use the native game's configuration.", 15, SUBTLE);
             }
             case SCREENS -> {
+                if (settingsPage == 1) {
+                    action(page, "Android display settings", false, () -> openSystem(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
+                    break;
+                }
                 settingChoice(page, "Game launch display", "game_display", DISPLAY_CHOICES, game);
                 connectedDisplay = heading(page, "", 15, SUBTLE);
                 heading(page, "Android uses its default display if the native build cannot open on a secondary screen.", 15, SUBTLE);
             }
             case USERS -> buildUserSettings(page);
             case APP -> {
-                settingChoice(page, "Startup page", STARTUP, new String[]{"Library", "Last main tab"}, null);
+                if (settingsPage == 0) {
+                    settingChoice(page, "Startup page", STARTUP, new String[]{"Library", "Last main tab"}, null);
+                    break;
+                }
                 action(page, "Android app settings", false, () -> openSystem(
                         new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
             }
             case HELP -> {
+                if (settingsPage == 1) {
+                    action(page, "GitHub issues", false, () -> openWeb(PROJECT + "/issues"));
+                    break;
+                }
                 action(page, "Build and setup guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
                 action(page, "Frontend shortcut guide", false, () -> openWeb(PROJECT + "#shortcuts"));
-                action(page, "GitHub issues", false, () -> openWeb(PROJECT + "/issues"));
             }
             case DEVELOPER -> {
+                if (settingsPage == 1) {
+                    heading(page, target.titleId() + " · " + gameStatus(target), 19, TEXT);
+                    heading(page, supportsGraphics(getPackageManager().getLaunchIntentForPackage(target.nativePackage()))
+                            ? "Vita Native graphics integration available" : "Graphics integration unavailable for this build", 15, SUBTLE);
+                    break;
+                }
                 String diagnostics = diagnostics(target);
                 heading(page, diagnostics, 15, SUBTLE);
                 action(page, "Copy diagnostics", false, () -> {
@@ -456,8 +527,16 @@ public final class LibraryActivity extends Activity {
                 });
             }
             case ABOUT -> {
-                heading(page, "Vita Native " + version(), 19, TEXT);
-                action(page, "Project and credits", false, () -> openWeb(PROJECT + "#credits"));
+                if (settingsPage == 0) {
+                    heading(page, "Vita Native " + version(), 23, TEXT);
+                    heading(page, "Your Vita game library and native Android build settings.", 15, SUBTLE);
+                    action(page, "GitHub project", false, () -> openWeb(PROJECT));
+                } else {
+                    action(page, "Project Nativ", false, () -> openWeb("https://github.com/TheLostPantheon/nativ"));
+                    action(page, "nativ-SP", false, () -> openWeb("https://github.com/Luufen/nativ-SP"));
+                    action(page, "Peanuts Native · interface inspiration", false, () -> openWeb("https://github.com/igawa6/peanuts-native"));
+                    action(page, "Vita3K", false, () -> openWeb("https://github.com/Vita3K/Vita3K"));
+                }
             }
         }
     }
@@ -492,6 +571,7 @@ public final class LibraryActivity extends Activity {
     private void switchSection(Section entry, boolean focusSection) {
         if (section == entry) return;
         section = entry;
+        settingsPage = 0;
         refreshSettings(focusSection);
     }
 
@@ -527,10 +607,14 @@ public final class LibraryActivity extends Activity {
         heading(page, supportsGraphics(launch)
                 ? "Changes apply the next time you start the game from Vita Native."
                 : "These settings require a compatible native build to take effect.", 15, SUBTLE);
+        if (settingsPage == 1) {
+            settingChoice(page, "FPS overlay", "fps_overlay", GRAPHICS_TOGGLE, game);
+            heading(page, "Frame rate and game timing are controlled by the native runtime.", 15, SUBTLE);
+            return;
+        }
         settingChoice(page, "Render scale", "render_scale", RENDER_SCALES, game);
         settingChoice(page, "Anti-aliasing", "post_aa", GRAPHICS_TOGGLE, game);
         settingChoice(page, "Sharpening", "sharpen", SHARPENING, game);
-        settingChoice(page, "FPS overlay", "fps_overlay", GRAPHICS_TOGGLE, game);
     }
 
     private void openGameSettings() {
@@ -538,6 +622,7 @@ public final class LibraryActivity extends Activity {
         active = Tab.SETTINGS;
         editingGame = selected;
         section = Section.LIBRARY;
+        settingsPage = 0;
         rememberTab();
         refreshSettings(!getWindow().getDecorView().isInTouchMode());
     }
@@ -574,9 +659,15 @@ public final class LibraryActivity extends Activity {
     private void buildUserSettings(LinearLayout page) {
         UserProfiles.Profile current = profiles.active();
         heading(page, "Each profile has its own launcher defaults and per-game overrides.", 15, SUBTLE);
+        if (settingsPage == 1) {
+            action(page, "Import Vita3K user", false, this::pickVita3kUser);
+            heading(page, current.vita3kFolder() == null ? "No Vita3K user folder linked to this profile."
+                    : "Vita3K user folder linked to " + current.name(), 15, SUBTLE);
+            heading(page, "Import links a folder to a new profile. Native game saves are managed by the runtime.", 15, SUBTLE);
+            return;
+        }
         action(page, "Switch profile  ·  " + current.name(), false, this::chooseProfile);
         action(page, "Add local profile", false, () -> addProfile(null));
-        action(page, "Import Vita3K user", false, this::pickVita3kUser);
         if (current.vita3kFolder() != null) {
             Uri folder = Uri.parse(current.vita3kFolder());
             boolean linked = hasReadAccess(folder);

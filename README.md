@@ -116,3 +116,5 @@ Muramasa launcher informed the game settings entry point and Android file picker
 - [Vita3K](https://github.com/Vita3K/Vita3K) is the compatibility reference.
 
 Document reused source and its applicable license and notices before incorporating it. User game files, firmware, keys, saves, and generated game builds stay local.
+
+Other Settings sections use grouped mini-tabs: Console (Runtime, Game), Graphics (Image, Performance), Controls (Navigation, Game controls), Screens (Displays, Android), Users (Profiles, Vita3K), App (Startup, Android), Help (Guides, Support), Developer (Diagnostics, Runtime), and About (Overview, Credits). Runtime controls that are not integrated are described in the corresponding panel.
