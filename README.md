@@ -42,14 +42,20 @@ Start with a controller-first, PS4-inspired horizontal library and a separate ut
 
 The first utility row has **Library**, **Builds**, **Storage**, and **Settings**.
 Left and right move between focused tabs. L1 and R1 change tabs from anywhere
-on a page. Settings stores which action **Create shortcut** opens. Storage shows
+on a page. **Settings** sets global defaults for shortcut action, launch
+confirmation, and the starting folder in the shortcut export picker. **Game
+settings** on a library entry can override each of them or follow the global
+value. Graphics, audio, and controls still live in the separate installed native
+runtime. The game settings screen links to its setup. Storage shows
 free internal space and links to Android's storage controls for the installed
 game. Builds shows installation status and links to the PC build instructions.
 
 [Sony's PS4 home screen guide](https://manuals.playstation.net/document/en/ps4/basic/screens.html)
 informed the separation of the library and utility row. Peanuts Native's
 library and grouped Settings screens on the RP6 informed how Vita Native
-organizes shortcuts, storage, and project information.
+organizes shortcuts, storage, and project information. Its distinction between
+default and per-game settings informed Vita Native's override behavior. The
+Muramasa launcher informed the game settings entry point and Android file picker.
 
 ## Credits
 

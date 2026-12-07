@@ -17,6 +17,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.StatFs;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.format.Formatter;
 import android.view.Gravity;
@@ -36,6 +37,7 @@ public final class LibraryActivity extends Activity {
     private static final String PLAY = "dev.vitanative.library.PLAY";
     private static final String TITLE_ID = "title_id";
     private static final int EXPORT = 1;
+    private static final int EXPORT_FOLDER = 2;
     private static final int TEXT = Color.rgb(239, 242, 240);
     private static final int SUBTLE = Color.rgb(179, 194, 196);
     private static final int SURFACE = Color.rgb(27, 48, 51);
@@ -44,6 +46,7 @@ public final class LibraryActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(10, 24, 32);
     private static final String PROJECT = "https://github.com/EyitoCODE/vita-native";
     private static final String[] SHORTCUT_CHOICES = {"Ask each time", "Export .psvita", "Pin Android shortcut"};
+    private static final String[] LAUNCH_CHOICES = {"Open immediately", "Confirm before opening"};
     private enum Tab {
         LIBRARY("Library"), BUILDS("Builds"), STORAGE("Storage"), SETTINGS("Settings");
 
@@ -58,6 +61,8 @@ public final class LibraryActivity extends Activity {
     private SharedPreferences preferences;
     private Game selected = Game.SUPPORTED.get(0);
     private Game exporting;
+    private Game editingGame;
+    private String folderScope;
     private TextView title;
     private TextView details;
     private Button playButton;
@@ -75,6 +80,8 @@ public final class LibraryActivity extends Activity {
             Game restored = Game.find(state.getString("selected"));
             if (restored != null) selected = restored;
             exporting = Game.find(state.getString("exporting"));
+            editingGame = Game.find(state.getString("editing_game"));
+            folderScope = state.getString("folder_scope");
         }
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
@@ -97,6 +104,8 @@ public final class LibraryActivity extends Activity {
         state.putString("selected", selected.titleId());
         state.putString("tab", active.name());
         if (exporting != null) state.putString("exporting", exporting.titleId());
+        if (editingGame != null) state.putString("editing_game", editingGame.titleId());
+        if (folderScope != null) state.putString("folder_scope", folderScope);
         super.onSaveInstanceState(state);
     }
 
@@ -148,6 +157,7 @@ public final class LibraryActivity extends Activity {
 
     private void switchTab(Tab tab, boolean focusTab) {
         if (tab == active) return;
+        editingGame = null;
         active = tab;
         showPage(focusTab);
     }
@@ -169,7 +179,10 @@ public final class LibraryActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (active != Tab.LIBRARY) switchTab(Tab.LIBRARY, !getWindow().getDecorView().isInTouchMode());
+        if (editingGame != null) {
+            editingGame = null;
+            showPage(!getWindow().getDecorView().isInTouchMode());
+        } else if (active != Tab.LIBRARY) switchTab(Tab.LIBRARY, !getWindow().getDecorView().isInTouchMode());
         else super.onBackPressed();
     }
 
@@ -211,6 +224,7 @@ public final class LibraryActivity extends Activity {
         page.addView(actions);
         playButton = action(actions, "Play", true, () -> play(selected));
         action(actions, "Create shortcut", false, this::createShortcut);
+        action(actions, "Game settings", false, this::openGameSettings);
     }
 
     private void buildStatus(LinearLayout page) {
@@ -235,22 +249,98 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildSettings(LinearLayout page) {
-        heading(page, "Settings", 34, TEXT);
-        heading(page, "Shortcuts", 23, TEXT);
-        int current = preferences.getInt("shortcut", 0);
-        action(page, "Preferred action  ·  " + SHORTCUT_CHOICES[current], true, () ->
-                new AlertDialog.Builder(this).setTitle("Preferred shortcut action")
-                        .setSingleChoiceItems(SHORTCUT_CHOICES, current, (dialog, index) -> {
-                            preferences.edit().putInt("shortcut", index).apply();
-                            dialog.dismiss();
-                            showPage(!getWindow().getDecorView().isInTouchMode());
-                        }).setNegativeButton("Cancel", null).show());
+        Game game = editingGame;
+        heading(page, game == null ? "Global settings" : game.name() + " settings", 34, TEXT);
+        if (game != null) {
+            action(page, "Back to global settings", false, () -> {
+                editingGame = null;
+                showPage(false);
+            });
+        }
+        heading(page, "Launch and shortcuts", 23, TEXT);
+        settingChoice(page, "Preferred shortcut", "shortcut", SHORTCUT_CHOICES, game);
+        settingChoice(page, "Launch behavior", "launch", LAUNCH_CHOICES, game);
+        exportFolderSetting(page, game);
+        if (game != null) {
+            heading(page, "Native runtime", 23, TEXT).setPadding(0, dp(12), 0, 0);
+            heading(page, "Set graphics, frame rate, audio, and controls in the installed native build.", 15, SUBTLE);
+            action(page, "Open native setup", false, () -> openBuild(game)).setEnabled(installed(game));
+            return;
+        }
         boolean supported = getSystemService(ShortcutManager.class).isRequestPinShortcutSupported();
         heading(page, supported ? "The current home launcher accepts pinned shortcuts."
                 : "The current home launcher does not support pinned shortcuts.", 15, SUBTLE);
         action(page, "Android home app settings", false, () -> openSystem(new Intent(Settings.ACTION_HOME_SETTINGS)));
+        action(page, "Game settings  ·  " + selected.name(), false, this::openGameSettings);
         heading(page, "About", 23, TEXT).setPadding(0, dp(12), 0, 0);
         action(page, "Project and credits", false, () -> openWeb(PROJECT + "#credits"));
+    }
+
+    private void openGameSettings() {
+        active = Tab.SETTINGS;
+        editingGame = selected;
+        showPage(false);
+    }
+
+    private String key(Game game, String name) {
+        return game == null ? name : "game." + game.titleId() + "." + name;
+    }
+
+    private int effectiveChoice(Game game, String name) {
+        return preferences.getInt(key(game, name), preferences.getInt(name, 0));
+    }
+
+    private void settingChoice(LinearLayout page, String label, String name, String[] options, Game game) {
+        String preference = key(game, name);
+        boolean override = game != null;
+        String current = options[effectiveChoice(game, name)];
+        if (override && !preferences.contains(preference)) current = "Global default (" + current + ")";
+        action(page, label + "  ·  " + current, false, () -> {
+            String[] choices = options;
+            if (override) {
+                choices = new String[options.length + 1];
+                choices[0] = "Use global default (" + options[preferences.getInt(name, 0)] + ")";
+                System.arraycopy(options, 0, choices, 1, options.length);
+            }
+            int checked = override ? preferences.getInt(preference, -1) + 1 : preferences.getInt(name, 0);
+            new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(choices, checked, (dialog, index) -> {
+                if (override && index == 0) preferences.edit().remove(preference).apply();
+                else preferences.edit().putInt(preference, override ? index - 1 : index).apply();
+                dialog.dismiss();
+                showPage(!getWindow().getDecorView().isInTouchMode());
+            }).setNegativeButton("Cancel", null).show();
+        });
+    }
+
+    private String exportFolder(Game game) {
+        return preferences.getString(key(game, "export_folder"), preferences.getString("export_folder", ""));
+    }
+
+    private void exportFolderSetting(LinearLayout page, Game game) {
+        String preference = key(game, "export_folder");
+        String folder = exportFolder(game);
+        String label = folder.isEmpty() ? "Android file picker" : DocumentsContract.getDocumentId(Uri.parse(folder));
+        if (game != null && !preferences.contains(preference)) label = "Global default (" + label + ")";
+        heading(page, "Shortcut export folder  ·  " + label, 15, SUBTLE);
+        action(page, "Change shortcut export folder", false, () -> {
+            String[] choices = game == null ? new String[]{"Choose a folder", "Use Android file picker"}
+                    : new String[]{"Use global default", "Choose a folder", "Use Android file picker"};
+            new AlertDialog.Builder(this).setTitle("Shortcut export folder").setItems(choices, (dialog, index) -> {
+                if (game != null && index == 0) preferences.edit().remove(preference).apply();
+                else if (index == choices.length - 1) preferences.edit().putString(preference, "").apply();
+                else {
+                    folderScope = preference;
+                    try {
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), EXPORT_FOLDER);
+                    } catch (ActivityNotFoundException error) {
+                        folderScope = null;
+                        status.setText("No Android folder picker is available.");
+                    }
+                    return;
+                }
+                showPage(false);
+            }).setNegativeButton("Cancel", null).show();
+        });
     }
 
     private void refreshPage() {
@@ -267,7 +357,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void createShortcut() {
-        switch (preferences.getInt("shortcut", 0)) {
+        switch (effectiveChoice(selected, "shortcut")) {
             case 1 -> pickExport();
             case 2 -> pin();
             default -> new AlertDialog.Builder(this).setTitle("Create shortcut")
@@ -329,6 +419,16 @@ public final class LibraryActivity extends Activity {
     }
 
     private void play(Game game) {
+        if (installed(game) && effectiveChoice(game, "launch") == 1) {
+            new AlertDialog.Builder(this).setTitle("Open " + game.name() + "?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Open", (dialog, which) -> openBuild(game)).show();
+            return;
+        }
+        openBuild(game);
+    }
+
+    private void openBuild(Game game) {
         Intent launch = getPackageManager().getLaunchIntentForPackage(game.nativePackage());
         if (launch == null) {
             status.setText("Install the native Android build for " + game.name() + " first.");
@@ -375,6 +475,10 @@ public final class LibraryActivity extends Activity {
                             .addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/octet-stream")
                             .putExtra(Intent.EXTRA_TITLE, exporting.shortcutFileName());
+                    String folder = exportFolder(exporting);
+                    if (!folder.isEmpty()) {
+                        create.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(folder));
+                    }
                     try {
                         startActivityForResult(create, EXPORT);
                     } catch (ActivityNotFoundException error) {
@@ -386,6 +490,17 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == EXPORT_FOLDER) {
+            String preference = folderScope;
+            folderScope = null;
+            if (result == RESULT_OK && data != null && data.getData() != null && preference != null) {
+                Uri tree = data.getData();
+                Uri folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                preferences.edit().putString(preference, folder.toString()).apply();
+                showPage(false);
+            }
+            return;
+        }
         if (request != EXPORT) return;
         Game game = exporting;
         exporting = null;
