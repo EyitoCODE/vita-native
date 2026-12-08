@@ -270,6 +270,7 @@ public final class LibraryActivity extends Activity {
         status = heading(page, "", 15, TEXT);
         status.setPadding(0, dp(8), 0, 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if (active == Tab.LIBRARY && title != null) buildLibraryActions(root, sidePadding);
         refreshPage();
         setContentView(root);
         if (focusTab && selectedTab != null) selectedTab.requestFocusFromTouch();
@@ -415,14 +416,15 @@ public final class LibraryActivity extends Activity {
         title = heading(page, "", 27, TEXT);
         details = heading(page, "", 15, SUBTLE);
         details.setPadding(0, dp(2), 0, dp(10));
+    }
+
+    private void buildLibraryActions(LinearLayout root, int sidePadding) {
         LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(getResources().getConfiguration().orientation
-                == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-                ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        page.addView(actions);
-        playButton = action(actions, "Play", true, () -> play(selected));
-        action(actions, "Create shortcut", false, this::createShortcut);
+        actions.setGravity(Gravity.END);
+        actions.setPadding(sidePadding, 0, sidePadding, dp(12));
+        root.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         action(actions, "Game settings", false, this::openGameSettings);
+        playButton = action(actions, "Play", true, () -> play(selected));
     }
 
     private void buildStatus(LinearLayout page) {
@@ -444,7 +446,7 @@ public final class LibraryActivity extends Activity {
     private void buildStorage(LinearLayout page) {
         availableSpace = heading(page, "", 22, TEXT);
         heading(page, "Shortcut exports go to the folder you choose. Native game data stays with the installed game.", 15, SUBTLE);
-        action(page, "Export " + selected.name() + " .psvita", true, this::pickExport);
+        action(page, "Export " + selected.name() + " .psvita", true, () -> pickExport(selected));
         if (installed(selected)) {
             String label = hostedSetup(selected) != null ? "Manage Vita Native storage" : "Manage installed game storage";
             action(page, label, false, () -> openSystem(
@@ -780,7 +782,10 @@ public final class LibraryActivity extends Activity {
         settingChoice(page, "Preferred shortcut", "shortcut", SHORTCUT_CHOICES, game);
         settingChoice(page, "Launch behavior", "launch", LAUNCH_CHOICES, game);
         exportFolderSetting(page, game);
-        if (game != null) return;
+        if (game != null) {
+            action(page, "Create shortcut", false, () -> createShortcut(game));
+            return;
+        }
         boolean supported = getSystemService(ShortcutManager.class).isRequestPinShortcutSupported();
         heading(page, supported ? "Your Android home app accepts pinned shortcuts."
                 : "Your Android home app does not accept pinned shortcuts.", 15, SUBTLE);
@@ -1161,14 +1166,14 @@ public final class LibraryActivity extends Activity {
         return getSystemService(DisplayManager.class).getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
     }
 
-    private void createShortcut() {
-        switch (effectiveChoice(selected, "shortcut")) {
-            case 1 -> pickExport();
-            case 2 -> pin();
+    private void createShortcut(Game game) {
+        switch (effectiveChoice(game, "shortcut")) {
+            case 1 -> pickExport(game);
+            case 2 -> pin(game);
             default -> new AlertDialog.Builder(this).setTitle("Create shortcut")
                     .setItems(new String[]{"Export .psvita", "Pin Android shortcut"}, (dialog, index) -> {
-                        if (index == 0) pickExport();
-                        else pin();
+                        if (index == 0) pickExport(game);
+                        else pin(game);
                     }).setNegativeButton("Cancel", null).show();
         }
     }
@@ -1356,8 +1361,8 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    private void pin() {
-        if (!installed(selected)) {
+    private void pin(Game game) {
+        if (!installed(game)) {
             status.setText("Install the native build before pinning an Android shortcut.");
             return;
         }
@@ -1367,9 +1372,9 @@ public final class LibraryActivity extends Activity {
             return;
         }
         Intent launch = new Intent(PLAY, null, this, LibraryActivity.class)
-                .putExtra(TITLE_ID, selected.titleId());
-        ShortcutInfo shortcut = new ShortcutInfo.Builder(this, selected.titleId())
-                .setShortLabel(selected.name()).setIntent(launch)
+                .putExtra(TITLE_ID, game.titleId());
+        ShortcutInfo shortcut = new ShortcutInfo.Builder(this, game.titleId())
+                .setShortLabel(game.name()).setIntent(launch)
                 .setIcon(Icon.createWithResource(this, android.R.drawable.ic_media_play)).build();
         try {
             status.setText(manager.requestPinShortcut(shortcut, null)
@@ -1380,12 +1385,12 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    private void pickExport() {
+    private void pickExport(Game game) {
         new AlertDialog.Builder(this).setTitle("Export PlayStation Vita shortcut")
                 .setMessage("Save the file in your frontend’s ROMs/psvita folder. Select the Vita Native launch command in the frontend to open the native build.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Choose destination", (dialog, which) -> {
-                    exporting = selected;
+                    exporting = game;
                     Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/octet-stream")

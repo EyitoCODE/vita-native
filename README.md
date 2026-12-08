@@ -39,6 +39,8 @@ The current export links the title and runtime into `libmain.so` and uses fixed 
 
 ## Shortcuts
 
+Open **Game settings → Library → Preferences → Create shortcut** for the selected game.
+
 - **Android** uses the launcher’s pinned shortcut API where supported. The shortcut passes a validated title ID to Vita Native, which resolves it against its installed library.
 - **ES-DE** exports a plain UTF-8 text file named for the game, such as `Muramasa Rebirth.psvita`, containing `PCSE00240` on one line. The user selects the frontend's `ROMs/psvita` folder with Android's directory picker. ES-DE's default Vita command opens Vita3K. Vita Native needs its own alternate emulator entry to route the same title ID to the native build. Other frontends will be tested separately.
 
@@ -61,7 +63,7 @@ adb shell am start -n dev.vitanative.library/.LibraryActivity -a dev.vitanative.
 
 ## Interface
 
-Start with a controller-first, PS4-inspired horizontal library and a separate utility row for settings and storage. Use an original color palette, typography, icons, motion, and layout proportions. Each game tile opens a detail screen with Play, Build, and Shortcuts. The D-pad and touch must work through the same actions, with a visible focus indicator and Back returning to the previous game tile. Keep navigation independent of the theme so other console-inspired themes can be added later.
+The controller-first library uses a horizontal game row. Select a game, then use **Play** or **Game settings** at the bottom right. The D-pad and touch use the same actions, and Back from game settings returns to the Library.
 
 The main tabs are **Library**, **Builds**, **Storage**, and **Settings**.
 The top toolbar shows the current tab beside Back, including the current
