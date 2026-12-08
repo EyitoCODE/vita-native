@@ -17,6 +17,7 @@ TITLE = 'PCSE00240'
 JAVA = ('SetupActivity.java', 'NativActivity.java', 'DriverStore.java', 'DriverPackage.java',
         'DiagnosticsExport.java')
 LIBS = ('libSDL3.so', 'libmain.so', 'libnativ_vulkan.so', 'libmain_hook.so', 'libhook_impl.so')
+GUEST_LIB = 'libvitanative_muramasa.so'
 
 
 def replace(source, old, new):
@@ -25,7 +26,7 @@ def replace(source, old, new):
     return source.replace(old, new)
 
 
-def stage_export(export, aapt, staging):
+def stage_export(export, aapt, staging, split=None):
     manifest = subprocess.check_output([str(aapt), 'dump', 'xmltree', str(export), '--file',
                                         'AndroidManifest.xml'], text=True, encoding='utf-8')
     for marker in ('package="local.nativ.pcse00240"', 'versionName(0x0101021c)="1.00"',
@@ -55,12 +56,17 @@ def stage_export(export, aapt, staging):
                     with archive.open(item) as source, target.open('wb') as output:
                         shutil.copyfileobj(source, output)
         for name in LIBS:
+            if split and name == 'libmain.so':
+                continue
             with archive.open(f'lib/arm64-v8a/{name}') as source, (native / name).open('wb') as output:
                 shutil.copyfileobj(source, output)
+    if split:
+        for name in ('libmain.so', GUEST_LIB):
+            shutil.copyfile(split / name, native / name)
     return assets, native, match.group(1)
 
 
-def stage_java(exporter, sdl, staging):
+def stage_java(exporter, sdl, staging, split=False):
     # Integrate a temporary copy. The source checkout and the standalone export stay usable.
     source = staging / 'exporter'
     android = source / 'runtime/platform/android'
@@ -167,6 +173,20 @@ def stage_java(exporter, sdl, staging):
                    '        File data = ext != null ? ext : getFilesDir();',
                    f'        File data = new File(getFilesDir(), "games/{TITLE}");\n'
                    '        File files = new File(data, "nativ");')
+    if split:
+        java = replace(java, '        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);',
+                       f'''        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);
+        File moduleDir = new File(data, "modules");
+        File module = new File(moduleDir, "{GUEST_LIB}");
+        boolean built = module.isFile();
+        for (String image : new String[]{{"game.img", "libc.img", "libfios2.img", "libgpu_es4.img", "libgxm_es4.img"}}) {{
+            built &= new File(moduleDir, image).isFile();
+        }}
+        if (built) Os.setenv("VITANATIVE_GAME_MODULE", module.getAbsolutePath(), true);
+        else Os.unsetenv("VITANATIVE_GAME_MODULE");
+        File imageDir = built ? moduleDir : files;''')
+        java = replace(java, '.replace("$FILES", files.getAbsolutePath())',
+                       '.replace("$FILES", imageDir.getAbsolutePath())')
     java = replace(java, '    @Override\n    protected void onDestroy() {', f'''    private java.nio.channels.FileChannel saveSession;
 
     @Override

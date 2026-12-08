@@ -1,0 +1,4 @@
+{
+    global: vitanative_guest_v1;
+    local: *;
+};

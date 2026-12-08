@@ -34,17 +34,30 @@ documents an Android dump importer that merges the base game and update.
 [Gravity Rush](https://github.com/h5nlol/GRportStaticRecomp#building) documents a
 desktop recompilation and Android APK build, followed by a game import on Android.
 
-The current Project Nativ Android build links guest objects and the runtime into
-`libmain.so`. The next integration milestone is to link Muramasa's generated
-guest objects as a separately loadable module with a versioned runtime interface,
-starting with Project Nativ's generated `recomp_lookup` and `recomp_is_arm`
-entry points. Then produce that module using ARM64 tools packaged with Vita Native.
-The existing
-hosted game directory remains the home for saves and settings. A build should
-publish a new module only after validation, and Play should keep using the last
-working build if a rebuild fails. The end-to-end test is a clean Vita Native
-installation on the RP6 building Muramasa US 1.00 from the dump and entering
-gameplay without a precompiled game module or a PC build step.
+#### Split Muramasa developer build
+
+Run `python tools/split_nativ.py <nativ-SP-source>` on the same local checkout
+used for the private export. Run Project Nativ's `build PCSE00240` with
+`TARGET=android-arm64` and `VITANATIVE_SPLIT_DIR=<output-directory>` using the
+same pack, game and firmware inputs as the export. This produces a runtime
+`libmain.so` and a separately loadable `libvitanative_muramasa.so`. Add
+`--muramasa-split <output-directory>` to the private APK build command above.
+
+The development tools under `tools/android` can run Project Nativ analysis and
+generation with Android CPython, Capstone and the checkout's `decrypt/nidmap.tsv`,
+then compile the generated C
+with ARM64 Zig and Android NDK headers. Keep the validated module and its five
+generated memory images together under `files/games/PCSE00240/modules/` in the
+split APK's private storage. The loader uses the complete set when present.
+The hosted game continues to use its existing
+save and settings directories. Game and firmware inputs and generated outputs
+stay in the local build workspace.
+
+The first-run build flow still needs to package and invoke the compiler tools
+from the app, prepare the inputs from the dump and firmware, and publish
+validated builds. The acceptance test is a clean
+Vita Native install building Muramasa US 1.00 directly from those inputs and
+entering gameplay on the RP6.
 
 For an existing standalone save, exit gameplay, install the hosted APK, and run the copy before first Play. Pick a new local backup directory under `build/` or another private location. The tool copies `fs/savedata0` and `settings.ini` when present, keeps the original on the RP6, and refuses to overwrite an existing hosted title directory. Keep the standalone package until you have loaded the copied save. This copies Project Nativ saves. PS Vita and Vita3K save compatibility still require validation.
 
@@ -62,7 +75,7 @@ Open Muramasa and use the system document picker to choose the matching Project 
 
 The builder packages the export's ARM64 `.so` files and launch images at build time. SDL and Project Nativ run in Vita Native's `:game` process so exiting gameplay tears down the native and Vulkan process state. The build reuses the runtime's setup, driver import, option validation and in-game sidebar. It stages the exporter sources and carries forward the export's license notices. Keep the compiled APK and game data private.
 
-The current export links the title and runtime into `libmain.so` and uses fixed SDL/JNI names. A second hosted title needs its own validated compatibility profile, title-scoped data/assets and an explicit native entry point or library naming strategy. The library's discovered PKGs and game folders are inventory. They do not establish compatibility. Use the physical PS Vita as a reference for save/load, input, audio, frame pacing and rendering on the same region and game version.
+The standard export links the title and runtime into `libmain.so` and uses fixed SDL/JNI names. The split developer build separates Muramasa's generated code. A second hosted title needs its own validated compatibility profile, title-scoped data/assets and an explicit native entry point or library naming strategy. The library's discovered PKGs and game folders are inventory. They do not establish compatibility. Use the physical PS Vita as a reference for save/load, input, audio, frame pacing and rendering on the same region and game version.
 
 ## Compatibility milestones
 
