@@ -52,6 +52,10 @@ public final class LibraryActivity extends Activity {
     private static final int EXPORT_FOLDER = 2;
     private static final int IMPORT_USER = 3;
     private static final int IMPORT_DRIVER = 4;
+    private static final int IMPORT_SAVE = 20;
+    private static final int EXPORT_SAVE = 21;
+    private static final java.util.concurrent.Executor SAVE_WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int TEXT = Color.rgb(239, 242, 240);
     private static final int SUBTLE = Color.rgb(179, 194, 196);
     private static final int SURFACE = Color.rgb(27, 48, 51);
@@ -81,7 +85,7 @@ public final class LibraryActivity extends Activity {
 
     private enum Section {
         LIBRARY("Library"), CONSOLE("Console"), GRAPHICS("Graphics"), CONTROLS("Controls"),
-        SCREENS("Screens"), USERS("Users"), APP("App"), HELP("Help"), DEVELOPER("Developer"),
+        SCREENS("Screens"), SAVES("Saves"), USERS("Users"), APP("App"), HELP("Help"), DEVELOPER("Developer"),
         ABOUT("About");
 
         final String label;
@@ -113,6 +117,9 @@ public final class LibraryActivity extends Activity {
     private boolean gameSettingsOverview;
     private String folderScope;
     private String driverScope;
+    private String savePickerTitle;
+    private String savePickerBackup;
+    private boolean saving;
     private Uri pendingVita3kUser;
     private TextView title;
     private TextView details;
@@ -147,6 +154,8 @@ public final class LibraryActivity extends Activity {
             gameSettingsOverview = state.getBoolean("game_settings_overview");
             folderScope = state.getString("folder_scope");
             driverScope = state.getString("driver_scope");
+            savePickerTitle = state.getString("save_picker_title");
+            savePickerBackup = state.getString("save_picker_backup");
             pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
         }
         getWindow().setStatusBarColor(BACKGROUND);
@@ -167,8 +176,13 @@ public final class LibraryActivity extends Activity {
             runOnUiThread(() -> {
                 scanning = false;
                 if (isDestroyed() || isFinishing()) return;
+                List<LibraryFiles.Entry> previousEntries = libraryEntries;
                 libraryEntries = discovered.entries();
                 unavailableLocations = discovered.unavailable();
+                if (active == Tab.SETTINGS && editingGame == null && section == Section.SAVES
+                        && !libraryEntries.stream().map(LibraryFiles.Entry::game).collect(java.util.stream.Collectors.toList())
+                                .equals(previousEntries.stream().map(LibraryFiles.Entry::game)
+                                        .collect(java.util.stream.Collectors.toList()))) showPage(false);
                 if (active == Tab.LIBRARY) {
                     Object focused = getCurrentFocus() == null ? null : getCurrentFocus().getTag();
                     showPage(false);
@@ -219,6 +233,8 @@ public final class LibraryActivity extends Activity {
         state.putBoolean("game_settings_overview", gameSettingsOverview);
         if (folderScope != null) state.putString("folder_scope", folderScope);
         if (driverScope != null) state.putString("driver_scope", driverScope);
+        state.putString("save_picker_title", savePickerTitle);
+        state.putString("save_picker_backup", savePickerBackup);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
         librarySettings.save(state);
         super.onSaveInstanceState(state);
@@ -567,9 +583,11 @@ public final class LibraryActivity extends Activity {
         LinearLayout areas = new LinearLayout(this);
         areas.setOrientation(LinearLayout.VERTICAL);
         layout.addView(areas, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
-        Section[] sections = {Section.GRAPHICS, Section.CONSOLE, Section.CONTROLS, Section.SCREENS, Section.LIBRARY};
+        Section[] sections = {Section.GRAPHICS, Section.CONSOLE, Section.CONTROLS, Section.SCREENS,
+                Section.LIBRARY, Section.SAVES};
         String[] descriptions = {"Image, performance and GPU driver", "Timing, language and audio",
-                "Touch, sticks and button mapping", "Screen, picture fit and HUD", "Launch and export"};
+                "Touch, sticks and button mapping", "Screen, picture fit and HUD", "Launch and export",
+                "Back up, restore and transfer saves"};
         int columns = wide ? 2 : 1;
         for (int first = 0; first < sections.length; first += columns) {
             LinearLayout row = new LinearLayout(this);
@@ -587,8 +605,12 @@ public final class LibraryActivity extends Activity {
                     settingsPage = 0;
                     boolean controller = !view.isInTouchMode();
                     showPage(false);
-                    View tab = getWindow().getDecorView().findViewWithTag(destination == Section.LIBRARY
-                            ? "action.Preferences" : "settings-page-" + settingsPage);
+                    String focus = switch (destination) {
+                        case LIBRARY -> "action.Preferences";
+                        case SAVES -> "action.Back up saves";
+                        default -> "settings-page-" + settingsPage;
+                    };
+                    View tab = getWindow().getDecorView().findViewWithTag(focus);
                     if (controller && tab != null) tab.requestFocusFromTouch();
                 });
                 if (destination == section) sectionButton = tile;
@@ -627,7 +649,175 @@ public final class LibraryActivity extends Activity {
         return row;
     }
 
+    private HostedSaves hostedSaves(Game game) {
+        return new HostedSaves(getFilesDir(), game.titleId());
+    }
+
+    private String saveLocation(Game game) {
+        if (hostedSetup(game) != null) return hostedSaves(game).location().toString();
+        if (installed(game)) return "Android/data/" + game.nativePackage() + "/files/fs/savedata0";
+        return null;
+    }
+
+    private void buildSaveSettings(LinearLayout page, Game game) {
+        if (game == null) {
+            heading(page, "Save locations", 22, TEXT).setAccessibilityHeading(true);
+            for (LibraryFiles.Entry entry : libraryEntries) {
+                Game title = entry.game();
+                addSaveLocation(page, title, title.name() + " · " + title.titleId());
+            }
+            return;
+        }
+        addSaveLocation(page, game, "Save location");
+        if (hostedSetup(game) == null) {
+            heading(page, installed(game) ? "The standalone game manages its own save files."
+                    : "Install a supported build to use saves.", 14, SUBTLE);
+            return;
+        }
+        HostedSaves saves = hostedSaves(game);
+        heading(page, "Quit the game before managing saves.", 14, SUBTLE);
+        settingRow(page, "Back up saves", "Keep a local copy and optionally export a ZIP",
+                () -> runSaveTask(saves::backup, name -> {
+                    new AlertDialog.Builder(this).setTitle("Backup created")
+                            .setMessage("Export a ZIP to transfer this save to another device.")
+                            .setNegativeButton("Done", null)
+                            .setPositiveButton("Export ZIP", (dialog, which) -> openSavePicker(game, name))
+                            .show();
+                }));
+        settingRow(page, "Restore saves", "Choose a local backup",
+                () -> runSaveTask(saves::backups, names -> chooseSaveBackup(game, saves, names)));
+        settingRow(page, "Import saves", "Choose a compatible save ZIP from Android storage",
+                () -> openSavePicker(game, null));
+        settingRow(page, "Delete save data", "Back up and remove the current save",
+                () -> confirmSaveChange("Delete save data?", game, "Delete", () -> runSaveTask(() -> {
+                    saves.delete();
+                    return "Save data deleted. A backup is available under Restore saves.";
+                }, this::saveResult)));
+    }
+
+    private void addSaveLocation(LinearLayout page, Game game, String label) {
+        String path = saveLocation(game);
+        if (path == null) {
+            heading(page, label, 16, TEXT);
+            heading(page, "Save location unavailable", 14, SUBTLE);
+            return;
+        }
+        settingRow(page, label, path, () -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Save location", path));
+        });
+        heading(page, hostedSetup(game) != null
+                ? "Vita Native private storage · Select path to copy"
+                : "Standalone app storage · Select path to copy", 13, SUBTLE);
+    }
+
+    private void chooseSaveBackup(Game game, HostedSaves saves, List<String> names) {
+        AlertDialog.Builder picker = new AlertDialog.Builder(this).setTitle("Restore saves")
+                .setNegativeButton("Cancel", null);
+        if (names.isEmpty()) picker.setMessage("No local backups yet. Use Import saves to restore a ZIP.");
+        else picker.setItems(names.stream().map(name -> {
+            String[] parts = name.split("_", 5);
+            return parts.length == 5 ? parts[0] + "  " + parts[1].replace('-', ':')
+                    + "   ·   " + parts[3].replace('-', ' ') : name;
+        }).toArray(String[]::new), (dialog, which) -> confirmSaveChange("Restore saves?", game, "Restore",
+                () -> runSaveTask(() -> {
+                    saves.restore(names.get(which));
+                    return "Saves restored.";
+                }, this::saveResult)));
+        picker.show();
+    }
+
+    private void confirmSaveChange(String title, Game game, String action, Runnable change) {
+        new AlertDialog.Builder(this).setTitle(title)
+                .setMessage(game.name() + "\n\nVita Native backs up any current save before making this change.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(action, (dialog, which) -> change.run()).show();
+    }
+
+    private void openSavePicker(Game game, String backup) {
+        if (saving) {
+            saveResult("A save operation is in progress.");
+            return;
+        }
+        Intent picker = new Intent(backup == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");
+        if (backup != null) picker.putExtra(Intent.EXTRA_TITLE, backup);
+        else picker.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        savePickerTitle = game.titleId();
+        savePickerBackup = backup;
+        try {
+            startActivityForResult(picker, backup == null ? IMPORT_SAVE : EXPORT_SAVE);
+        } catch (ActivityNotFoundException unavailable) {
+            savePickerTitle = null;
+            savePickerBackup = null;
+            saveResult("Android's file picker is unavailable.");
+        }
+    }
+
+    private void handleSavePicker(int request, int result, Intent data) {
+        Game game = Game.find(savePickerTitle);
+        String backup = savePickerBackup;
+        savePickerTitle = null;
+        savePickerBackup = null;
+        if (result != RESULT_OK || game == null || hostedSetup(game) == null
+                || data == null || data.getData() == null) return;
+        Uri file = data.getData();
+        HostedSaves saves = hostedSaves(game);
+        if (request == EXPORT_SAVE) {
+            runSaveTask(() -> {
+                try (OutputStream output = getContentResolver().openOutputStream(file, "wt")) {
+                    if (output == null) throw new IOException("Couldn't open the export destination.");
+                    java.nio.file.Files.copy(saves.backupFile(backup), output);
+                }
+                return "Backup ZIP exported.";
+            }, this::saveResult);
+        } else {
+            confirmSaveChange("Import saves?", game, "Import", () -> runSaveTask(() -> {
+                try (var input = getContentResolver().openInputStream(file)) {
+                    if (input == null) throw new IOException("Couldn't open the save ZIP.");
+                    saves.importSaves(input);
+                }
+                return "Saves imported.";
+            }, this::saveResult));
+        }
+    }
+
+    private <T> void runSaveTask(java.util.concurrent.Callable<T> work, java.util.function.Consumer<T> finish) {
+        if (saving) {
+            saveResult("A save operation is in progress.");
+            return;
+        }
+        saving = true;
+        SAVE_WORKER.execute(() -> {
+            try {
+                T value = work.call();
+                finishSaveTask(() -> finish.accept(value));
+            } catch (Exception error) {
+                android.util.Log.w("VitaNativeSaves", "Save operation failed", error);
+                String message = error.getClass() == IOException.class ? error.getMessage()
+                        : "Couldn't complete the save operation. Check the ZIP and available storage.";
+                finishSaveTask(() -> new AlertDialog.Builder(this).setTitle("Save operation failed")
+                        .setMessage(message).setPositiveButton("OK", null).show());
+            }
+        });
+    }
+
+    private void finishSaveTask(Runnable finish) {
+        runOnUiThread(() -> {
+            saving = false;
+            if (!isFinishing() && !isDestroyed()) finish.run();
+        });
+    }
+
+    private void saveResult(String message) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+    }
+
     private void buildSettingsSection(LinearLayout page, Game game) {
+        if (section == Section.SAVES) {
+            buildSaveSettings(page, game);
+            return;
+        }
         if (section == Section.LIBRARY) {
             buildLibrarySettings(page, game);
             return;
@@ -1579,6 +1769,10 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == IMPORT_SAVE || request == EXPORT_SAVE) {
+            handleSavePicker(request, result, data);
+            return;
+        }
         if (request == IMPORT_DRIVER) {
             String scope = driverScope;
             driverScope = null;

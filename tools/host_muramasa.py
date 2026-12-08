@@ -114,6 +114,25 @@ def stage_java(exporter, sdl, staging):
                    '        File data = ext != null ? ext : getFilesDir();',
                    f'        File data = new File(getFilesDir(), "games/{TITLE}");\n'
                    '        File files = new File(data, "nativ");')
+    java = replace(java, '    @Override\n    protected void onDestroy() {', f'''    private java.nio.channels.FileChannel saveSession;
+
+    @Override
+    public void loadLibraries() {{
+        try {{
+            saveSession = new dev.vitanative.library.HostedSaves(getFilesDir(), "{TITLE}").openSession();
+        }} catch (java.io.IOException error) {{
+            throw new IllegalStateException(error.getMessage(), error);
+        }}
+        super.loadLibraries();
+    }}
+
+    @Override
+    protected void onDestroy() {{''')
+    java = replace(java, '        super.onDestroy();', '''        super.onDestroy();
+        if (saveSession != null) {
+            try { saveSession.close(); }
+            catch (java.io.IOException error) { Log.w(TAG, "Could not close the save session", error); }
+        }''')
     # A game restored from the launcher or frontend may have no library task underneath it.
     java = replace(java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");

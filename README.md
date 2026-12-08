@@ -25,6 +25,12 @@ For an existing standalone save, exit gameplay, install the hosted APK, and run 
 python tools/migrate_muramasa.py --backup build/muramasa-rp6-backup
 ```
 
+### Transfer a hosted save
+
+Quit Muramasa and open **Game settings → Saves → Back up saves → Export ZIP**. Save the ZIP in a folder you can copy to the other device, then open **Game settings → Saves → Import saves** there. Import also accepts a compatible Project Nativ Muramasa save ZIP with the contents of `savedata0`, including hidden files such as `.slot0`. Restore, import, and delete back up the current save to the local **Restore saves** list first.
+
+**Settings → Saves** shows the location for each title. Hosted saves are in Vita Native's private storage, so use Export ZIP from the Saves tab to move them between devices.
+
 Open Muramasa and use the system document picker to choose the matching Project Nativ data ZIP. The hosted setup checks the export's data ID, imports `app0`, and keeps runtime state under `files/games/PCSE00240`. Keep the existing Vita Native installation and signing key to retain launcher profiles, settings and GPU driver links through the update.
 
 The builder packages the export's ARM64 `.so` files and launch images at build time. SDL and Project Nativ run in Vita Native's `:game` process so exiting gameplay tears down the native and Vulkan process state. The build reuses the runtime's setup, driver import, option validation and in-game sidebar. It stages the exporter sources and carries forward the export's license notices. Keep the compiled APK and game data private.

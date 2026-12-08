@@ -1,0 +1,282 @@
+package dev.vitanative.library;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+/** One hosted title's save directory, shared by the library and the game process. */
+public final class HostedSaves {
+    private static final String SAVE_FOLDER = "savedata0";
+    private static final String TITLE_MARKER = "vita-native-title.txt";
+    private static final long MAX_BYTES = 256L * 1024 * 1024;
+    private static final int MAX_FILES = 4096;
+    private static final DateTimeFormatter BACKUP_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss")
+            .withZone(ZoneId.systemDefault());
+    private final String title;
+    private final Path root;
+    private final Path saves;
+    private final Path backups;
+    private final Path recovery;
+
+    public HostedSaves(File files, String title) {
+        if (!title.matches("PCS[A-I][0-9]{5}")) throw new IllegalArgumentException("Invalid title ID");
+        this.title = title;
+        root = files.toPath().resolve("games").resolve(title);
+        saves = root.resolve("fs").resolve(SAVE_FOLDER);
+        backups = root.resolve("save-backups");
+        recovery = saves.resolveSibling(".savedata-recovery");
+    }
+
+    Path location() {
+        return saves;
+    }
+
+    /** The game retains this channel until SDL has stopped its native thread. */
+    public FileChannel openSession() throws IOException {
+        Files.createDirectories(saves.getParent());
+        FileChannel channel = FileChannel.open(root.resolve("save.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        boolean acquired = false;
+        try {
+            try {
+                if (channel.tryLock() == null) throw busy();
+            } catch (OverlappingFileLockException alreadyLocked) {
+                throw busy();
+            }
+            if (Files.exists(recovery)) {
+                if (Files.exists(saves)) deleteTree(recovery);
+                else move(recovery, saves);
+            }
+            acquired = true;
+            return channel;
+        } finally {
+            if (!acquired) channel.close();
+        }
+    }
+
+    private IOException busy() {
+        return new IOException("Quit the game or wait for the current save operation, then try again.");
+    }
+
+    List<String> backups() throws IOException {
+        if (!Files.isDirectory(backups)) return List.of();
+        try (var files = Files.list(backups)) {
+            return files.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+                    .map(file -> file.getFileName().toString()).filter(name -> name.endsWith(".zip"))
+                    .sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+        }
+    }
+
+    Path backupFile(String name) throws IOException {
+        if (name == null || !name.matches("[a-zA-Z0-9_-]+\\.zip")) throw new IOException("Invalid backup name.");
+        return backups.resolve(name);
+    }
+
+    String backup() throws IOException {
+        try (FileChannel session = openSession()) {
+            String name = snapshot("backup");
+            if (name == null) throw new IOException("There is no save data to back up yet.");
+            return name;
+        }
+    }
+
+    void restore(String name) throws IOException {
+        try (FileChannel session = openSession()) {
+            replaceFrom(backupFile(name), "before-restore");
+        }
+    }
+
+    void importSaves(InputStream input) throws IOException {
+        try (FileChannel session = openSession()) {
+            Path archive = Files.createTempFile(root, ".save-import-", ".zip");
+            try {
+                try (var output = Files.newOutputStream(archive)) {
+                    copyLimited(input, output, MAX_BYTES + 4 * 1024 * 1024);
+                }
+                replaceFrom(archive, "before-import");
+            } finally {
+                Files.deleteIfExists(archive);
+            }
+        }
+    }
+
+    void delete() throws IOException {
+        try (FileChannel session = openSession()) {
+            if (snapshot("before-delete") == null) throw new IOException("There is no save data to delete.");
+            Path discarded = saves.resolveSibling(".savedata-deleted-" + UUID.randomUUID());
+            move(saves, discarded);
+            deleteTree(discarded);
+        }
+    }
+
+    private String snapshot(String reason) throws IOException {
+        if (!Files.exists(saves, LinkOption.NOFOLLOW_LINKS)) return null;
+        if (!Files.isDirectory(saves, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid save folder.");
+        List<Path> entries;
+        try (var files = Files.walk(saves)) {
+            entries = files.skip(1).limit(MAX_FILES + 1L).collect(Collectors.toList());
+        }
+        long size = 0;
+        boolean hasFiles = false;
+        for (Path file : entries) {
+            if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) continue;
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid save file.");
+            size += Files.size(file);
+            hasFiles = true;
+        }
+        if (!hasFiles) return null;
+        if (entries.size() > MAX_FILES || size > MAX_BYTES) throw new IOException("The save data is too large.");
+        Files.createDirectories(backups);
+        String name = BACKUP_TIME.format(Instant.now()) + "_" + title + "_" + reason
+                + "_" + UUID.randomUUID().toString().substring(0, 8) + ".zip";
+        Path temporary = Files.createTempFile(backups, ".backup-", ".part");
+        try {
+            try (FileOutputStream output = new FileOutputStream(temporary.toFile());
+                    ZipOutputStream zip = new ZipOutputStream(output)) {
+                zip.putNextEntry(new ZipEntry(TITLE_MARKER));
+                zip.write(title.getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+                for (Path file : entries) {
+                    boolean directory = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS);
+                    String nameInZip = saves.relativize(file).toString().replace(File.separatorChar, '/');
+                    validatePath(nameInZip);
+                    zip.putNextEntry(new ZipEntry(SAVE_FOLDER + "/" + nameInZip + (directory ? "/" : "")));
+                    if (!directory) Files.copy(file, zip);
+                    zip.closeEntry();
+                }
+                zip.finish();
+                output.getFD().sync();
+            }
+            move(temporary, backupFile(name));
+            return name;
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private void replaceFrom(Path archive, String reason) throws IOException {
+        Path stage = Files.createTempDirectory(saves.getParent(), ".savedata-import-");
+        try {
+            unpack(archive, stage);
+            snapshot(reason);
+            if (Files.exists(saves)) move(saves, recovery);
+            try {
+                move(stage, saves);
+            } catch (IOException failed) {
+                if (Files.exists(recovery)) move(recovery, saves);
+                throw failed;
+            }
+            deleteTree(recovery);
+        } finally {
+            deleteTree(stage);
+        }
+    }
+
+    private void unpack(Path archive, Path stage) throws IOException {
+        try (ZipFile zip = new ZipFile(archive.toFile())) {
+            if (zip.size() > MAX_FILES + 3) throw new IOException("The backup has too many files.");
+            ZipEntry marker = zip.getEntry(TITLE_MARKER);
+            if (marker != null) {
+                try (InputStream input = zip.getInputStream(marker)) {
+                    byte[] expected = title.getBytes(StandardCharsets.UTF_8);
+                    if (!java.util.Arrays.equals(expected, input.readNBytes(expected.length + 1))) {
+                        throw new IOException("This backup is for a different game.");
+                    }
+                }
+            }
+            boolean fsWrapped = marker == null && zip.stream().anyMatch(item -> item.getName().startsWith("fs/"));
+            boolean wrapped = fsWrapped || marker != null
+                    || zip.stream().anyMatch(item -> item.getName().startsWith(SAVE_FOLDER + "/"));
+            String prefix = fsWrapped ? "fs/" + SAVE_FOLDER + "/" : SAVE_FOLDER + "/";
+            long bytes = 0;
+            int files = 0;
+            var seen = new HashSet<String>();
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry item = entries.nextElement();
+                String name = item.getName();
+                if (!seen.add(name)) throw new IOException("The backup contains a duplicate entry.");
+                if (name.equals(TITLE_MARKER) || (fsWrapped && name.equals("fs/")) || name.equals(prefix)) continue;
+                if (wrapped && !name.startsWith(prefix)) throw new IOException("The ZIP must contain only one save.");
+                String relative = wrapped ? name.substring(prefix.length()) : name;
+                if (item.isDirectory()) relative = relative.substring(0, relative.length() - 1);
+                validatePath(relative);
+                Path output = stage.resolve(relative);
+                if (item.isDirectory()) {
+                    Files.createDirectories(output);
+                } else {
+                    Files.createDirectories(output.getParent());
+                    try (var input = new CheckedInputStream(zip.getInputStream(item), new CRC32());
+                            var out = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {
+                        long count = copyLimited(input, out, MAX_BYTES - bytes);
+                        if (count != item.getSize() || input.getChecksum().getValue() != item.getCrc()) {
+                            throw new IOException("A file in the backup is damaged.");
+                        }
+                        bytes += count;
+                        files++;
+                    }
+                }
+            }
+            if (files == 0) throw new IOException("The ZIP contains no save data.");
+            if (marker == null && (!title.equals("PCSE00240")
+                    || !Files.isRegularFile(stage.resolve("NinPri_PSV.dat")))) {
+                throw new IOException("Choose a Vita Native backup or a compatible Muramasa save ZIP.");
+            }
+        }
+    }
+
+    private static void validatePath(String path) throws IOException {
+        if (path.contains("\\") || path.contains(":") || path.indexOf(0) >= 0) {
+            throw new IOException("The backup contains an invalid file path.");
+        }
+        for (String part : path.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                throw new IOException("The backup contains an invalid file path.");
+            }
+        }
+    }
+
+    private static long copyLimited(InputStream input, java.io.OutputStream output, long limit) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long copied = 0;
+        for (int count; (count = input.read(buffer)) != -1; ) {
+            copied += count;
+            if (copied > limit) throw new IOException("The backup is too large.");
+            output.write(buffer, 0, count);
+        }
+        return copied;
+    }
+
+    private static void move(Path from, Path to) throws IOException {
+        Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
+        try (var files = Files.walk(root)) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) Files.delete(file);
+        }
+    }
+}
