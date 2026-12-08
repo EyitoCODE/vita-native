@@ -266,7 +266,7 @@ public final class LibraryActivity extends Activity {
             }
         }
         switch (active) {
-            case LIBRARY -> buildLibrary(page);
+            case LIBRARY -> buildLibrary(page, root, sidePadding);
             case BUILDS -> buildStatus(page);
             case STORAGE -> buildStorage(page);
             case SETTINGS -> buildSettings(page);
@@ -274,7 +274,6 @@ public final class LibraryActivity extends Activity {
         status = heading(page, "", 15, TEXT);
         status.setPadding(0, dp(8), 0, 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        if (active == Tab.LIBRARY && title != null) buildLibraryActions(root, sidePadding);
         refreshPage();
         setContentView(root);
         if (focusTab && selectedTab != null) selectedTab.requestFocusFromTouch();
@@ -363,7 +362,7 @@ public final class LibraryActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private void buildLibrary(LinearLayout page) {
+    private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding) {
         if (unavailableLocations > 0) {
             heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or check Settings → Library → Folders.", 15, SUBTLE);
         }
@@ -422,16 +421,30 @@ public final class LibraryActivity extends Activity {
             cards.addView(tile, position);
         }
 
-        title = heading(page, "", 27, TEXT);
-        details = heading(page, "", 15, SUBTLE);
-        details.setPadding(0, dp(2), 0, dp(10));
+        buildLibraryFooter(root, sidePadding);
     }
 
-    private void buildLibraryActions(LinearLayout root, int sidePadding) {
+    private void buildLibraryFooter(LinearLayout root, int sidePadding) {
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 560;
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        footer.setBaselineAligned(false);
+        footer.setGravity(Gravity.BOTTOM);
+        footer.setPadding(sidePadding, dp(6), sidePadding, dp(12));
+        root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout selection = new LinearLayout(this);
+        selection.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams selectionSlot = wide
+                ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2);
+        if (wide) selectionSlot.setMarginEnd(dp(16));
+        footer.addView(selection, selectionSlot);
+        title = heading(selection, "", 24, TEXT);
+        details = heading(selection, "", 15, SUBTLE);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END);
-        actions.setPadding(sidePadding, 0, sidePadding, dp(12));
-        root.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        footer.addView(actions, new LinearLayout.LayoutParams(wide ? -2 : -1, -2));
         action(actions, "Game settings", false, this::openGameSettings);
         playButton = action(actions, "Play", true, () -> play(selected));
     }
