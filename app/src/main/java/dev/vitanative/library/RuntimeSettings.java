@@ -46,6 +46,14 @@ final class RuntimeSettings {
         return result;
     }
 
+    List<String> keys(String section) {
+        List<String> keys = new ArrayList<>();
+        for (JSONObject option : definitions) {
+            if (section.equals(option.optString("section"))) keys.add("runtime." + option.optString("key"));
+        }
+        return keys;
+    }
+
     static JSONObject frameRates(JSONObject option, java.util.function.Predicate<String> supported) {
         try {
             JSONObject filtered = new JSONObject(option.toString());
@@ -90,7 +98,7 @@ final class RuntimeSettings {
 
     static String label(SharedPreferences preferences, Game game, JSONObject option) {
         String value = effective(preferences, game, option.optString("key"));
-        String label = value.isEmpty() ? "Native build default" : value;
+        String label = value.isEmpty() ? "Default" : value;
         JSONArray values = option.optJSONArray("values");
         JSONArray labels = option.optJSONArray("labels");
         if (values != null) {
@@ -109,7 +117,7 @@ final class RuntimeSettings {
         }
         List<String> labels = new ArrayList<>();
         if (game != null) labels.add("Use global default");
-        labels.add("Native build default");
+        labels.add("Default");
         JSONArray names = option.optJSONArray("labels");
         for (int i = 0; i < names.length(); i++) labels.add(names.optString(i));
         int offset = game == null ? 1 : 2;
@@ -140,8 +148,8 @@ final class RuntimeSettings {
                 .setMessage("Enter a value from " + min + " to " + max + ". Changes apply on the next game start.")
                 .setView(input).setNegativeButton("Cancel", null)
                 .setNeutralButton("Defaults", (d, which) -> {
-                    String[] defaults = game == null ? new String[]{"Native build default"}
-                            : new String[]{"Use global default", "Native build default"};
+                    String[] defaults = game == null ? new String[]{"Default"}
+                            : new String[]{"Use global default", "Default"};
                     new AlertDialog.Builder(activity).setTitle(option.optString("label")).setItems(defaults, (picker, index) -> {
                         if (game != null && index == 1) preferences.edit().putString(key, "").apply();
                         else preferences.edit().remove(key).apply();

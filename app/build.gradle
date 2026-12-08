@@ -9,8 +9,8 @@ android {
         applicationId 'dev.vitanative.library'
         minSdk 33
         targetSdk 34
-        versionCode 10
-        versionName '0.9.0-dev'
+        versionCode 11
+        versionName '0.9.1-dev'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

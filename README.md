@@ -161,8 +161,17 @@ The in-game menu language is under Help.
 
 Changes take effect on the next launch through Vita Native. The native build
 reads validated startup overrides without rewriting its settings file.
-Choosing Native build default uses the runtime's own configuration. A per-game
+Choosing Default uses the runtime's own configuration. A per-game
 option can also follow the active profile's global default.
+
+The app labels the unmodified setting **Default**. Each Settings section has
+a **Reset** mini-tab. From global settings, section reset clears that section's
+defaults and per-game overrides for the active profile. Reset all settings
+clears the active profile's defaults and all its per-game overrides. Library
+reset and a global full reset also restore the shared build scheduling preferences.
+From game settings, reset applies only to that game's overrides.
+Both actions ask for confirmation. Profiles, source folder registrations,
+imported driver entries and game files are managed separately from these resets.
 
 The export advertises title-specific capabilities and allowed frame rates.
 Vita Native filters those per-game choices accordingly. Hardware-dependent

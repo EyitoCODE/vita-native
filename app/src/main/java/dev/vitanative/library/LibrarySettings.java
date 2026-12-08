@@ -34,7 +34,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 final class LibrarySettings {
-    private static final String[] TABS = {"Folders", "Builds", "Space", "Playtime"};
+    private static final String[] TABS = {"Folders", "Builds", "Space", "Playtime", "Reset"};
     private static final int ROOT = 30, IMPORT_FILE = 31, IMPORT_FOLDER = 32, MOVE = 33;
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
     private static final int WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
@@ -81,7 +81,7 @@ final class LibrarySettings {
 
     Uri frontend() { return files.primary(LibraryFiles.Kind.FRONTEND); }
 
-    void show(LinearLayout parent, Runnable existingSettings) {
+    void show(LinearLayout parent, Runnable existingSettings, Runnable reset) {
         LinearLayout tabs = new LinearLayout(activity);
         parent.addView(tabs);
         for (int i = 0; i < TABS.length; i++) {
@@ -114,6 +114,7 @@ final class LibrarySettings {
             case 1 -> builds(parent);
             case 2 -> space(parent);
             case 3 -> playtime(parent);
+            case 4 -> reset.run();
         }
     }
 

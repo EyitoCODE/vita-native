@@ -62,10 +62,10 @@ public final class LibraryActivity extends Activity {
     private static final String[] LAUNCH_CHOICES = {"Open immediately", "Confirm before opening"};
     private static final String[] DISPLAY_CHOICES = {"Android default", "Prefer a secondary display"};
     private static final String NATIVE_GRAPHICS = "dev.vitanative.graphics.v1";
-    private static final String[] RENDER_SCALES = {"Native build default", "1× · 960 × 544",
+    private static final String[] RENDER_SCALES = {"Default", "1× · 960 × 544",
             "2× · 1920 × 1088", "3× · 2880 × 1632", "4× · 3840 × 2176", "5× · 4800 × 2720", "6× · 5760 × 3264"};
-    private static final String[] GRAPHICS_TOGGLE = {"Native build default", "Off", "On"};
-    private static final String[] OSD_CHOICES = {"Native build default", "Off", "Basic", "Full"};
+    private static final String[] GRAPHICS_TOGGLE = {"Default", "Off", "On"};
+    private static final String[] OSD_CHOICES = {"Default", "Off", "Basic", "Full"};
     private static final String SHOULDER_NAV = "shoulder_navigation";
     private static final String STARTUP = "startup";
     private enum Tab {
@@ -429,7 +429,7 @@ public final class LibraryActivity extends Activity {
             buildLibrarySettings(page, game);
             return;
         }
-        String[] groups = switch (section) {
+        String[] sections = switch (section) {
             case CONSOLE -> new String[]{"Runtime", "Game", "Audio", "Online"};
             case GRAPHICS -> new String[]{"Image", "Performance", "Driver", "Advanced"};
             case CONTROLS -> new String[]{"Navigation", "Game controls", "Touch", "Sticks", "Motion", "Button mapping", "Keyboard", "Mouse"};
@@ -441,6 +441,8 @@ public final class LibraryActivity extends Activity {
             case ABOUT -> new String[]{"Overview", "Credits"};
             default -> throw new IllegalStateException();
         };
+        String[] groups = java.util.Arrays.copyOf(sections, sections.length + 1);
+        groups[sections.length] = "Reset";
         HorizontalScrollView groupRail = new HorizontalScrollView(this);
         LinearLayout tabs = new LinearLayout(this);
         groupRail.setHorizontalScrollBarEnabled(false);
@@ -470,8 +472,11 @@ public final class LibraryActivity extends Activity {
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2);
         position.topMargin = dp(12);
         page.addView(panel, position);
-        buildGroupedSettings(panel, game);
-        buildRuntimeOptions(panel, game, groups[settingsPage]);
+        if (settingsPage == sections.length) buildResetSettings(panel, game);
+        else {
+            buildGroupedSettings(panel, game);
+            buildRuntimeOptions(panel, game, groups[settingsPage]);
+        }
     }
 
     private void buildRuntimeOptions(LinearLayout page, Game game, String group) {
@@ -487,6 +492,69 @@ public final class LibraryActivity extends Activity {
             String label = option.optString("label") + "  ·  " + RuntimeSettings.label(preferences, game, option);
             action(page, label, false, () -> RuntimeSettings.edit(this, preferences, game, option, () -> showPage(false)));
         }
+    }
+
+    private List<String> sectionPreferenceKeys() {
+        java.util.ArrayList<String> keys = new java.util.ArrayList<>(runtimeSettings.keys(section.name()));
+        String[] additional = switch (section) {
+            case LIBRARY -> new String[]{"shortcut", "launch", "export_folder"};
+            case GRAPHICS -> new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "driver_uri"};
+            case CONTROLS -> new String[]{SHOULDER_NAV, "touch_controls"};
+            case SCREENS -> new String[]{"game_display"};
+            case APP -> new String[]{STARTUP, "last_tab"};
+            default -> new String[0];
+        };
+        keys.addAll(java.util.Arrays.asList(additional));
+        return keys;
+    }
+
+    private void buildResetSettings(LinearLayout page, Game game) {
+        String scope = game == null ? profiles.active().name() + " profile" : game.name();
+        heading(page, "Reset settings", 23, TEXT);
+        heading(page, "Choose which preferences to restore for " + scope + ".", 15, SUBTLE);
+        boolean configurable = !sectionPreferenceKeys().isEmpty();
+        Button resetSection = action(page, "Reset " + section.label + " settings", false,
+                () -> confirmSettingsReset(game, false));
+        resetSection.setEnabled(configurable);
+        if (!configurable) heading(page, "This section has no saved preferences to reset.", 15, SUBTLE);
+        action(page, "Reset all settings", false, () -> confirmSettingsReset(game, true));
+    }
+
+    private void confirmSettingsReset(Game game, boolean all) {
+        String scope = game == null ? profiles.active().name() + " profile" : game.name();
+        String description = game == null
+                ? "Restore " + (all ? "all preferences" : section.label + " preferences")
+                        + " and their per-game overrides for the " + scope + "?"
+                : "Restore " + (all ? "all overrides" : section.label + " overrides") + " for "
+                        + scope + " to the global settings?";
+        if (game == null && (all || section == Section.LIBRARY)) {
+            description += " This also resets the shared charging and overnight build preferences.";
+        }
+        new AlertDialog.Builder(this).setTitle(all ? "Reset all settings?" : "Reset " + section.label + " settings?")
+                .setMessage(description).setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset", (dialog, which) -> {
+                    SharedPreferences.Editor changes = preferences.edit();
+                    String prefix = game == null ? "" : "game." + game.titleId() + ".";
+                    List<String> names = sectionPreferenceKeys();
+                    for (String saved : preferences.getAll().keySet()) {
+                        String name = saved;
+                        if (game != null) {
+                            if (!saved.startsWith(prefix)) continue;
+                            name = saved.substring(prefix.length());
+                        } else if (saved.startsWith("game.")) {
+                            int split = saved.indexOf('.', "game.".length());
+                            if (split < 0) continue;
+                            name = saved.substring(split + 1);
+                        }
+                        if (all || names.contains(name)) changes.remove(saved);
+                    }
+                    changes.apply();
+                    if (game == null && (all || section == Section.LIBRARY)) {
+                        getSharedPreferences("build_preferences", MODE_PRIVATE).edit().clear().apply();
+                    }
+                    showPage(false);
+                    status.setText((all ? "All settings" : section.label + " settings") + " reset for " + scope + ".");
+                }).show();
     }
 
     private boolean supportsRuntimeOption(Game game, String option) {
@@ -522,7 +590,7 @@ public final class LibraryActivity extends Activity {
                 if (settingsPage == 0) heading(page, "Use the D-pad to move, confirm to select, and Back to return. Hold a game tile for its configuration.", 15, SUBTLE);
                 else if (settingsPage == 2) {
                     settingChoice(page, "Touch controls", "touch_controls",
-                            new String[]{"Native build default", "Automatic", "Always show", "Hide"}, game);
+                            new String[]{"Default", "Automatic", "Always show", "Hide"}, game);
                     heading(page, "Swipe in from the left edge, press Back, or press the controller Guide button to open the game sidebar.", 15, SUBTLE);
 
                 }
@@ -625,8 +693,15 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrarySettings(LinearLayout page, Game game) {
-        if (game == null) librarySettings.show(page, () -> buildShortcutSettings(page, null));
-        else buildShortcutSettings(page, game);
+        if (game == null) librarySettings.show(page, () -> buildShortcutSettings(page, null), () -> buildResetSettings(page, null));
+        else {
+            LinearLayout tabs = new LinearLayout(this);
+            page.addView(tabs);
+            action(tabs, "Preferences", settingsPage == 0, () -> { settingsPage = 0; showPage(false); });
+            action(tabs, "Reset", settingsPage == 1, () -> { settingsPage = 1; showPage(false); });
+            if (settingsPage == 1) buildResetSettings(page, game);
+            else buildShortcutSettings(page, game);
+        }
     }
 
     private void buildShortcutSettings(LinearLayout page, Game game) {
