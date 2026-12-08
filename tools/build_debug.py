@@ -55,9 +55,6 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         ET.register_namespace("android", ANDROID_NS)
         manifest = ET.parse(APP / "AndroidManifest.xml")
         manifest.getroot().set("package", application_id)
-        if application_id != "dev.vitanative.library":
-            for component in manifest.findall("application/activity"):
-                component.set(f"{{{ANDROID_NS}}}name", "dev.vitanative.library" + component.attrib[f"{{{ANDROID_NS}}}name"])
         sources = sorted((APP / "java").rglob("*.java"))
         assets = APP / "assets"
         native = None
@@ -73,11 +70,14 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
             shutil.copytree(APP / "assets", assets, dirs_exist_ok=True)
             shutil.copyfile(schema, assets / "nativ/runtime-options.json")
             host_muramasa.add_activities(manifest.getroot(), features, builder is not None, title, label)
-            if application_id != "dev.vitanative.library":
-                ns = f"{{{ANDROID_NS}}}"
-                for component in manifest.find("application"):
-                    if component.attrib.get(ns + "name", "").startswith("."):
-                        component.set(ns + "name", "dev.vitanative.library" + component.attrib[ns + "name"])
+        if application_id != "dev.vitanative.library":
+            ns = f"{{{ANDROID_NS}}}"
+            application = manifest.find("application")
+            application.set(ns + "label", "Vita Native Test")
+            for component in application:
+                name = component.attrib.get(ns + "name", "")
+                if name.startswith("."):
+                    component.set(ns + "name", "dev.vitanative.library" + name)
         min_sdk = manifest.find("uses-sdk").attrib[f"{{{ANDROID_NS}}}minSdkVersion"]
         manifest_path = tmp / "AndroidManifest.xml"
         manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)

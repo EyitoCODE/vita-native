@@ -91,7 +91,8 @@ available once the game files, module, and memory images are installed.
 power or the overnight window. The build screen can export its log. The storage
 screen shows the selected build folder's volume and the separate internal space
 used by the compiler. For a test install alongside the existing app, set
-`--application-id` to a different package. To update an existing package in
+`--application-id` to a different package. Android labels this install
+**Vita Native Test**. To update an existing package in
 place, pass its original signing key with `--keystore`.
 
 **Game settings → DLC** can import a matching decrypted ZIP or an extracted
@@ -122,7 +123,7 @@ The standard export links the title and runtime into `libmain.so` and uses fixed
 
 1. Verify hosted Muramasa's first setup, save migration, sidebar, controller, drivers and both shortcut types on the RP6. Confirm that ES-DE groups the file under **PlayStation Vita** and uses the Vita Native launch command.
 2. Compare the same game version on an original PS Vita and the RP6.
-3. Verify an on-device build of Muramasa US 1.00 on the RP6 before applying the module format to a second title.
+3. Apply the module format to a second validated title. Muramasa US 1.00 was built and launched on the RP6 using an extracted game folder and Sony's official 3.74 update.
 
 ## Shortcuts
 

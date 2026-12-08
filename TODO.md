@@ -13,6 +13,9 @@
 
 ## Compatibility and device testing
 
+- [x] Build and launch Muramasa Rebirth US 1.00 (`PCSE00240`) on the RP6 from an extracted game folder and Sony's official 3.74 update. Verify Back opens the hosted sidebar.
+- [x] Verify the RP6 shows the selected build folder's free space and that a queued build can wait for the overnight window and be cancelled.
+- [x] Verify that hosted playtime is recorded per title and that a matching extracted DLC folder can be discovered and installed on the RP6.
 - [ ] Validate Gravity Rush (`PCSF00024`) on the RP6. The local Project Nativ checkout includes a pack. A matching decrypted dump is required to assemble its title-specific runtime and exercise the build. Keep this title marked unsupported until validation.
 - [ ] Package a second validated runtime in the same APK and exercise two different titles in the build queue. The current builder APK packages one hosted runtime.
 - [ ] Compare saves, input, graphics, and audio for matching game regions and versions with the reference PS Vita.
