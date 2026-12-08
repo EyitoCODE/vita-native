@@ -373,6 +373,7 @@ public final class LibraryActivity extends Activity {
             return;
         }
         if (!matchesFilter(selected)) selected = visible.get(0).game();
+        Button gameSettingsButton = buildLibraryFooter(root, sidePadding);
         HorizontalScrollView rail = new HorizontalScrollView(this);
         rail.setHorizontalScrollBarEnabled(false);
         LinearLayout cards = new LinearLayout(this);
@@ -402,6 +403,12 @@ public final class LibraryActivity extends Activity {
                     status.setText("");
                 }
             });
+            card.setOnKeyListener((view, key, event) -> {
+                if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                // Move directly out of the scroll view before it handles Down as a scroll.
+                Button target = playButton.isEnabled() ? playButton : gameSettingsButton;
+                return target.requestFocus();
+            });
             card.setOnClickListener(view -> {
                 updateSelection(game);
                 playButton.requestFocus();
@@ -420,11 +427,9 @@ public final class LibraryActivity extends Activity {
             heading(tile, gameStatus(game), 14, SUBTLE).setGravity(Gravity.CENTER);
             cards.addView(tile, position);
         }
-
-        buildLibraryFooter(root, sidePadding);
     }
 
-    private void buildLibraryFooter(LinearLayout root, int sidePadding) {
+    private Button buildLibraryFooter(LinearLayout root, int sidePadding) {
         boolean wide = getResources().getConfiguration().screenWidthDp >= 560;
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -445,8 +450,16 @@ public final class LibraryActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END);
         footer.addView(actions, new LinearLayout.LayoutParams(wide ? -2 : -1, -2));
-        action(actions, "Game settings", false, this::openGameSettings);
+        Button gameSettingsButton = action(actions, "Game settings", false, this::openGameSettings);
         playButton = action(actions, "Play", true, () -> play(selected));
+        View.OnKeyListener returnToCard = (view, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_UP || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            View card = root.findViewWithTag("game." + selected.titleId());
+            return card != null && card.requestFocus();
+        };
+        gameSettingsButton.setOnKeyListener(returnToCard);
+        playButton.setOnKeyListener(returnToCard);
+        return gameSettingsButton;
     }
 
     private void buildStatus(LinearLayout page) {
