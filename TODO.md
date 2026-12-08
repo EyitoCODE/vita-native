@@ -29,5 +29,15 @@
 ### 4. Show Storage Space for the Selected Build Folder's Drive
 - [ ] In `AndroidBuildActivity.java` (and `LibrarySettings.java` / `LibraryActivity.java` space displays), read free storage for the drive/volume of the user's selected **Build folder** (e.g., SD card via `StatFs` / `StorageManager` / SAF tree URI) rather than always showing internal storage (`getFilesDir().getUsableSpace()`).
 
-### 5. Windows PC Keystore Note
+### 5. Generalize Remaining `PCSE00240` / Muramasa Hardcodes for Multi-Game Support
+- [ ] **`VitaDump.java`**: Update the hardcoded `"Muramasa Rebirth US 1.00"` error message and support validating dumps for any title in `Game.SUPPORTED` (not only `PCSE00240` / `data.txt`).
+- [ ] **`VitaAddons.java` & `LibraryActivity.java`**: Parameterize `VitaAddons` by `build.titleId` / `build.gameName` instead of `HostedBuild.TITLE` (`PCSE00240`) and `"Muramasa Rebirth US"`.
+- [ ] **`HostedSaves.java` & `LibraryPlaytime.java`**: Generalize legacy save import checks (`title.equals("PCSE00240")`) and per-title playtime tracking (`LibraryPlaytime.java` currently maps `getPackageName()` to `PCSE00240`).
+- [ ] **`build_debug.py` & `host_muramasa.py`**: Add a direct `--builder` mode so `build_debug.py` can assemble the on-device builder APK from `nativ-SP` + `SDL3` + `split` + `builder` without needing a pre-exported `--muramasa` APK, and generalize the `SetupActivity` / `NativActivity` manifest labels.
+
+### 6. Build Queue & Log Sharing (Peanuts Native Parity)
+- [ ] Add a **Share / Export build log** action in `AndroidBuildActivity.java` alongside **View build log** so failed on-device builds are easy to inspect on PC.
+- [ ] Support a multi-game **build queue** and optional charging/battery threshold toggle in **Settings → Library → Builds**.
+
+### 7. Windows PC Keystore Note
 - [ ] The current APK on the RP6 was signed with the Mac's `build/debug.keystore` (gitignored). If installing from Windows with a different `debug.keystore`, either uninstall `dev.vitanative.library` first or use the same keystore.
