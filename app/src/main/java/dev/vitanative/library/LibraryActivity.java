@@ -228,7 +228,9 @@ public final class LibraryActivity extends Activity {
         title = details = buildState = availableSpace = connectedDisplay = null;
         playButton = buildPlay = null;
         sectionButton = null;
-        int sidePadding = getResources().getConfiguration().screenWidthDp < 480 ? dp(12) : dp(32);
+        int width = getResources().getConfiguration().screenWidthDp;
+        boolean compactLibrary = active == Tab.LIBRARY && compactLibraryLayout();
+        int sidePadding = dp(width < 480 ? 12 : compactLibrary ? 18 : 32);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -245,7 +247,7 @@ public final class LibraryActivity extends Activity {
         Button selectedTab = null;
         if (active == Tab.LIBRARY) {
             LinearLayout tabs = new LinearLayout(this);
-            tabs.setPadding(0, dp(10), 0, dp(18));
+            tabs.setPadding(0, dp(compactLibrary ? 4 : 10), 0, dp(compactLibrary ? 8 : 18));
             page.addView(tabs);
             for (int i = 0; i < FILTERS.length; i++) {
                 int index = i;
@@ -266,7 +268,7 @@ public final class LibraryActivity extends Activity {
             }
         }
         switch (active) {
-            case LIBRARY -> buildLibrary(page, root, sidePadding);
+            case LIBRARY -> buildLibrary(page, root, sidePadding, compactLibrary);
             case BUILDS -> buildStatus(page);
             case STORAGE -> buildStorage(page);
             case SETTINGS -> buildSettings(page);
@@ -312,7 +314,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void switchTab(Tab tab, boolean focusTab) {
-        if (tab == active) return;
+        if (tab == active && editingGame == null) return;
         editingGame = null;
         active = tab;
         rememberTab();
@@ -362,7 +364,12 @@ public final class LibraryActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding) {
+    private boolean compactLibraryLayout() {
+        android.content.res.Configuration size = getResources().getConfiguration();
+        return size.screenWidthDp > size.screenHeightDp && size.screenHeightDp < 400;
+    }
+
+    private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding, boolean compact) {
         if (unavailableLocations > 0) {
             heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or check Settings → Library → Folders.", 15, SUBTLE);
         }
@@ -373,11 +380,11 @@ public final class LibraryActivity extends Activity {
             return;
         }
         if (!matchesFilter(selected)) selected = visible.get(0).game();
-        Button gameSettingsButton = buildLibraryFooter(root, sidePadding);
+        Button gameSettingsButton = buildLibraryFooter(root, sidePadding, compact);
         HorizontalScrollView rail = new HorizontalScrollView(this);
         rail.setHorizontalScrollBarEnabled(false);
         LinearLayout cards = new LinearLayout(this);
-        cards.setPadding(0, dp(10), dp(8), dp(12));
+        cards.setPadding(0, dp(compact ? 4 : 10), dp(8), dp(compact ? 4 : 12));
         rail.addView(cards);
         page.addView(rail);
         for (LibraryFiles.Entry entry : libraryEntries) {
@@ -386,17 +393,19 @@ public final class LibraryActivity extends Activity {
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
             Button card = button(game.name(), true);
-            card.setMaxLines(2);
+            card.setMaxLines(compact ? 1 : 2);
             card.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.setContentDescription(game.name() + ", select game");
             card.setTag("game." + game.titleId());
-            card.setTextSize(20);
+            card.setTextSize(compact ? 15 : 20);
+            if (compact) card.setPadding(dp(8), dp(4), dp(8), dp(4));
             if (entry.artwork() != null) {
                 Drawable artwork = entry.artwork();
-                artwork.setBounds(0, 0, dp(100), dp(100));
+                int artSize = dp(compact ? 36 : 100);
+                artwork.setBounds(0, 0, artSize, artSize);
                 card.setCompoundDrawables(null, artwork, null, null);
-                card.setCompoundDrawablePadding(dp(8));
-            } else addInstalledIcon(card, game);
+                card.setCompoundDrawablePadding(dp(compact ? 3 : 8));
+            } else addInstalledIcon(card, game, compact);
             card.setOnFocusChangeListener((view, focused) -> {
                 if (focused) {
                     updateSelection(game);
@@ -421,21 +430,22 @@ public final class LibraryActivity extends Activity {
             tile.setOnClickListener(view -> card.performClick());
             tile.setOnLongClickListener(view -> card.performLongClick());
             tile.setFocusable(false);
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(210), dp(210));
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(compact ? 152 : 210), dp(compact ? 86 : 210));
             position.rightMargin = dp(10);
             tile.addView(card, new LinearLayout.LayoutParams(-1, 0, 1));
-            heading(tile, gameStatus(game), 14, SUBTLE).setGravity(Gravity.CENTER);
+            heading(tile, gameStatus(game), compact ? 11 : 14, SUBTLE).setGravity(Gravity.CENTER);
             cards.addView(tile, position);
         }
     }
 
-    private Button buildLibraryFooter(LinearLayout root, int sidePadding) {
-        boolean wide = getResources().getConfiguration().screenWidthDp >= 560;
+    private Button buildLibraryFooter(LinearLayout root, int sidePadding, boolean compact) {
+        android.content.res.Configuration size = getResources().getConfiguration();
+        boolean wide = size.screenWidthDp >= 560 || compact && size.screenWidthDp >= 480;
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         footer.setBaselineAligned(false);
         footer.setGravity(Gravity.BOTTOM);
-        footer.setPadding(sidePadding, dp(6), sidePadding, dp(12));
+        footer.setPadding(sidePadding, dp(6), sidePadding, dp(compact ? 8 : 12));
         root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout selection = new LinearLayout(this);
@@ -444,8 +454,8 @@ public final class LibraryActivity extends Activity {
                 ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2);
         if (wide) selectionSlot.setMarginEnd(dp(16));
         footer.addView(selection, selectionSlot);
-        title = heading(selection, "", 24, TEXT);
-        details = heading(selection, "", 15, SUBTLE);
+        title = heading(selection, "", compact ? 20 : 24, TEXT);
+        details = heading(selection, "", compact ? 13 : 15, SUBTLE);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END);
@@ -525,15 +535,18 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildGameOverview(LinearLayout page, Game game) {
-        boolean wide = getResources().getConfiguration().screenWidthDp >= 650;
+        android.content.res.Configuration layoutSize = getResources().getConfiguration();
+        boolean wide = layoutSize.screenWidthDp >= 520 && layoutSize.screenWidthDp > layoutSize.screenHeightDp;
+        boolean spacious = layoutSize.screenWidthDp >= 650 && layoutSize.screenHeightDp >= 360;
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         page.addView(layout, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout gameCard = new LinearLayout(this);
         gameCard.setOrientation(LinearLayout.VERTICAL);
-        gameCard.setPadding(dp(14), dp(14), dp(14), dp(14));
+        int padding = dp(spacious ? 14 : 10);
+        gameCard.setPadding(padding, padding, padding, padding);
         gameCard.setBackground(shape(SURFACE, false));
-        LinearLayout.LayoutParams cardLayout = new LinearLayout.LayoutParams(wide ? dp(210) : -1, -2);
+        LinearLayout.LayoutParams cardLayout = new LinearLayout.LayoutParams(wide ? dp(spacious ? 210 : 160) : -1, -2);
         cardLayout.setMarginEnd(wide ? dp(14) : 0);
         cardLayout.bottomMargin = dp(12);
         layout.addView(gameCard, cardLayout);
@@ -544,19 +557,19 @@ public final class LibraryActivity extends Activity {
             art.setImageDrawable(artwork);
             art.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
             art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            gameCard.addView(art, new LinearLayout.LayoutParams(-1, dp(wide ? 120 : 78)));
+            gameCard.addView(art, new LinearLayout.LayoutParams(-1, dp(spacious && wide ? 120 : 48)));
         }
-        heading(gameCard, game.name(), 22, TEXT).setAccessibilityHeading(true);
-        heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()), 14, SUBTLE);
-        heading(gameCard, gameStatus(game), 14, SUBTLE);
+        heading(gameCard, game.name(), spacious ? 22 : 20, TEXT).setAccessibilityHeading(true);
+        heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()), spacious ? 14 : 13, SUBTLE);
+        heading(gameCard, gameStatus(game), spacious ? 14 : 13, SUBTLE);
         action(gameCard, "Play", true, () -> play(game)).setEnabled(installed(game));
 
         LinearLayout areas = new LinearLayout(this);
         areas.setOrientation(LinearLayout.VERTICAL);
         layout.addView(areas, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
         Section[] sections = {Section.GRAPHICS, Section.CONSOLE, Section.CONTROLS, Section.SCREENS, Section.LIBRARY};
-        String[] descriptions = {"Image quality, performance and GPU driver", "Timing, language and audio",
-                "Touch, mapping, sticks and motion", "Monitor, picture fit and HUD", "Launch and shortcut preferences"};
+        String[] descriptions = {"Image, performance and GPU driver", "Timing, language and audio",
+                "Touch, sticks and button mapping", "Screen, picture fit and HUD", "Launch and export"};
         int columns = wide ? 2 : 1;
         for (int first = 0; first < sections.length; first += columns) {
             LinearLayout row = new LinearLayout(this);
@@ -566,6 +579,8 @@ public final class LibraryActivity extends Activity {
                 Section destination = sections[i];
                 Button tile = button(gameSectionLabel(destination), false);
                 describeOption(tile, gameSectionLabel(destination), descriptions[i]);
+                tile.setMinHeight(dp(spacious ? 72 : 56));
+                tile.setPadding(dp(12), dp(7), dp(12), dp(7));
                 tile.setOnClickListener(view -> {
                     gameSettingsOverview = false;
                     section = destination;
@@ -573,11 +588,11 @@ public final class LibraryActivity extends Activity {
                     boolean controller = !view.isInTouchMode();
                     showPage(false);
                     View tab = getWindow().getDecorView().findViewWithTag(destination == Section.LIBRARY
-                            ? "action.Preferences" : "settings-page-0");
+                            ? "action.Preferences" : "settings-page-" + settingsPage);
                     if (controller && tab != null) tab.requestFocusFromTouch();
                 });
                 if (destination == section) sectionButton = tile;
-                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(72), 1);
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -2, 1);
                 if (i > first) slot.setMarginStart(dp(8));
                 slot.bottomMargin = dp(8);
                 row.addView(tile, slot);
@@ -603,6 +618,15 @@ public final class LibraryActivity extends Activity {
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     }
 
+    private Button settingRow(LinearLayout parent, String label, String value, Runnable handler) {
+        Button row = action(parent, label, false, handler);
+        describeOption(row, label, value);
+        row.setPadding(dp(14), dp(6), dp(14), dp(6));
+        row.setMinHeight(dp(48));
+        row.getLayoutParams().height = -2;
+        return row;
+    }
+
     private void buildSettingsSection(LinearLayout page, Game game) {
         if (section == Section.LIBRARY) {
             buildLibrarySettings(page, game);
@@ -622,12 +646,16 @@ public final class LibraryActivity extends Activity {
         };
         String[] groups = java.util.Arrays.copyOf(sections, sections.length + 1);
         groups[sections.length] = "Reset";
+        if (settingsPage < sections.length && !showSettingsTab(game, groups[settingsPage])) {
+            settingsPage = section == Section.CONTROLS ? 1 : 0;
+        }
         HorizontalScrollView groupRail = new HorizontalScrollView(this);
         LinearLayout tabs = new LinearLayout(this);
         groupRail.setHorizontalScrollBarEnabled(false);
         groupRail.addView(tabs);
         page.addView(groupRail);
         for (int i = 0; i < groups.length; i++) {
+            if (!showSettingsTab(game, groups[i])) continue;
             int index = i;
             Button tab = button(groups[i], i == settingsPage);
             tab.setTag("settings-page-" + i);
@@ -658,29 +686,41 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    private boolean showSettingsTab(Game game, String group) {
+        if (game == null) return true;
+        return switch (group) {
+            case "Navigation" -> false;
+            case "Online", "Advanced" -> !runtimeOptions(game, group).isEmpty();
+            default -> true;
+        };
+    }
+
+    private List<org.json.JSONObject> runtimeOptions(Game game, String group) {
+        return runtimeSettings.group(section.name(), group).stream()
+                .filter(option -> game == null || option.optString("requires").isEmpty()
+                        || supportsRuntimeOption(game, option.optString("requires")))
+                .collect(java.util.stream.Collectors.toList());
+    }
+
     private void buildRuntimeOptions(LinearLayout page, Game game, String group) {
-        List<org.json.JSONObject> options = runtimeSettings.group(section.name(), group);
+        List<org.json.JSONObject> options = runtimeOptions(game, group);
         if (options.isEmpty()) return;
-        heading(page, "Changes apply on the next game start. Game-specific features depend on the native build.", 15, SUBTLE);
+        if (section != Section.GRAPHICS) heading(page, "Applies on next launch", 15, SUBTLE);
         for (org.json.JSONObject definition : options) {
             org.json.JSONObject option = game != null && definition.optString("key").equals("frame_rate")
                     ? RuntimeSettings.frameRates(definition, rate -> supportsRuntimeOption(game, "frame_rate_" + rate))
                     : definition;
-            String requirement = option.optString("requires");
-            if (game != null && !requirement.isEmpty() && !supportsRuntimeOption(game, requirement)) continue;
             String label = option.optString("label");
             String current = RuntimeSettings.label(preferences, game, option);
             String tag = "runtime." + option.optString("key");
-            Button row = action(page, label + "  ·  " + current, false, () -> {
+            settingRow(page, label, current, () -> {
                 boolean controller = !getWindow().getDecorView().isInTouchMode();
                 RuntimeSettings.edit(this, preferences, game, option, () -> {
                     showPage(false);
                     View target = getWindow().getDecorView().findViewWithTag(tag);
                     if (controller && target != null) target.requestFocusFromTouch();
                 });
-            });
-            if (game != null) describeOption(row, label, current);
-            row.setTag(tag);
+            }).setTag(tag);
         }
     }
 
@@ -924,12 +964,12 @@ public final class LibraryActivity extends Activity {
             driverSettings(page, game);
             return;
         }
-        if (settingsPage == 3) return;
         Game target = game == null ? selected : game;
         Intent launch = buildIntent(target);
         heading(page, supportsGraphics(launch)
-                ? "Changes apply the next time you start the game from Vita Native."
+                ? "Applies on next launch"
                 : "These settings require a compatible native build to take effect.", 15, SUBTLE);
+        if (settingsPage == 3) return;
         if (settingsPage == 1) {
             settingChoice(page, "FPS overlay", "fps_overlay", OSD_CHOICES, game);
             heading(page, "Set game timing under Console → Game. Higher frame-rate limits depend on the game's build.", 15, SUBTLE);
@@ -1208,9 +1248,9 @@ public final class LibraryActivity extends Activity {
         int first = defaultIndex == 0 ? 0 : 1;
         int effective = effectiveChoice(game, name);
         if (first == 1 && effective == 0) effective = defaultIndex;
-        String current = options[effective] + (effective == defaultIndex ? " (default)" : "");
-        if (override && !preferences.contains(preference)) current = "Global default (" + current + ")";
-        Button row = action(page, label + "  ·  " + current, false, () -> {
+        String current = RuntimeSettings.settingValue(options[effective], effective == defaultIndex,
+                override && !preferences.contains(preference));
+        settingRow(page, label, current, () -> {
             boolean controller = !getWindow().getDecorView().isInTouchMode();
             java.util.ArrayList<String> choices = new java.util.ArrayList<>();
             if (override) choices.add("Use global default");
@@ -1230,9 +1270,7 @@ public final class LibraryActivity extends Activity {
                         View target = getWindow().getDecorView().findViewWithTag("preference." + preference);
                         if (controller && target != null) target.requestFocusFromTouch();
                     }).setNegativeButton("Cancel", null).show();
-        });
-        if (game != null) describeOption(row, label, current);
-        row.setTag("preference." + preference);
+        }).setTag("preference." + preference);
     }
 
     private String exportFolder(Game game) {
@@ -1245,9 +1283,8 @@ public final class LibraryActivity extends Activity {
         String preference = key(game, "export_folder");
         String folder = exportFolder(game);
         String label = folder.isEmpty() ? "Android file picker" : DocumentsContract.getDocumentId(Uri.parse(folder));
-        if (game != null && !preferences.contains(preference)) label = "Global default (" + label + ")";
-        heading(page, "Shortcut export folder  ·  " + label, 15, SUBTLE);
-        action(page, "Change shortcut export folder", false, () -> {
+        String current = RuntimeSettings.settingValue(label, false, game != null && !preferences.contains(preference));
+        settingRow(page, "Shortcut export folder", current, () -> {
             String[] choices = game == null ? new String[]{"Choose a folder", "Use Android file picker"}
                     : new String[]{"Use global default", "Choose a folder", "Use Android file picker"};
             new AlertDialog.Builder(this).setTitle("Shortcut export folder").setItems(choices, (dialog, index) -> {
@@ -1367,7 +1404,7 @@ public final class LibraryActivity extends Activity {
         return Game.find(game.titleId()) == null ? "Not supported yet" : "Needs a build";
     }
 
-    private void addInstalledIcon(Button card, Game game) {
+    private void addInstalledIcon(Button card, Game game, boolean compact) {
         try {
             Drawable icon = getPackageManager().getApplicationIcon(game.nativePackage());
             icon.setBounds(0, 0, dp(42), dp(42));
@@ -1375,7 +1412,8 @@ public final class LibraryActivity extends Activity {
             card.setCompoundDrawablePadding(dp(10));
         } catch (PackageManager.NameNotFoundException ignored) {
             Drawable placeholder = getDrawable(android.R.drawable.ic_menu_gallery);
-            placeholder.setBounds(0, 0, dp(80), dp(80));
+            int size = dp(compact ? 36 : 80);
+            placeholder.setBounds(0, 0, size, size);
             card.setCompoundDrawables(null, placeholder, null, null);
         }
     }

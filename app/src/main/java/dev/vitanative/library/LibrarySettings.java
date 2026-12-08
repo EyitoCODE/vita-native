@@ -197,8 +197,8 @@ final class LibrarySettings {
 
     private void space(LinearLayout parent) {
         LinearLayout panel = group(parent);
-        row(panel, "↓", "Load PKG or folder", "Link an original Vita game source without copying it.", "›",
-                () -> new AlertDialog.Builder(activity).setTitle("Load PKG or folder")
+        row(panel, "↓", "Link game files", "Choose a Vita PKG or extracted folder.", "›",
+                () -> new AlertDialog.Builder(activity).setTitle("Link game files")
                         .setItems(new String[]{"Choose PKG", "Choose extracted folder"}, (dialog, which) -> {
                             if (which == 0) openPicker(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_FILE);

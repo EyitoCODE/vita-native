@@ -106,9 +106,13 @@ final class RuntimeSettings {
         if (values != null) {
             for (int i = 0; i < values.length(); i++) if (value.equals(values.optString(i))) label = labels.optString(i);
         }
-        if (isDefault(value, option)) label += " (default)";
-        if (game != null && !preferences.contains(key(game, option.optString("key")))) label = "Global default (" + label + ")";
-        return label;
+        return settingValue(label, isDefault(value, option),
+                game != null && !preferences.contains(key(game, option.optString("key"))));
+    }
+
+    static String settingValue(String label, boolean defaultValue, boolean inherited) {
+        if (inherited) return label + "  ·  Inherited";
+        return defaultValue ? label + " (default)" : label;
     }
 
     private static JSONObject contextual(SharedPreferences preferences, Game game, JSONObject option) {
