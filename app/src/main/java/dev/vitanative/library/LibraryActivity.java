@@ -54,6 +54,7 @@ public final class LibraryActivity extends Activity {
     private static final int IMPORT_DRIVER = 4;
     private static final int IMPORT_SAVE = 20;
     private static final int EXPORT_SAVE = 21;
+    private static final int IMPORT_DLC = 22;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int TEXT = Color.rgb(239, 242, 240);
@@ -86,7 +87,7 @@ public final class LibraryActivity extends Activity {
     private enum Section {
         LIBRARY("Library"), CONSOLE("Console"), GRAPHICS("Graphics"), CONTROLS("Controls"),
         SCREENS("Screens"), SAVES("Saves"), USERS("Users"), APP("App"), HELP("Help"), DEVELOPER("Developer"),
-        ABOUT("About");
+        ABOUT("About"), DLC("DLC");
 
         final String label;
 
@@ -105,6 +106,7 @@ public final class LibraryActivity extends Activity {
     private SharedPreferences preferences;
     private LibrarySettings librarySettings;
     private RuntimeSettings runtimeSettings;
+    private HostedBuild hostedBuild;
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
     private boolean scanning;
@@ -119,11 +121,13 @@ public final class LibraryActivity extends Activity {
     private String driverScope;
     private String savePickerTitle;
     private String savePickerBackup;
+    private String dlcPickerTitle;
     private boolean saving;
     private Uri pendingVita3kUser;
     private TextView title;
     private TextView details;
     private Button playButton;
+    private Button gameSettingsButton;
     private TextView status;
     private TextView buildState;
     private Button buildPlay;
@@ -132,6 +136,7 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        hostedBuild = new HostedBuild(this);
         runtimeSettings = new RuntimeSettings(this);
         profiles = new UserProfiles(this);
         preferences = profiles.settings();
@@ -156,6 +161,7 @@ public final class LibraryActivity extends Activity {
             driverScope = state.getString("driver_scope");
             savePickerTitle = state.getString("save_picker_title");
             savePickerBackup = state.getString("save_picker_backup");
+            dlcPickerTitle = state.getString("dlc_picker_title");
             pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
         }
         getWindow().setStatusBarColor(BACKGROUND);
@@ -199,7 +205,8 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
+        if (editingGame != null && !installed(editingGame)) showPage(false);
+        else if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
                 && librarySettings.showingPlaytime()) showPage(false);
         else refreshPage();
         refreshLibrary();
@@ -235,6 +242,7 @@ public final class LibraryActivity extends Activity {
         if (driverScope != null) state.putString("driver_scope", driverScope);
         state.putString("save_picker_title", savePickerTitle);
         state.putString("save_picker_backup", savePickerBackup);
+        state.putString("dlc_picker_title", dlcPickerTitle);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
         librarySettings.save(state);
         super.onSaveInstanceState(state);
@@ -242,7 +250,9 @@ public final class LibraryActivity extends Activity {
 
     private void showPage(boolean focusTab) {
         title = details = buildState = availableSpace = connectedDisplay = null;
-        playButton = buildPlay = null;
+        playButton = buildPlay = gameSettingsButton = null;
+        if (editingGame != null && !installed(editingGame)) editingGame = null;
+        if (editingGame == null && section == Section.DLC) section = Section.LIBRARY;
         sectionButton = null;
         int width = getResources().getConfiguration().screenWidthDp;
         boolean compactLibrary = active == Tab.LIBRARY && compactLibraryLayout();
@@ -476,8 +486,8 @@ public final class LibraryActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END);
         footer.addView(actions, new LinearLayout.LayoutParams(wide ? -2 : -1, -2));
-        Button gameSettingsButton = action(actions, "Game settings", false, this::openGameSettings);
-        playButton = action(actions, "Play", true, () -> play(selected));
+        gameSettingsButton = action(actions, "Game settings", false, this::openGameSettings);
+        playButton = action(actions, "Play", true, () -> primaryGameAction(selected));
         View.OnKeyListener returnToCard = (view, key, event) -> {
             if (key != KeyEvent.KEYCODE_DPAD_UP || event.getAction() != KeyEvent.ACTION_DOWN) return false;
             View card = root.findViewWithTag("game." + selected.titleId());
@@ -492,15 +502,17 @@ public final class LibraryActivity extends Activity {
         heading(page, selected.name(), 25, TEXT);
         buildState = heading(page, "", 15, SUBTLE);
         if (hostedSetup(selected) != null) {
-            heading(page, "On first launch, choose the data ZIP from the matching Project Nativ export.", 15, SUBTLE);
+            if (!installed(selected)) heading(page, hostedBuild.canBuild()
+                    ? "Bring the decrypted game and firmware ZIPs to build on this device."
+                    : "Import data for the matching hosted build.", 15, SUBTLE);
             if (getPackageManager().getLaunchIntentForPackage(selected.nativePackage()) != null) {
                 Game game = selected;
                 action(page, "Open standalone build", false, () -> launchBuild(game, true, false, true));
             }
-        } else {
+        } else if (Game.find(selected.titleId()) != null && !installed(selected)) {
             heading(page, "Build and install your native APK on the PC using Project Nativ.", 15, SUBTLE);
         }
-        buildPlay = action(page, "Open installed build", true, () -> play(selected));
+        buildPlay = action(page, "Play", true, () -> primaryGameAction(selected));
         action(page, "View build guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
     }
 
@@ -535,6 +547,7 @@ public final class LibraryActivity extends Activity {
             split.addView(navigation, slot);
             heading(navigation, profiles.active().name() + " profile", 14, SUBTLE);
             for (Section entry : Section.values()) {
+                if (entry == Section.DLC) continue;
                 LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, dp(36));
                 position.topMargin = dp(3);
                 navigation.addView(settingsTab(entry), position);
@@ -584,16 +597,17 @@ public final class LibraryActivity extends Activity {
         areas.setOrientation(LinearLayout.VERTICAL);
         layout.addView(areas, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
         Section[] sections = {Section.GRAPHICS, Section.CONSOLE, Section.CONTROLS, Section.SCREENS,
-                Section.LIBRARY, Section.SAVES};
+                Section.LIBRARY, Section.SAVES, Section.DLC};
         String[] descriptions = {"Image, performance and GPU driver", "Timing, language and audio",
                 "Touch, sticks and button mapping", "Screen, picture fit and HUD", "Launch and export",
-                "Back up, restore and transfer saves"};
+                "Back up, restore and transfer saves", "Manage installed add-ons"};
         int columns = wide ? 2 : 1;
-        for (int first = 0; first < sections.length; first += columns) {
+        int count = hostedSetup(game) == null ? sections.length - 1 : sections.length;
+        for (int first = 0; first < count; first += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setBaselineAligned(false);
             areas.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            for (int i = first; i < Math.min(first + columns, sections.length); i++) {
+            for (int i = first; i < Math.min(first + columns, count); i++) {
                 Section destination = sections[i];
                 Button tile = button(gameSectionLabel(destination), false);
                 describeOption(tile, gameSectionLabel(destination), descriptions[i]);
@@ -608,6 +622,7 @@ public final class LibraryActivity extends Activity {
                     String focus = switch (destination) {
                         case LIBRARY -> "action.Preferences";
                         case SAVES -> "action.Back up saves";
+                        case DLC -> "action.Import DLC";
                         default -> "settings-page-" + settingsPage;
                     };
                     View tab = getWindow().getDecorView().findViewWithTag(focus);
@@ -693,6 +708,56 @@ public final class LibraryActivity extends Activity {
                     saves.delete();
                     return "Save data deleted. A backup is available under Restore saves.";
                 }, this::saveResult)));
+    }
+
+    private void buildDlcSettings(LinearLayout page, Game game) {
+        if (!installed(game) || hostedSetup(game) == null) {
+            heading(page, "DLC management is available for the built hosted game.", 15, SUBTLE);
+            return;
+        }
+        heading(page, "Quit the game before changing DLC.", 14, SUBTLE);
+        settingRow(page, "Import DLC", "Choose a decrypted Muramasa US add-on ZIP", () -> {
+            dlcPickerTitle = game.titleId();
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                                new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"}),
+                        IMPORT_DLC);
+            } catch (ActivityNotFoundException unavailable) {
+                dlcPickerTitle = null;
+                saveResult("Android's file picker is unavailable.");
+            }
+        });
+        VitaAddons addons = new VitaAddons(this, hostedBuild);
+        try {
+            List<String> names = addons.installed();
+            if (names.isEmpty()) heading(page, "No DLC installed", 14, SUBTLE);
+            for (String name : names) {
+                settingRow(page, name, "Manage add-on", () -> new AlertDialog.Builder(this)
+                        .setTitle("Remove this add-on?").setMessage(name)
+                        .setNegativeButton("Cancel", null).setPositiveButton("Remove", (dialog, which) ->
+                                runFileTask("DLC operation failed", () -> {
+                                    addons.remove(name);
+                                    return "DLC removed.";
+                                }, this::dlcResult)).show());
+            }
+        } catch (IOException error) {
+            heading(page, "Installed DLC could not be read.", 14, SUBTLE);
+        }
+    }
+
+    private void handleDlcPicker(int result, Intent data) {
+        Game game = Game.find(dlcPickerTitle);
+        dlcPickerTitle = null;
+        if (result != RESULT_OK || game == null || !installed(game) || hostedSetup(game) == null
+                || data == null || data.getData() == null) return;
+        runFileTask("DLC import failed", () -> "Installed " + new VitaAddons(this, hostedBuild).add(data.getData()) + ".",
+                this::dlcResult);
+    }
+
+    private void dlcResult(String message) {
+        if (active == Tab.SETTINGS && section == Section.DLC && editingGame != null) showPage(false);
+        saveResult(message);
     }
 
     private void addSaveLocation(LinearLayout page, Game game, String label) {
@@ -783,8 +848,13 @@ public final class LibraryActivity extends Activity {
     }
 
     private <T> void runSaveTask(java.util.concurrent.Callable<T> work, java.util.function.Consumer<T> finish) {
+        runFileTask("Save operation failed", work, finish);
+    }
+
+    private <T> void runFileTask(String errorTitle, java.util.concurrent.Callable<T> work,
+                                 java.util.function.Consumer<T> finish) {
         if (saving) {
-            saveResult("A save operation is in progress.");
+            saveResult("A file operation is in progress.");
             return;
         }
         saving = true;
@@ -793,10 +863,10 @@ public final class LibraryActivity extends Activity {
                 T value = work.call();
                 finishSaveTask(() -> finish.accept(value));
             } catch (Exception error) {
-                android.util.Log.w("VitaNativeSaves", "Save operation failed", error);
+                android.util.Log.w("VitaNativeFiles", errorTitle, error);
                 String message = error.getClass() == IOException.class ? error.getMessage()
-                        : "Couldn't complete the save operation. Check the ZIP and available storage.";
-                finishSaveTask(() -> new AlertDialog.Builder(this).setTitle("Save operation failed")
+                        : "Check the ZIP and available storage.";
+                finishSaveTask(() -> new AlertDialog.Builder(this).setTitle(errorTitle)
                         .setMessage(message).setPositiveButton("OK", null).show());
             }
         });
@@ -814,6 +884,10 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildSettingsSection(LinearLayout page, Game game) {
+        if (section == Section.DLC && game != null) {
+            buildDlcSettings(page, game);
+            return;
+        }
         if (section == Section.SAVES) {
             buildSaveSettings(page, game);
             return;
@@ -1081,7 +1155,7 @@ public final class LibraryActivity extends Activity {
 
     private void buildSectionTabs(LinearLayout page) {
         int columns = getResources().getConfiguration().screenWidthDp < 480 ? 3 : 5;
-        int count = Section.values().length;
+        int count = Section.DLC.ordinal();
         for (int first = 0; first < count; first += columns) {
             LinearLayout row = new LinearLayout(this);
             page.addView(row);
@@ -1142,7 +1216,7 @@ public final class LibraryActivity extends Activity {
         heading(page, supported ? "Your Android home app accepts pinned shortcuts."
                 : "Your Android home app does not accept pinned shortcuts.", 15, SUBTLE);
         action(page, "Android home app settings", false, () -> openSystem(new Intent(Settings.ACTION_HOME_SETTINGS)));
-        action(page, selected.name() + " settings", false, this::openGameSettings);
+        action(page, selected.name() + " settings", false, this::openGameSettings).setEnabled(installed(selected));
     }
 
     private void nativeSetupAction(LinearLayout page, Game game) {
@@ -1227,6 +1301,10 @@ public final class LibraryActivity extends Activity {
     }
 
     private void openGameSettings() {
+        if (!installed(selected)) {
+            primaryGameAction(selected);
+            return;
+        }
         gameSettingsFromLibrary = active == Tab.LIBRARY;
         active = Tab.SETTINGS;
         editingGame = selected;
@@ -1498,10 +1576,9 @@ public final class LibraryActivity extends Activity {
     private void refreshPage() {
         if (active == Tab.LIBRARY && title != null) updateSelection(selected);
         if (active == Tab.BUILDS) {
-            boolean installed = installed(selected);
-            buildState.setText(hostedSetup(selected) != null ? "Hosted in Vita Native"
-                    : installed ? "Native Android package installed" : "Native Android package needed");
-            buildPlay.setEnabled(installed);
+            buildState.setText(gameStatus(selected));
+            buildPlay.setText(primaryLabel(selected));
+            buildPlay.setEnabled(installed(selected) || hostedSetup(selected) != null);
         }
         if (active == Tab.STORAGE) {
             long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
@@ -1548,11 +1625,14 @@ public final class LibraryActivity extends Activity {
         title.setText(game.name());
         details.setText(game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()) + "  ·  "
                 + gameStatus(game));
-        playButton.setEnabled(installed);
+        gameSettingsButton.setEnabled(installed);
+        playButton.setText(primaryLabel(game));
+        playButton.setEnabled(installed || Game.find(game.titleId()) != null);
     }
 
     private boolean installed(Game game) {
-        return buildIntent(game) != null;
+        if (hostedSetup(game) != null) return hostedBuild.ready();
+        return getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null;
     }
 
     private Intent hostedSetup(Game game) {
@@ -1589,9 +1669,23 @@ public final class LibraryActivity extends Activity {
     }
 
     private String gameStatus(Game game) {
-        if (hostedSetup(game) != null) return "Hosted by Vita Native";
-        if (installed(game)) return "Ready to play";
+        if (installed(game)) return hostedSetup(game) != null ? "Hosted by Vita Native" : "Ready to play";
+        if (hostedSetup(game) != null && AndroidBuildService.running) return "Building";
         return Game.find(game.titleId()) == null ? "Not supported yet" : "Needs a build";
+    }
+
+    private String primaryLabel(Game game) {
+        if (installed(game)) return "Play";
+        if (hostedSetup(game) != null && AndroidBuildService.running) return "View build";
+        return Game.find(game.titleId()) == null ? "Unavailable" : "Build";
+    }
+
+    private void primaryGameAction(Game game) {
+        if (installed(game)) play(game);
+        else if (hostedSetup(game) != null && hostedBuild.canBuild()) startActivity(hostedBuild.intent());
+        else if (hostedSetup(game) != null) launchBuild(game, false);
+        else if (Game.find(game.titleId()) != null) switchTab(Tab.BUILDS, false);
+        else launchError(game.name() + " has no supported build in Vita Native.");
     }
 
     private void addInstalledIcon(Button card, Game game, boolean compact) {
@@ -1628,7 +1722,7 @@ public final class LibraryActivity extends Activity {
         active = Tab.LIBRARY;
         editingGame = null;
         showPage(false);
-        play(requested);
+        primaryGameAction(requested);
     }
 
     private void play(Game game) {
@@ -1668,6 +1762,10 @@ public final class LibraryActivity extends Activity {
 
     private void launchBuild(Game game, boolean applyGraphics, boolean systemDriver, boolean standalone) {
         Intent hosted = standalone ? null : hostedSetup(game);
+        if (hosted != null && hostedBuild.canBuild() && !hostedBuild.ready()) {
+            startActivity(hostedBuild.intent());
+            return;
+        }
         Intent launch = hosted == null ? getPackageManager().getLaunchIntentForPackage(game.nativePackage()) : hosted;
         if (launch == null) {
             launchError("Install the native Android build for " + game.name() + " first.");
@@ -1769,6 +1867,10 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == IMPORT_DLC) {
+            handleDlcPicker(result, data);
+            return;
+        }
         if (request == IMPORT_SAVE || request == EXPORT_SAVE) {
             handleSavePicker(request, result, data);
             return;

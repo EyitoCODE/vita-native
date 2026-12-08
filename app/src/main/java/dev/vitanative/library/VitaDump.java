@@ -111,7 +111,7 @@ public final class VitaDump {
         return result.toString();
     }
 
-    private static void validatePath(String path) throws IOException {
+    static void validatePath(String path) throws IOException {
         for (String part : path.split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.equals("..")
                     || part.chars().anyMatch(ch -> ch < 32 || ch == '\\' || ch == ':')) {

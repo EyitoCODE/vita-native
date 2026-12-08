@@ -26,7 +26,7 @@ def replace(source, old, new):
     return source.replace(old, new)
 
 
-def stage_export(export, aapt, staging, split=None):
+def stage_export(export, aapt, staging, split=None, builder=None):
     manifest = subprocess.check_output([str(aapt), 'dump', 'xmltree', str(export), '--file',
                                         'AndroidManifest.xml'], text=True, encoding='utf-8')
     for marker in ('package="local.nativ.pcse00240"', 'versionName(0x0101021c)="1.00"',
@@ -51,6 +51,8 @@ def stage_export(export, aapt, staging, split=None):
             if len(path.parts) == 3 and path.parts[:2] in (('assets', 'nativ'), ('assets', 'licenses')):
                 if not item.is_dir() and re.fullmatch(r'[\w.-]+', path.name) and path.name not in (
                         '.', '..', 'runtime-options.json'):
+                    if builder and path.parts[1] == 'nativ' and path.suffix == '.img':
+                        continue
                     target = assets / path.parts[1] / path.name
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(item) as source, target.open('wb') as output:
@@ -61,8 +63,12 @@ def stage_export(export, aapt, staging, split=None):
             with archive.open(f'lib/arm64-v8a/{name}') as source, (native / name).open('wb') as output:
                 shutil.copyfileobj(source, output)
     if split:
-        for name in ('libmain.so', GUEST_LIB):
+        for name in ('libmain.so',) if builder else ('libmain.so', GUEST_LIB):
             shutil.copyfile(split / name, native / name)
+    if builder:
+        for name in ('libvita_python.so', 'libvita_zig.so'):
+            shutil.copyfile(builder / name, native / name)
+        shutil.copyfile(builder / 'builder.zip', assets / 'builder.zip')
     return assets, native, match.group(1)
 
 
@@ -233,7 +239,7 @@ def stage_java(exporter, sdl, staging, split=False):
     return sorted(android.glob('*.java')) + sorted(sdl_java.glob('*.java')), android / 'runtime-options.json'
 
 
-def add_activities(manifest, features):
+def add_activities(manifest, features, builder=False):
     ET.SubElement(manifest, 'uses-permission', {NS + 'name': 'android.permission.VIBRATE'})
     app = manifest.find('application')
     app.set(NS + 'debuggable', 'true')  # The private build supports copying a legacy save with run-as.
@@ -245,6 +251,12 @@ def add_activities(manifest, features):
         configChanges='orientation|screenSize|keyboardHidden').items()})
     for name, value in (('dev.vitanative.graphics.v1', 'true'), ('dev.vitanative.features', features)):
         ET.SubElement(setup, 'meta-data', {NS + 'name': name, NS + 'value': value})
+    if builder:
+        for permission in ('FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'WAKE_LOCK'):
+            ET.SubElement(manifest, 'uses-permission', {NS + 'name': 'android.permission.' + permission})
+        ET.SubElement(app, 'activity', {NS + 'name': '.AndroidBuildActivity', NS + 'exported': 'false'})
+        ET.SubElement(app, 'service', {NS + 'name': '.AndroidBuildService', NS + 'exported': 'false',
+                                      NS + 'foregroundServiceType': 'dataSync'})
     ET.SubElement(app, 'activity', {NS + key: value for key, value in dict(common,
         name=GAME, label='Muramasa Rebirth', launchMode='singleTop', preferMinimalPostProcessing='true',
         configChanges='layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|'

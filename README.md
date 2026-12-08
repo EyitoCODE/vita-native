@@ -53,11 +53,25 @@ The hosted game continues to use its existing
 save and settings directories. Game and firmware inputs and generated outputs
 stay in the local build workspace.
 
-The first-run build flow still needs to package and invoke the compiler tools
-from the app, prepare the inputs from the dump and firmware, and publish
-validated builds. The acceptance test is a clean
-Vita Native install building Muramasa US 1.00 directly from those inputs and
-entering gameplay on the RP6.
+#### Build on the handheld
+
+For a local developer APK, use `tools/package_android_builder.py` to assemble
+ARM64 Zig, the Android CPython launcher and libraries, Capstone, the Android
+NDK headers and linker stubs, and the matching Project Nativ source and pack.
+Supply that directory as `--muramasa-builder` alongside `--muramasa-split`.
+This APK ships the runtime and build tools. Its game module and memory images
+are built from the player's files on Android.
+
+In Library, select **Build** for Muramasa US 1.00. Choose the matching decrypted
+game ZIP including `eboot.bin.elf`, and a ZIP containing the supported decrypted
+firmware files `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`
+and `libgpu_es4.suprx.elf` at its root. Tap **Build on this device**. Keep at
+least 2 GB of internal storage free. **Play** and **Game settings** become
+available once the game files, module, and memory images are installed.
+
+**Game settings → DLC** can import a decrypted Muramasa US add-on ZIP
+containing `sce_sys/param.sfo` at its expected path. The runtime reads installed
+add-ons on the next start. Quit the game before importing or removing an add-on.
 
 For an existing standalone save, exit gameplay, install the hosted APK, and run the copy before first Play. Pick a new local backup directory under `build/` or another private location. The tool copies `fs/savedata0` and `settings.ini` when present, keeps the original on the RP6, and refuses to overwrite an existing hosted title directory. Keep the standalone package until you have loaded the copied save. This copies Project Nativ saves. PS Vita and Vita3K save compatibility still require validation.
 

@@ -22,7 +22,7 @@ def run(*arguments):
     subprocess.run([str(argument) for argument in arguments], check=True, cwd=ROOT)
 
 
-def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None):
+def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None, builder=None):
     suffix = ".exe" if os.name == "nt" else ""
     java = jdk / "bin" / ("java" + suffix)
     javac = jdk / "bin" / ("javac" + suffix)
@@ -56,12 +56,12 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         assets = APP / "assets"
         native = None
         if muramasa:
-            assets, native, features = host_muramasa.stage_export(muramasa, aapt, tmp, split)
+            assets, native, features = host_muramasa.stage_export(muramasa, aapt, tmp, split, builder)
             hosted_sources, schema = host_muramasa.stage_java(exporter, sdl, tmp, split=split is not None)
             sources.extend(hosted_sources)
             shutil.copytree(APP / "assets", assets, dirs_exist_ok=True)
             shutil.copyfile(schema, assets / "nativ/runtime-options.json")
-            host_muramasa.add_activities(manifest.getroot(), features)
+            host_muramasa.add_activities(manifest.getroot(), features, builder is not None)
         min_sdk = manifest.find("uses-sdk").attrib[f"{{{ANDROID_NS}}}minSdkVersion"]
         manifest_path = tmp / "AndroidManifest.xml"
         manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
@@ -99,12 +99,16 @@ if __name__ == "__main__":
     parser.add_argument("--exporter", type=Path, help="Matching nativ-SP source checkout")
     parser.add_argument("--sdl", type=Path, help="SDL3-3.4.16 source archive used for the export")
     parser.add_argument("--muramasa-split", type=Path, help="Local split runtime and guest libraries for this export")
+    parser.add_argument("--muramasa-builder", type=Path, help="Local ARM64 tools package for on-device builds")
     args = parser.parse_args()
     if any((args.muramasa, args.exporter, args.sdl)) and not all((args.muramasa, args.exporter, args.sdl)):
         parser.error("--muramasa, --exporter and --sdl must be provided together")
     if args.muramasa_split and not args.muramasa:
         parser.error("--muramasa-split requires a matching --muramasa export")
+    if args.muramasa_builder and not args.muramasa_split:
+        parser.error("--muramasa-builder requires --muramasa-split")
     inputs = (args.muramasa, args.exporter, args.sdl)
     print(build(args.jdk.resolve(), args.platform.resolve(), args.build_tools.resolve(),
                 *(path.resolve() if path else None for path in inputs),
-                split=args.muramasa_split.resolve() if args.muramasa_split else None))
+                split=args.muramasa_split.resolve() if args.muramasa_split else None,
+                builder=args.muramasa_builder.resolve() if args.muramasa_builder else None))
