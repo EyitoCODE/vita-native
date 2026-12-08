@@ -19,6 +19,33 @@ python tools/build_debug.py --jdk <jdk> --platform <sdk-platform> --build-tools 
 adb install -r build/vita-native-muramasa-debug.apk
 ```
 
+On first launch, **Choose game ZIP** accepts the matching Project Nativ data ZIP or
+a ZIP of the complete decrypted US 1.00 dump. The ZIP may contain the game files
+at its root or in one `app0` directory. Vita Native checks the file layout and
+`eboot.bin` against the packaged build before installing the data. This Android
+step prepares the data for the private APK's existing compiled runtime.
+
+### On-device build development
+
+[Soul Sacrifice Delta](https://github.com/vita-recomps/ss-delta/blob/main/docs/decisions.md#d27--android-the-apk-builds-the-game-on-the-device-python-capstone-and-zig-ride-in-it-accepted-2026-11-20)
+packages its ARM64 build tools and loads the resulting modules from app-private
+storage. [J-Stars Victory VS+](https://github.com/PotatoRecomp/JSTARSVICTORYVSPLUS-PSVITA-ANDROID)
+documents an Android dump importer that merges the base game and update.
+[Gravity Rush](https://github.com/h5nlol/GRportStaticRecomp#building) documents a
+desktop recompilation and Android APK build, followed by a game import on Android.
+
+The current Project Nativ Android build links guest objects and the runtime into
+`libmain.so`. The next integration milestone is to link Muramasa's generated
+guest objects as a separately loadable module with a versioned runtime interface,
+starting with Project Nativ's generated `recomp_lookup` and `recomp_is_arm`
+entry points. Then produce that module using ARM64 tools packaged with Vita Native.
+The existing
+hosted game directory remains the home for saves and settings. A build should
+publish a new module only after validation, and Play should keep using the last
+working build if a rebuild fails. The end-to-end test is a clean Vita Native
+installation on the RP6 building Muramasa US 1.00 from the dump and entering
+gameplay without a precompiled game module or a PC build step.
+
 For an existing standalone save, exit gameplay, install the hosted APK, and run the copy before first Play. Pick a new local backup directory under `build/` or another private location. The tool copies `fs/savedata0` and `settings.ini` when present, keeps the original on the RP6, and refuses to overwrite an existing hosted title directory. Keep the standalone package until you have loaded the copied save. This copies Project Nativ saves. PS Vita and Vita3K save compatibility still require validation.
 
 ```text
@@ -41,7 +68,7 @@ The current export links the title and runtime into `libmain.so` and uses fixed 
 
 1. Verify hosted Muramasa's first setup, save migration, sidebar, controller, drivers and both shortcut types on the RP6. Confirm that ES-DE groups the file under **PlayStation Vita** and uses the Vita Native launch command.
 2. Compare the same game version on an original PS Vita and the RP6.
-3. Validate a second title before generalizing the hosted module format or expanding to on-device builds.
+3. Verify an on-device build of Muramasa US 1.00 on the RP6 before applying the module format to a second title.
 
 ## Shortcuts
 

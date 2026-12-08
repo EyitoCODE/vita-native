@@ -83,29 +83,82 @@ def stage_java(exporter, sdl, staging):
         });''')
     java = replace(java, '        startActivity(game);', '        startActivity(game);\n        finish();')
     java = java.replace('getApplicationInfo().loadLabel(getPackageManager())', 'getTitle()')
-    java = replace(java, '                    + " (made with this APK) to this device, then choose it here -- or open it with this app from your file manager.");',
-                   '                    + " from the Project Nativ export to this device, then choose it here.");')
-    java = replace(java, 'new StatFs(fs.getParentFile().getPath())', 'new StatFs(getFilesDir().getPath())')
-    java = replace(java, '''                id.delete(); delete(app0);
-                String base = fs.getCanonicalPath() + File.separator;''', '''                File staging = new File(fs, "app0.import");
+    java = replace(java, 'pick.setText("Choose the game\'s data file");', 'pick.setText("Choose game ZIP");')
+    java = replace(java, r'''            text.setText(title + "\n\nThe game's files are not here yet. Copy " + info.get("file")
+                    + " (made with this APK) to this device, then choose it here -- or open it with this app from your file manager.");''',
+                   r'''            text.setText(title + "\n\nChoose a ZIP of your decrypted US 1.00 game dump or the matching Project Nativ data ZIP.");''')
+    java = replace(java, '            unpack(null, parseLong(info.get("bytes")));', '            unpack(null);')
+    start = java.index('    private void fromUri(Uri u) {')
+    end = java.index('    private static void delete(File f) {', start)
+    fail_start = java.index('    private void fail(String why) {', start, end)
+    fail_end = java.index('    /* the zip', fail_start, end)
+    fail_method = java[fail_start:fail_end]
+    java = java[:start] + '''    private void fromUri(Uri u) {
+        if (busy) return;
+        pick.setEnabled(false);
+        bar.setProgress(0);
+        bar.setVisibility(android.view.View.VISIBLE);
+        text.setText("Checking and importing game files…");
+        unpack(u);
+    }
+
+''' + fail_method + f'''    private void unpack(Uri uri) {{
+        busy = true;
+        settings.setEnabled(false);
+        new Thread(() -> {{
+            File staging = new File(fs, ".app0.import");
+            File previous = new File(fs, ".app0.previous");
+            File app0 = new File(fs, "app0");
+            File stamp = new File(fs, "app0.id");
+            File newStamp = new File(fs, ".app0.id.import");
+            try {{
+                long limit = parseLong(info.get("bytes"));
+                if (limit <= 0) throw new java.io.IOException("The build is missing its game data metadata.");
+                if (new StatFs(getFilesDir().getPath()).getAvailableBytes() < limit + (64L << 20)) {{
+                    throw new java.io.IOException("The game's files need " + (limit >> 20) + " MB of free space.");
+                }}
                 delete(staging);
-                String base = staging.getCanonicalPath() + File.separator;''')
-    java = replace(java, 'if (!String.valueOf(info.get("id")).equals(d.get("id"))) {',
-                   f'if (!"{TITLE}".equals(d.get("title")) || !String.valueOf(info.get("id")).equals(d.get("id"))) {{')
-    java = replace(java, '''                        File f = new File(fs, n);
-                        if (!f.getCanonicalPath().startsWith(base) || !n.startsWith("app0/")) { fail("The data file holds an unexpected entry: " + n); return; }''', '''                        if (e.isDirectory() && n.equals("app0/")) continue;
-                        if (!n.startsWith("app0/")) throw new Exception("Unexpected data file entry");
-                        File f = new File(staging, n.substring("app0/".length()));
-                        if (!f.getCanonicalPath().startsWith(base)) throw new Exception("Unexpected data file path");''')
-    java = replace(java, '                                out.write(buf, 0, k); done += k;',
-                   '                                done += k;\n'
-                   '                                if (done > need) throw new Exception("Too much game data");\n'
-                   '                                out.write(buf, 0, k);')
-    java = replace(java, '                if (!checked) { fail("The data file is empty."); return; }', '''                if (!checked || !new File(staging, "eboot.bin").isFile()) {
-                    fail("The data file does not contain a complete game."); return;
-                }
-                id.delete(); delete(app0);
-                if (!staging.renameTo(app0)) throw new Exception("Could not install game data");''')
+                java.nio.file.Files.createDirectories(staging.toPath());
+                if (previous.exists() && !app0.exists()) moveData(previous, app0);
+                int[] lastProgress = {{0}};
+                InputStream input = uri == null ? getAssets().open("nativ-data/app0.zip")
+                        : getContentResolver().openInputStream(uri);
+                dev.vitanative.library.VitaDump.extract(input, staging.toPath(), "{TITLE}", info.get("id"), limit, size -> {{
+                    int progress = (int) (size * 1000 / limit);
+                    if (progress >= lastProgress[0] + 5) {{
+                        lastProgress[0] = progress;
+                        runOnUiThread(() -> bar.setProgress(progress));
+                    }}
+                }});
+                java.nio.file.Files.write(newStamp.toPath(), (info.get("id") + "\\n").getBytes(StandardCharsets.UTF_8));
+                delete(previous);
+                if (app0.exists()) moveData(app0, previous);
+                try {{
+                    moveData(staging, app0);
+                    moveData(newStamp, stamp);
+                }} catch (java.io.IOException error) {{
+                    if (app0.exists()) delete(app0);
+                    if (previous.exists()) moveData(previous, app0);
+                    throw error;
+                }}
+                delete(previous);
+                runOnUiThread(this::ready);
+            }} catch (Exception error) {{
+                Log.e(TAG, "Importing game files", error);
+                fail("Could not import game files. " + error.getMessage());
+            }} finally {{
+                delete(staging);
+                delete(newStamp);
+            }}
+        }}, "vita-game-import").start();
+    }}
+
+    private static void moveData(File source, File destination) throws java.io.IOException {{
+        java.nio.file.Files.move(source.toPath(), destination.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }}
+
+''' + java[end:]
     setup.write_text(java, encoding='utf-8')
 
     activity = android / 'NativActivity.java'
