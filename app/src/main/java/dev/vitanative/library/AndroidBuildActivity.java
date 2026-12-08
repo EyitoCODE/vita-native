@@ -33,6 +33,8 @@ import java.nio.file.Path;
 public final class AndroidBuildActivity extends Activity {
     private static final int GAME = 1;
     private static final int FIRMWARE = 2;
+    private static final int EXPORT_LOG = 3;
+    private static final int GAME_FOLDER = 4;
     private static final int PROGRESS_MAX = 1000;
     private static final long REQUIRED_SPACE_BYTES = 2L * 1024 * 1024 * 1024;
     private static final int LOW_BATTERY_PERCENT = 20;
@@ -55,16 +57,21 @@ public final class AndroidBuildActivity extends Activity {
     private HostedBuild target;
     private Uri game;
     private Uri firmware;
+    private boolean supportsPup;
     private TextView storageCheck;
     private TextView batteryCheck;
     private Button gameButton;
+    private Button gameFolderButton;
     private Button firmwareButton;
     private ProgressBar progressBar;
     private Button buildButton;
     private Button cancelButton;
     private Button logButton;
+    private Button exportLogButton;
+    private TextView buildFolderSpace;
     private TextView status;
     private boolean starting;
+    private String startError = "";
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -95,6 +102,8 @@ public final class AndroidBuildActivity extends Activity {
         text(checksCard, "Before you build", 16, FG, true);
         storageCheck = text(checksCard, "", 14, MUTED, false);
         storageCheck.setPadding(0, dp(6), 0, 0);
+        buildFolderSpace = text(checksCard, "", 14, MUTED, false);
+        buildFolderSpace.setPadding(0, dp(4), 0, 0);
         batteryCheck = text(checksCard, "", 14, MUTED, false);
         batteryCheck.setPadding(0, dp(4), 0, 0);
         TextView note = text(checksCard,
@@ -103,16 +112,21 @@ public final class AndroidBuildActivity extends Activity {
         note.setPadding(0, dp(6), 0, 0);
 
         LinearLayout gameCard = card(page);
-        text(gameCard, "Step 1 · Game dump ZIP", 16, FG, true);
-        text(gameCard, "Choose the matching decrypted " + target.gameName + " dump ZIP containing eboot.bin.elf.",
+        text(gameCard, "Step 1 · Game files", 16, FG, true);
+        text(gameCard, "Choose the matching decrypted " + target.gameName + " ZIP or extracted Vita3K game folder.",
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
         gameButton = button(gameCard, "Choose game ZIP", false, () -> pick(GAME));
+        gameFolderButton = button(gameCard, "Choose game folder", false,
+                () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), GAME_FOLDER));
+        ((LinearLayout.LayoutParams) gameFolderButton.getLayoutParams()).topMargin = dp(8);
 
+        supportsPup = AndroidBuildService.supportsPup(this);
         LinearLayout firmwareCard = card(page);
-        text(firmwareCard, "Step 2 · Firmware ZIP", 16, FG, true);
-        text(firmwareCard, "Include decrypted libc.suprx.elf, libfios2.suprx.elf, libgxm_es4.suprx.elf, and libgpu_es4.suprx.elf.",
+        text(firmwareCard, "Step 2 · Firmware", 16, FG, true);
+        text(firmwareCard, supportsPup ? "Choose the official PS Vita 3.74 update (PSVUPDAT.PUP) or a decrypted firmware ZIP."
+                : "Include decrypted libc.suprx.elf, libfios2.suprx.elf, libgxm_es4.suprx.elf, and libgpu_es4.suprx.elf.",
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
-        firmwareButton = button(firmwareCard, "Choose firmware ZIP", false, () -> pick(FIRMWARE));
+        firmwareButton = button(firmwareCard, firmwareAction(), false, () -> pick(FIRMWARE));
         Button downloadFirmware = button(firmwareCard, "Download official firmware", false, this::openFirmwarePage);
         ((LinearLayout.LayoutParams) downloadFirmware.getLayoutParams()).topMargin = dp(8);
 
@@ -135,7 +149,7 @@ public final class AndroidBuildActivity extends Activity {
         buildButton = button(buildCard, "Build on this device", true, this::confirmBuild);
 
         cancelButton = button(buildCard, "Cancel build", false, () -> {
-            AndroidBuildService.requestCancel();
+            AndroidBuildService.requestCancel(target.titleId);
             renderState();
         });
         LinearLayout.LayoutParams cancelMargin = (LinearLayout.LayoutParams) cancelButton.getLayoutParams();
@@ -148,12 +162,16 @@ public final class AndroidBuildActivity extends Activity {
         logMargin.topMargin = dp(8);
         logButton.setLayoutParams(logMargin);
         logButton.setVisibility(View.GONE);
+        exportLogButton = button(buildCard, "Export build log", false, this::pickLogDestination);
+        exportLogButton.setVisibility(View.GONE);
 
         renderState();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        buildFolderSpace.setText(BuildFolderSpace.summary(this,
+                new LibraryFiles(this).primary(LibraryFiles.Kind.BUILD)));
         handler.post(update);
     }
 
@@ -170,15 +188,23 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private void pick(int request) {
-        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
-                        new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"}), request);
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        if (request != FIRMWARE || !supportsPup) {
+            picker.putExtra(Intent.EXTRA_MIME_TYPES,
+                    new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        }
+        startActivityForResult(picker, request);
+    }
+
+    private String firmwareAction() {
+        return supportsPup ? "Choose firmware ZIP or PUP" : "Choose firmware ZIP";
     }
 
     private void openFirmwarePage() {
         String url = FirmwareLinks.officialPage(getResources().getConfiguration().getLocales().get(0));
         String message = "Open PlayStation Support to download the official PS Vita system software. "
-                + "Prepare the decrypted firmware ZIP from that download, then return to Choose firmware ZIP.";
+                + (supportsPup ? "Select the downloaded PSVUPDAT.PUP in Vita Native."
+                : "Prepare the decrypted firmware ZIP from that download, then select it in Vita Native.");
         new AlertDialog.Builder(this)
                 .setTitle("Download official firmware")
                 .setMessage(message)
@@ -201,9 +227,19 @@ public final class AndroidBuildActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
-        if (request == GAME) game = data.getData();
+        if (request == EXPORT_LOG) {
+            exportLog(data.getData());
+            return;
+        }
+        if (request != GAME && request != GAME_FOLDER && request != FIRMWARE) return;
+        try {
+            getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException temporaryGrant) {
+            android.util.Log.w("VitaNativeBuild", "Build input provider offers temporary access", temporaryGrant);
+        }
+        if (request == GAME || request == GAME_FOLDER) game = data.getData();
         else if (request == FIRMWARE) firmware = data.getData();
-        if (!AndroidBuildService.running) AndroidBuildService.state = "";
+        startError = "";
         renderState();
     }
 
@@ -212,7 +248,7 @@ public final class AndroidBuildActivity extends Activity {
             finish();
             return;
         }
-        if (AndroidBuildService.running || firmware == null || (game == null && !target.hasData())) return;
+        if (hasPendingBuild() || firmware == null || (game == null && !target.hasData())) return;
         long freeBytes = getFilesDir().getUsableSpace();
         if (freeBytes < REQUIRED_SPACE_BYTES) {
             new AlertDialog.Builder(this)
@@ -247,23 +283,19 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private void startBuild() {
-        if (AndroidBuildService.running || firmware == null || (game == null && !target.hasData())) return;
+        if (hasPendingBuild() || firmware == null || (game == null && !target.hasData())) return;
         Intent intent = new Intent(this, AndroidBuildService.class)
                 .putExtra("title_id", target.titleId)
                 .putExtra("game", game)
                 .putExtra("firmware", firmware);
-        ClipData permissions = ClipData.newRawUri("Firmware ZIP", firmware);
-        if (game != null) permissions.addItem(new ClipData.Item(game));
-        intent.setClipData(permissions);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
-            AndroidBuildService.state = "";
-            AndroidBuildService.progress = -1;
+            startError = "";
             starting = true;
             startForegroundService(intent);
         } catch (RuntimeException error) {
+            android.util.Log.e("VitaNativeBuild", "Could not start the build service", error);
             starting = false;
-            AndroidBuildService.state = "Android couldn't start the build service.";
+            startError = "Android couldn't start the build service.";
         }
         renderState();
     }
@@ -275,9 +307,15 @@ public final class AndroidBuildActivity extends Activity {
             if (!Files.isRegularFile(log)) {
                 content = "No build log found.";
             } else {
-                String full = Files.readString(log, StandardCharsets.UTF_8);
-                int maxChars = 6000;
-                content = full.length() > maxChars ? "…\n" + full.substring(full.length() - maxChars) : full;
+                try (var input = Files.newInputStream(log)) {
+                    long skip = Math.max(0, Files.size(log) - 6000);
+                    while (skip > 0) {
+                        long skipped = input.skip(skip);
+                        if (skipped == 0) break;
+                        skip -= skipped;
+                    }
+                    content = new String(input.readNBytes(6000), StandardCharsets.UTF_8);
+                }
             }
         } catch (IOException error) {
             content = "Could not read build log: " + error.getMessage();
@@ -289,18 +327,51 @@ public final class AndroidBuildActivity extends Activity {
                 .show();
     }
 
+    private void pickLogDestination() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE, "vita-native-" + target.titleId + "-build.log"), EXPORT_LOG);
+        } catch (ActivityNotFoundException unavailable) {
+            showLogResult("Android's file picker is unavailable.");
+        }
+    }
+
+    private void exportLog(Uri uri) {
+        new Thread(() -> {
+            String result = "Build log saved.";
+            try (var output = getContentResolver().openOutputStream(uri, "wt")) {
+                if (output == null) throw new IOException("Couldn't open the destination.");
+                Files.copy(target.root.resolve("build.log"), output);
+            } catch (IOException | SecurityException failed) {
+                result = "Couldn't export the build log. " + failed.getMessage();
+            }
+            String message = result;
+            runOnUiThread(() -> showLogResult(message));
+        }, "vita-log-export").start();
+    }
+
+    private void showLogResult(String message) {
+        if (!isFinishing() && !isDestroyed()) {
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void renderState() {
         boolean ready = target.ready();
-        if (AndroidBuildService.running || !AndroidBuildService.state.isEmpty()) starting = false;
-        boolean busy = starting || AndroidBuildService.running;
+        boolean activeBuild = AndroidBuildService.building(target.titleId);
+        boolean queuedBuild = AndroidBuildService.queued(target.titleId);
+        String serviceState = AndroidBuildService.status(target.titleId);
+        if (activeBuild || queuedBuild || !serviceState.isEmpty()) starting = false;
+        boolean busy = starting || activeBuild || queuedBuild;
         boolean hasData = target.hasData();
 
-        if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (activeBuild) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         long freeBytes = getFilesDir().getUsableSpace();
         boolean enoughSpace = freeBytes >= REQUIRED_SPACE_BYTES;
-        storageCheck.setText((enoughSpace ? "✓ Storage: " : "⚠ Storage: ")
+        storageCheck.setText((enoughSpace ? "Internal build space · " : "⚠ Internal build space · ")
                 + Formatter.formatShortFileSize(this, freeBytes) + " free (needs 2.0 GB)");
         storageCheck.setTextColor(enoughSpace ? MUTED : WARN);
 
@@ -315,21 +386,26 @@ public final class AndroidBuildActivity extends Activity {
             batteryCheck.setVisibility(View.GONE);
         }
 
-        gameButton.setText(hasData ? "Game data ready" : game == null ? "Choose game ZIP" : "Game ZIP selected");
-        firmwareButton.setText(firmware == null ? "Choose firmware ZIP" : "Firmware ZIP selected");
+        boolean folderSelected = game != null && LibraryFiles.isTreeSelection(game);
+        gameButton.setText(hasData ? "Game data ready" : game == null || folderSelected ? "Choose game ZIP" : "Game ZIP selected");
+        gameFolderButton.setText(folderSelected ? "Game folder selected" : "Choose game folder");
+        firmwareButton.setText(firmware == null ? firmwareAction() : "Firmware selected");
         gameButton.setEnabled(!ready && !busy && !hasData);
+        gameFolderButton.setEnabled(!ready && !busy && !hasData);
         firmwareButton.setEnabled(!ready && !busy);
-        buildButton.setText(ready ? "Back to library" : busy ? "Building…" : "Build on this device");
+        buildButton.setText(ready ? "Back to library" : queuedBuild ? "Queued" : busy ? "Building…"
+                : AndroidBuildService.pendingCount() > 0 ? "Queue build" : "Build on this device");
         buildButton.setEnabled(ready || (!busy && target.canBuild() && (hasData || game != null) && firmware != null));
 
         if (busy) {
             progressBar.setVisibility(View.VISIBLE);
-            int pct = AndroidBuildService.progress;
+            int pct = activeBuild ? AndroidBuildService.progress : -1;
             progressBar.setIndeterminate(pct < 0);
             if (pct >= 0) progressBar.setProgress(pct);
             cancelButton.setVisibility(View.VISIBLE);
-            cancelButton.setEnabled(!AndroidBuildService.cancelled);
-            cancelButton.setText(AndroidBuildService.cancelled ? "Cancelling…" : "Cancel build");
+            boolean cancelling = activeBuild && AndroidBuildService.cancelled;
+            cancelButton.setEnabled(!cancelling);
+            cancelButton.setText(cancelling ? "Cancelling…" : "Cancel build");
         } else {
             progressBar.setVisibility(View.GONE);
             cancelButton.setVisibility(View.GONE);
@@ -337,14 +413,19 @@ public final class AndroidBuildActivity extends Activity {
 
         String stateText = ready ? "Build complete."
                 : starting ? "Preparing the build…"
-                : AndroidBuildService.state.isEmpty() ? "Select your game and firmware ZIPs above, then start the build."
-                : AndroidBuildService.state;
+                : !startError.isEmpty() ? startError
+                : serviceState.isEmpty() ? "Select your game files and firmware above, then start the build."
+                : serviceState;
         status.setText(stateText);
         status.setTextColor((stateText.startsWith("Build failed") || stateText.equals("Build cancelled.")) ? WARN : MUTED);
 
-        boolean hasLog = !busy && (stateText.startsWith("Build failed") || stateText.equals("Build cancelled."))
-                && Files.isRegularFile(target.root.resolve("build.log"));
+        boolean hasLog = !busy && Files.isRegularFile(target.root.resolve("build.log"));
         logButton.setVisibility(hasLog ? View.VISIBLE : View.GONE);
+        exportLogButton.setVisibility(hasLog ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean hasPendingBuild() {
+        return starting || AndroidBuildService.building(target.titleId) || AndroidBuildService.queued(target.titleId);
     }
 
     private record BatteryStatus(int percent, boolean charging) {}

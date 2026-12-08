@@ -11,18 +11,18 @@ int vitanative_load_guest(void) {
     if (!path || !*path) path = VITANATIVE_GUEST_FILE;
     void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) {
-        __android_log_print(ANDROID_LOG_ERROR, "VitaNativeModule", "Could not load Muramasa: %s", dlerror());
+        __android_log_print(ANDROID_LOG_ERROR, "VitaNativeModule", "Could not load game module: %s", dlerror());
         return 0;
     }
     const VitaNativeGuestModule *api = dlsym(library, "vitanative_guest_v1");
     if (!api || api->abi != VITANATIVE_GUEST_ABI || !api->lookup || !api->import_name || !api->is_arm) {
-        __android_log_print(ANDROID_LOG_ERROR, "VitaNativeModule", "Incompatible Muramasa module");
+        __android_log_print(ANDROID_LOG_ERROR, "VitaNativeModule", "Incompatible game module");
         dlclose(library);
         return 0;
     }
     // Keep the handle open. The guest's firmware constructors register callbacks into the runtime.
     guest = api;
-    __android_log_print(ANDROID_LOG_INFO, "VitaNativeModule", "Loaded Muramasa module ABI %u from %s", api->abi, path);
+    __android_log_print(ANDROID_LOG_INFO, "VitaNativeModule", "Loaded game module ABI %u from %s", api->abi, path);
     return 1;
 }
 

@@ -206,10 +206,12 @@ public final class HostedSaves {
                     }
                 }
             }
-            boolean fsWrapped = marker == null && zip.stream().anyMatch(item -> item.getName().startsWith("fs/"));
-            boolean wrapped = fsWrapped || marker != null
+            String titlePrefix = "savedata/" + title + "/";
+            boolean titleWrapped = marker == null && zip.stream().anyMatch(item -> item.getName().startsWith(titlePrefix));
+            boolean fsWrapped = marker == null && !titleWrapped && zip.stream().anyMatch(item -> item.getName().startsWith("fs/"));
+            boolean wrapped = titleWrapped || fsWrapped || marker != null
                     || zip.stream().anyMatch(item -> item.getName().startsWith(SAVE_FOLDER + "/"));
-            String prefix = fsWrapped ? "fs/" + SAVE_FOLDER + "/" : SAVE_FOLDER + "/";
+            String prefix = titleWrapped ? titlePrefix : fsWrapped ? "fs/" + SAVE_FOLDER + "/" : SAVE_FOLDER + "/";
             long bytes = 0;
             int files = 0;
             var seen = new HashSet<String>();
@@ -218,7 +220,8 @@ public final class HostedSaves {
                 ZipEntry item = entries.nextElement();
                 String name = item.getName();
                 if (!seen.add(name)) throw new IOException("The backup contains a duplicate entry.");
-                if (name.equals(TITLE_MARKER) || (fsWrapped && name.equals("fs/")) || name.equals(prefix)) continue;
+                if (name.equals(TITLE_MARKER) || (fsWrapped && name.equals("fs/"))
+                        || (titleWrapped && name.equals("savedata/")) || name.equals(prefix)) continue;
                 if (wrapped && !name.startsWith(prefix)) throw new IOException("The ZIP must contain only one save.");
                 String relative = wrapped ? name.substring(prefix.length()) : name;
                 if (item.isDirectory()) relative = relative.substring(0, relative.length() - 1);
@@ -240,9 +243,10 @@ public final class HostedSaves {
                 }
             }
             if (files == 0) throw new IOException("The ZIP contains no save data.");
-            if (marker == null && (!title.equals("PCSE00240")
-                    || !Files.isRegularFile(stage.resolve("NinPri_PSV.dat")))) {
-                throw new IOException("Choose a Vita Native backup or a compatible Muramasa save ZIP.");
+            String legacyFile = java.util.Map.of("PCSE00240", "NinPri_PSV.dat").get(title);
+            if (marker == null && !titleWrapped
+                    && (legacyFile == null || !Files.isRegularFile(stage.resolve(legacyFile)))) {
+                throw new IOException("Choose a Vita Native backup or a compatible save ZIP for " + title + ".");
             }
         }
     }

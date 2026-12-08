@@ -1,4 +1,4 @@
-"""Enable a separate Muramasa guest module in a local nativ-SP checkout."""
+"""Enable a separate Android guest module in a local nativ-SP checkout."""
 
 import argparse
 from pathlib import Path
@@ -49,6 +49,12 @@ def integrate(checkout):
         os.replace(temporary, module)
         say(f"built {module}")
     def beside(src):''')
+    if 'VITANATIVE_GUEST_NAME' not in build_text:
+        build_text = replace(build_text, '        guest_name = "libvitanative_muramasa.so"',
+                             '''        import re
+        guest_name = ENV.get("VITANATIVE_GUEST_NAME", "libvitanative_muramasa.so")
+        if not re.fullmatch(r"libvitanative_[a-z0-9_]+[.]so", guest_name):
+            die("VITANATIVE_GUEST_NAME must be a title-specific libvitanative_*.so basename")''')
     if 'VITANATIVE_SPLIT_MODULE' not in main_text:
         main_text = replace(main_text, 'int main(int argc, char **argv) {',
                             '''#ifdef VITANATIVE_SPLIT_MODULE

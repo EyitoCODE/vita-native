@@ -361,8 +361,8 @@ public final class LibraryActivity extends Activity {
     private boolean matchesFilter(Game game) {
         return switch (filter) {
             case 1 -> installed(game);
-            case 2 -> !installed(game) && Game.find(game.titleId()) != null;
-            case 3 -> !installed(game) && Game.find(game.titleId()) == null;
+            case 2 -> !installed(game) && hasBuildPath(game);
+            case 3 -> !installed(game) && !hasBuildPath(game);
             default -> true;
         };
     }
@@ -502,14 +502,14 @@ public final class LibraryActivity extends Activity {
         heading(page, selected.name(), 25, TEXT);
         buildState = heading(page, "", 15, SUBTLE);
         if (hostedSetup(selected) != null) {
-            if (!installed(selected)) heading(page, hostedBuild.canBuild()
-                    ? "Bring the decrypted game and firmware ZIPs to build on this device."
+            if (!installed(selected)) heading(page, hostedBuildFor(selected).canBuild()
+                    ? "Choose decrypted game files and firmware to build on this device."
                     : "Import data for the matching hosted build.", 15, SUBTLE);
             if (getPackageManager().getLaunchIntentForPackage(selected.nativePackage()) != null) {
                 Game game = selected;
                 action(page, "Open standalone build", false, () -> launchBuild(game, true, false, true));
             }
-        } else if (Game.find(selected.titleId()) != null && !installed(selected)) {
+        } else if (hasBuildPath(selected) && !installed(selected)) {
             heading(page, "Build and install your native APK on the PC using Project Nativ.", 15, SUBTLE);
         }
         buildPlay = action(page, "Play", true, () -> primaryGameAction(selected));
@@ -716,19 +716,13 @@ public final class LibraryActivity extends Activity {
             return;
         }
         heading(page, "Quit the game before changing DLC.", 14, SUBTLE);
-        settingRow(page, "Import DLC", "Choose a decrypted Muramasa US add-on ZIP", () -> {
-            dlcPickerTitle = game.titleId();
-            try {
-                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
-                                new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"}),
-                        IMPORT_DLC);
-            } catch (ActivityNotFoundException unavailable) {
-                dlcPickerTitle = null;
-                saveResult("Android's file picker is unavailable.");
-            }
-        });
-        VitaAddons addons = new VitaAddons(this, hostedBuild);
+        settingRow(page, "Import DLC", "Choose a decrypted ZIP or add-on folder", () ->
+                new AlertDialog.Builder(this).setTitle("Import DLC")
+                        .setItems(new String[]{"Choose ZIP", "Choose add-on folder"},
+                                (dialog, which) -> chooseDlc(game, which == 1))
+                        .setNegativeButton("Cancel", null).show());
+        HostedBuild target = hostedBuildFor(game);
+        VitaAddons addons = new VitaAddons(this, target);
         try {
             List<String> names = addons.installed();
             if (names.isEmpty()) heading(page, "No DLC installed", 14, SUBTLE);
@@ -741,8 +735,37 @@ public final class LibraryActivity extends Activity {
                                     return "DLC removed.";
                                 }, this::dlcResult)).show());
             }
+            LinearLayout available = new LinearLayout(this);
+            available.setOrientation(LinearLayout.VERTICAL);
+            page.addView(available);
+            new Thread(() -> {
+                List<LibraryFiles.DlcSource> sources = new LibraryFiles(this).dlcSources(game.titleId());
+                runOnUiThread(() -> {
+                    if (!available.isAttachedToWindow() || isFinishing()) return;
+                    for (LibraryFiles.DlcSource source : sources) {
+                        if (!names.contains(source.name())) settingRow(available, source.name(),
+                                source.directory() ? "Install from DLC folder" : "Install ZIP from DLC folder",
+                                () -> runFileTask("DLC import failed", () -> "Installed "
+                                        + addons.add(source.uri(), source.directory()) + ".", this::dlcResult));
+                    }
+                });
+            }, "vita-dlc-scan").start();
         } catch (IOException error) {
             heading(page, "Installed DLC could not be read.", 14, SUBTLE);
+        }
+    }
+
+    private void chooseDlc(Game game, boolean folder) {
+        dlcPickerTitle = game.titleId();
+        try {
+            Intent picker = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                            new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+            startActivityForResult(picker, IMPORT_DLC);
+        } catch (ActivityNotFoundException unavailable) {
+            dlcPickerTitle = null;
+            saveResult("Android's file picker is unavailable.");
         }
     }
 
@@ -751,7 +774,7 @@ public final class LibraryActivity extends Activity {
         dlcPickerTitle = null;
         if (result != RESULT_OK || game == null || !installed(game) || hostedSetup(game) == null
                 || data == null || data.getData() == null) return;
-        runFileTask("DLC import failed", () -> "Installed " + new VitaAddons(this, hostedBuild).add(data.getData()) + ".",
+        runFileTask("DLC import failed", () -> "Installed " + new VitaAddons(this, hostedBuildFor(game)).add(data.getData()) + ".",
                 this::dlcResult);
     }
 
@@ -1582,7 +1605,8 @@ public final class LibraryActivity extends Activity {
         }
         if (active == Tab.STORAGE) {
             long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
-            availableSpace.setText(Formatter.formatFileSize(this, free) + " free on internal storage");
+            availableSpace.setText(Formatter.formatFileSize(this, free) + " free on internal storage\n"
+                    + BuildFolderSpace.summary(this, new LibraryFiles(this).primary(LibraryFiles.Kind.BUILD)));
         }
         if (connectedDisplay != null) {
             Display[] displays = secondaryDisplays();
@@ -1627,7 +1651,7 @@ public final class LibraryActivity extends Activity {
                 + gameStatus(game));
         gameSettingsButton.setEnabled(installed);
         playButton.setText(primaryLabel(game));
-        playButton.setEnabled(installed || Game.find(game.titleId()) != null);
+        playButton.setEnabled(installed || hasBuildPath(game));
     }
 
     private HostedBuild hostedBuildFor(Game game) {
@@ -1644,11 +1668,18 @@ public final class LibraryActivity extends Activity {
         Intent setup = new Intent().setClassName(getPackageName(), "org.projectnativ.app.SetupActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
-            getPackageManager().getActivityInfo(setup.getComponent(), 0);
-            return setup;
+            Bundle metadata = getPackageManager().getActivityInfo(setup.getComponent(),
+                    PackageManager.GET_META_DATA).metaData;
+            String title = metadata == null ? HostedBuild.TITLE
+                    : metadata.getString("dev.vitanative.hosted_title", HostedBuild.TITLE);
+            return game.titleId().equals(title) ? setup : null;
         } catch (PackageManager.NameNotFoundException missing) {
             return null;
         }
+    }
+
+    private boolean hasBuildPath(Game game) {
+        return HostedBuild.TITLE.equals(game.titleId()) || hostedSetup(game) != null;
     }
 
     private Intent buildIntent(Game game) {
@@ -1674,21 +1705,22 @@ public final class LibraryActivity extends Activity {
 
     private String gameStatus(Game game) {
         if (installed(game)) return hostedSetup(game) != null ? "Hosted by Vita Native" : "Ready to play";
-        if (hostedSetup(game) != null && AndroidBuildService.running) return "Building";
-        return Game.find(game.titleId()) == null ? "Not supported yet" : "Needs a build";
+        if (AndroidBuildService.building(game.titleId())) return "Building";
+        if (AndroidBuildService.queued(game.titleId())) return "Queued";
+        return hasBuildPath(game) ? "Needs a build" : "Not supported yet";
     }
 
     private String primaryLabel(Game game) {
         if (installed(game)) return "Play";
-        if (hostedSetup(game) != null && AndroidBuildService.running) return "View build";
-        return Game.find(game.titleId()) == null ? "Unavailable" : "Build";
+        if (AndroidBuildService.building(game.titleId()) || AndroidBuildService.queued(game.titleId())) return "View build";
+        return hasBuildPath(game) ? "Build" : "Unavailable";
     }
 
     private void primaryGameAction(Game game) {
         if (installed(game)) play(game);
         else if (hostedSetup(game) != null && hostedBuildFor(game).canBuild()) startActivity(hostedBuildFor(game).intent());
         else if (hostedSetup(game) != null) launchBuild(game, false);
-        else if (Game.find(game.titleId()) != null) switchTab(Tab.BUILDS, false);
+        else if (hasBuildPath(game)) switchTab(Tab.BUILDS, false);
         else launchError(game.name() + " has no supported build in Vita Native.");
     }
 
@@ -1717,7 +1749,7 @@ public final class LibraryActivity extends Activity {
         String id = intent.getStringExtra(TITLE_ID);
         Game requested = Game.restore(id, null, null);
         setIntent(new Intent(Intent.ACTION_MAIN));
-        if (requested == null || Game.find(id) == null && !installed(requested)) {
+        if (requested == null || !hasBuildPath(requested) && !installed(requested)) {
             launchError("This shortcut has no supported native build installed.");
             return;
         }
@@ -1766,8 +1798,9 @@ public final class LibraryActivity extends Activity {
 
     private void launchBuild(Game game, boolean applyGraphics, boolean systemDriver, boolean standalone) {
         Intent hosted = standalone ? null : hostedSetup(game);
-        if (hosted != null && hostedBuild.canBuild() && !hostedBuild.ready()) {
-            startActivity(hostedBuild.intent());
+        HostedBuild target = hosted == null ? null : hostedBuildFor(game);
+        if (target != null && target.canBuild() && !target.ready()) {
+            startActivity(target.intent());
             return;
         }
         Intent launch = hosted == null ? getPackageManager().getLaunchIntentForPackage(game.nativePackage()) : hosted;

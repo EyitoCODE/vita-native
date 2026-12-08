@@ -6,7 +6,7 @@ import shutil
 import zipfile
 
 
-def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None):
+def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None, firmware_crypto=None):
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(zig / 'zig', output / 'libvita_zig.so')
     shutil.copyfile(runner, output / 'libvita_python.so')
@@ -37,6 +37,17 @@ def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=Non
         copy(kit, 'kit')
         for name in ('generate_guest.sh', 'compile_guest.sh', 'guest_module.c', 'guest_module.h', 'guest_module.map'):
             copy(android / name, name)
+        if firmware_crypto:
+            copy(firmware_crypto / 'Crypto', 'bindings/Crypto')
+            copy(firmware_crypto / 'pycryptodome-license.txt', 'pycryptodome-license.txt')
+            for name in ('__init__.py', 'pup.py', 'fat16.py', 'keys.py', 'sce_self.py'):
+                copy(nativ / 'decrypt/vitadecrypt' / name, 'nativ/decrypt/vitadecrypt/' + name)
+            copy(android / 'extract_firmware.sh', 'extract_firmware.sh')
+    marker = output / 'firmware-pup.txt'
+    if firmware_crypto:
+        marker.write_text('3.74\n', encoding='ascii')
+    elif marker.exists():
+        marker.unlink()
 
 
 if __name__ == '__main__':
@@ -44,4 +55,5 @@ if __name__ == '__main__':
     for name in ('output', 'zig', 'runner', 'python', 'capstone', 'nativ', 'packs', 'kit'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--titles', nargs='+', help='Optional list of title IDs whose pack.toml should be bundled')
+    parser.add_argument('--firmware-crypto', type=Path, help='Android PyCryptodome subset from build_firmware_crypto.py')
     package(**vars(parser.parse_args()))

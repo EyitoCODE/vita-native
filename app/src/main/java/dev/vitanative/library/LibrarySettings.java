@@ -171,13 +171,13 @@ final class LibrarySettings {
 
     private void builds(LinearLayout parent) {
         LinearLayout panel = group(parent);
-        row(panel, "▰", "Only while charging", "Require charger power before a future on-device build starts.",
+        row(panel, "▰", "Only while charging", "Wait for charger power before starting queued builds.",
                 state("charging"), () -> toggle("charging"));
-        row(panel, "◐", "Overnight", "Limit future on-device build starts to the time window below.",
+        row(panel, "◐", "Overnight", "Start queued builds during the time window below.",
                 state("overnight"), () -> toggle("overnight"));
         timeRow(panel, "Overnight start", "start", 23 * 60);
         timeRow(panel, "Overnight end", "end", 7 * 60);
-        row(panel, "ⓘ", "PC build required", "Vita Native currently uses Project Nativ on your PC.", "", null);
+        row(panel, "ⓘ", "Build queue", AndroidBuildService.pendingCount() + " active or queued", "", null);
     }
 
     private void timeRow(LinearLayout panel, String label, String key, int defaultTime) {
@@ -185,6 +185,7 @@ final class LibrarySettings {
         row(panel, "◷", label, String.format(Locale.ROOT, "%02d:%02d", value / 60, value % 60), "›",
                 () -> new TimePickerDialog(activity, (picker, hour, minute) -> {
                     build.edit().putInt(key, hour * 60 + minute).apply();
+                    AndroidBuildService.scheduleChanged();
                     redraw.run();
                 }, value / 60, value % 60, DateFormat.is24HourFormat(activity)).show());
     }
@@ -193,6 +194,7 @@ final class LibrarySettings {
 
     private void toggle(String key) {
         build.edit().putBoolean(key, !build.getBoolean(key, false)).apply();
+        AndroidBuildService.scheduleChanged();
         redraw.run();
     }
 
@@ -229,6 +231,7 @@ final class LibrarySettings {
             summary.append("Internal storage  ·  ").append(Formatter.formatFileSize(activity, stats.getAvailableBytes()))
                     .append(" free");
         }
+        summary.append("\n\n").append(BuildFolderSpace.summary(activity, files.primary(LibraryFiles.Kind.BUILD)));
         new AlertDialog.Builder(activity).setTitle("Storage").setMessage(summary.toString().trim())
                 .setNegativeButton("Close", null)
                 .setPositiveButton("Android Storage", (dialog, which) -> openSettings(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
@@ -238,15 +241,14 @@ final class LibrarySettings {
     private void playtime(LinearLayout parent) {
         LinearLayout panel = group(parent);
         if (!LibraryPlaytime.hasAccess(activity)) {
-            row(panel, "◷", "Enable playtime", "Allow usage access to count time in native Vita games.", "›",
+            row(panel, "◷", "Include standalone games", "Allow Android usage access to count standalone game sessions.", "›",
                     () -> openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS));
-            return;
         }
         Map<Game, Long> totals = LibraryPlaytime.recent(activity);
         long total = totals.values().stream().mapToLong(Long::longValue).sum();
         long played = totals.values().stream().filter(time -> time > 0).count();
         row(panel, "◷", "Played", LibraryPlaytime.format(total) + " across " + played
-                + (played == 1 ? " game" : " games") + " · recent Android history", "", null);
+                + (played == 1 ? " game" : " games") + " · last 7 days", "", null);
         for (Game game : Game.SUPPORTED) {
             row(panel, "▣", game.name(), LibraryPlaytime.format(totals.getOrDefault(game, 0L)), "", null);
         }

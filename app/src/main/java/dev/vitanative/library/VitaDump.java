@@ -76,7 +76,7 @@ public final class VitaDump {
             }
         }
         if (!files.containsKey("eboot.bin") || !dataId(stage, title, files).equals(expectedId)) {
-            throw new IOException("This dump doesn't match the supported Muramasa Rebirth US 1.00 build. "
+            throw new IOException("This dump doesn't match the supported " + title + " build. "
                     + "Choose the complete decrypted game dump or its matching Project Nativ data ZIP.");
         }
     }

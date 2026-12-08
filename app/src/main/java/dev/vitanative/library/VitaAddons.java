@@ -33,22 +33,24 @@ final class VitaAddons {
     }
 
     String add(Uri uri) throws IOException {
-        try (var session = new HostedSaves(context.getFilesDir(), HostedBuild.TITLE).openSession()) {
+        return add(uri, LibraryFiles.isTreeSelection(uri));
+    }
+
+    String add(Uri uri, boolean directory) throws IOException {
+        try (var session = new HostedSaves(context.getFilesDir(), build.titleId).openSession()) {
             requireBuilt();
             Path stage = Files.createTempDirectory(build.fs, ".dlc-");
             try {
-                unfold(uri, stage);
+                if (directory) new LibraryFiles(context).copyTree(uri, stage, MAX_BYTES, size -> {});
+                else unfold(uri, stage);
                 Path metadata = stage.resolve("sce_sys/param.sfo");
                 if (!Files.isRegularFile(metadata) || Files.size(metadata) > 128 * 1024) {
-                    throw new IOException("Choose a decrypted DLC ZIP containing sce_sys/param.sfo.");
+                    throw new IOException("Choose decrypted DLC containing sce_sys/param.sfo.");
                 }
                 byte[] sfo = Files.readAllBytes(metadata);
-                var content = Pattern.compile("[A-Z]{2}[0-9]{4}-" + HostedBuild.TITLE + "_00-([A-Z0-9_]{1,16})")
-                        .matcher(LibraryFiles.readSfoString(sfo, "CONTENT_ID"));
-                if (!"ac".equals(LibraryFiles.readSfoString(sfo, "CATEGORY")) || !content.matches()) {
-                    throw new IOException("This add-on does not match Muramasa Rebirth US.");
-                }
-                String name = content.group(1);
+                String name = matchingId(sfo, build.titleId);
+                if (name == null) throw new IOException("This add-on does not match " + build.gameName
+                        + " (" + build.titleId + ").");
                 Files.createDirectories(installed);
                 Path destination = installed.resolve(name);
                 if (Files.exists(destination)) throw new IOException("This add-on is already installed.");
@@ -60,9 +62,16 @@ final class VitaAddons {
         }
     }
 
+    static String matchingId(byte[] sfo, String titleId) {
+        if (!"ac".equals(LibraryFiles.readSfoString(sfo, "CATEGORY"))) return null;
+        var content = Pattern.compile("[A-Z]{2}[0-9]{4}-" + Pattern.quote(titleId) + "_00-([A-Z0-9_]{1,16})")
+                .matcher(LibraryFiles.readSfoString(sfo, "CONTENT_ID"));
+        return content.matches() ? content.group(1) : null;
+    }
+
     void remove(String name) throws IOException {
         if (!NAME.matcher(name).matches()) throw new IOException("Invalid add-on ID.");
-        try (var session = new HostedSaves(context.getFilesDir(), HostedBuild.TITLE).openSession()) {
+        try (var session = new HostedSaves(context.getFilesDir(), build.titleId).openSession()) {
             requireBuilt();
             Path removed = Files.createTempDirectory(build.fs, ".dlc-remove-");
             try {

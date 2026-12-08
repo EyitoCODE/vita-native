@@ -62,16 +62,43 @@ Supply that directory as `--muramasa-builder` alongside `--muramasa-split`.
 This APK ships the runtime and build tools. Its game module and memory images
 are built from the player's files on Android.
 
-In Library, select **Build** for Muramasa US 1.00. Choose the matching decrypted
-game ZIP including `eboot.bin.elf`, and a ZIP containing the supported decrypted
+For a direct builder APK, run `tools/build_debug.py` with `--builder <toolkit>`,
+`--runtime <arm64-library-directory>`, `--profile <title-profile-directory>`,
+`--exporter <nativ-SP-checkout>`, and `--sdl <matching SDL source archive>`.
+The runtime directory contains the split `libmain.so`, SDL3 and the Android
+driver libraries. The profile contains `title.json` with `title_id`, `label`,
+`features` and an optional `module` basename, along with the matching
+`launch.txt`, `stamp.txt`, and `data.txt`. Use the Project Nativ export's
+`data.txt` with its data ID and size limit, and add `eboot_sha256` followed by
+the SHA-256 digest of the decrypted executable. For a second title, set
+`VITANATIVE_GUEST_NAME` when producing its split runtime so the native module
+and APK profile agree. The APK currently packages one hosted runtime.
+
+In Library, select **Build** for a title with a packaged profile. Choose the
+matching decrypted game ZIP or its extracted Vita3K `app/<TITLE_ID>` folder.
+The dump needs the decrypted executable as `eboot.bin.elf` or `eboot.bin`.
+Choose a ZIP containing the supported decrypted
 firmware files `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`
-and `libgpu_es4.suprx.elf` at its root. Tap **Build on this device**. Keep at
+and `libgpu_es4.suprx.elf` at its root. With a PUP-enabled toolkit, you can also
+select the full official Sony 3.74 `PSVUPDAT.PUP`. Build that toolkit by running
+`tools/android/build_firmware_crypto.py <PyCryptodome-source> <Android-arm64-compiler> <output>`
+and passing `--firmware-crypto <output>` to `tools/package_android_builder.py`.
+Tap **Build on this device**. Keep at
 least 2 GB of internal storage free. **Play** and **Game settings** become
 available once the game files, module, and memory images are installed.
 
-**Game settings → DLC** can import a decrypted Muramasa US add-on ZIP
-containing `sce_sys/param.sfo` at its expected path. The runtime reads installed
-add-ons on the next start. Quit the game before importing or removing an add-on.
+**Settings → Library → Builds** controls whether queued builds wait for charger
+power or the overnight window. The build screen can export its log. The storage
+screen shows the selected build folder's volume and the separate internal space
+used by the compiler. For a test install alongside the existing app, set
+`--application-id` to a different package. To update an existing package in
+place, pass its original signing key with `--keystore`.
+
+**Game settings → DLC** can import a matching decrypted ZIP or an extracted
+add-on folder containing `sce_sys/param.sfo`. Set **DLC folder** in Settings
+to discover matching add-ons in an existing Vita3K `addcont` tree. The runtime
+reads installed add-ons on the next start. Quit the game before importing or
+removing an add-on.
 
 For an existing standalone save, exit gameplay, install the hosted APK, and run the copy before first Play. Pick a new local backup directory under `build/` or another private location. The tool copies `fs/savedata0` and `settings.ini` when present, keeps the original on the RP6, and refuses to overwrite an existing hosted title directory. Keep the standalone package until you have loaded the copied save. This copies Project Nativ saves. PS Vita and Vita3K save compatibility still require validation.
 

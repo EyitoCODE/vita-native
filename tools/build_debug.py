@@ -22,7 +22,8 @@ def run(*arguments):
     subprocess.run([str(argument) for argument in arguments], check=True, cwd=ROOT)
 
 
-def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None, builder=None):
+def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None, builder=None,
+          profile=None, application_id="dev.vitanative.library", keystore=None):
     suffix = ".exe" if os.name == "nt" else ""
     java = jdk / "bin" / ("java" + suffix)
     javac = jdk / "bin" / ("javac" + suffix)
@@ -37,7 +38,9 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
             raise FileNotFoundError(required)
 
     BUILD.mkdir(exist_ok=True)
-    key = BUILD / "debug.keystore"
+    key = keystore or BUILD / "debug.keystore"
+    if keystore and not key.is_file():
+        raise FileNotFoundError(key)
     if not key.exists():
         run(keytool, "-genkeypair", "-keystore", key, "-storepass", "android",
             "-keypass", "android", "-alias", "androiddebugkey", "-dname", "CN=Android Debug",
@@ -51,17 +54,30 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         dex.mkdir()
         ET.register_namespace("android", ANDROID_NS)
         manifest = ET.parse(APP / "AndroidManifest.xml")
-        manifest.getroot().set("package", "dev.vitanative.library")
+        manifest.getroot().set("package", application_id)
+        if application_id != "dev.vitanative.library":
+            for component in manifest.findall("application/activity"):
+                component.set(f"{{{ANDROID_NS}}}name", "dev.vitanative.library" + component.attrib[f"{{{ANDROID_NS}}}name"])
         sources = sorted((APP / "java").rglob("*.java"))
         assets = APP / "assets"
         native = None
-        if muramasa:
-            assets, native, features = host_muramasa.stage_export(muramasa, aapt, tmp, split, builder)
-            hosted_sources, schema = host_muramasa.stage_java(exporter, sdl, tmp, split=split is not None)
+        if muramasa or profile:
+            if profile:
+                assets, native, features, title, label, module = host_muramasa.stage_builder(tmp, split, builder, profile)
+            else:
+                assets, native, features = host_muramasa.stage_export(muramasa, aapt, tmp, split, builder)
+                title, label, module = host_muramasa.TITLE, "Muramasa Rebirth", host_muramasa.GUEST_LIB
+            hosted_sources, schema = host_muramasa.stage_java(exporter, sdl, tmp, split=split is not None,
+                                                              title=title, module=module)
             sources.extend(hosted_sources)
             shutil.copytree(APP / "assets", assets, dirs_exist_ok=True)
             shutil.copyfile(schema, assets / "nativ/runtime-options.json")
-            host_muramasa.add_activities(manifest.getroot(), features, builder is not None)
+            host_muramasa.add_activities(manifest.getroot(), features, builder is not None, title, label)
+            if application_id != "dev.vitanative.library":
+                ns = f"{{{ANDROID_NS}}}"
+                for component in manifest.find("application"):
+                    if component.attrib.get(ns + "name", "").startswith("."):
+                        component.set(ns + "name", "dev.vitanative.library" + component.attrib[ns + "name"])
         min_sdk = manifest.find("uses-sdk").attrib[f"{{{ANDROID_NS}}}minSdkVersion"]
         manifest_path = tmp / "AndroidManifest.xml"
         manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
@@ -85,7 +101,9 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         run(java, "-jar", signer, "sign", "--ks", key, "--ks-pass", "pass:android",
             "--key-pass", "pass:android", "--out", signed, aligned)
         run(java, "-jar", signer, "verify", signed)
-        output = BUILD / ("vita-native-muramasa-debug.apk" if muramasa else "vita-native-debug.apk")
+        output_name = ("vita-native-builder-debug.apk" if profile else
+                       "vita-native-muramasa-debug.apk" if muramasa else "vita-native-debug.apk")
+        output = BUILD / output_name
         signed.replace(output)
         return output
 
@@ -100,8 +118,19 @@ if __name__ == "__main__":
     parser.add_argument("--sdl", type=Path, help="SDL3-3.4.16 source archive used for the export")
     parser.add_argument("--muramasa-split", type=Path, help="Local split runtime and guest libraries for this export")
     parser.add_argument("--muramasa-builder", type=Path, help="Local ARM64 tools package for on-device builds")
+    parser.add_argument("--builder", type=Path, help="ARM64 tools package for direct assembly without a game APK")
+    parser.add_argument("--profile", type=Path, help="Hosted title metadata directory for --builder")
+    parser.add_argument("--runtime", type=Path, help="ARM64 split runtime and driver libraries for --builder")
+    parser.add_argument("--application-id", default="dev.vitanative.library", help="Use a separate package for device tests")
+    parser.add_argument("--keystore", type=Path, help="Existing Android debug keystore for an in-place update")
     args = parser.parse_args()
-    if any((args.muramasa, args.exporter, args.sdl)) and not all((args.muramasa, args.exporter, args.sdl)):
+    if args.builder:
+        if any((args.muramasa, args.muramasa_split, args.muramasa_builder)) or not all(
+                (args.profile, args.runtime, args.exporter, args.sdl)):
+            parser.error("--builder requires --profile, --runtime, --exporter and --sdl")
+    elif args.profile or args.runtime:
+        parser.error("--profile and --runtime require --builder")
+    elif any((args.muramasa, args.exporter, args.sdl)) and not all((args.muramasa, args.exporter, args.sdl)):
         parser.error("--muramasa, --exporter and --sdl must be provided together")
     if args.muramasa_split and not args.muramasa:
         parser.error("--muramasa-split requires a matching --muramasa export")
@@ -110,5 +139,7 @@ if __name__ == "__main__":
     inputs = (args.muramasa, args.exporter, args.sdl)
     print(build(args.jdk.resolve(), args.platform.resolve(), args.build_tools.resolve(),
                 *(path.resolve() if path else None for path in inputs),
-                split=args.muramasa_split.resolve() if args.muramasa_split else None,
-                builder=args.muramasa_builder.resolve() if args.muramasa_builder else None))
+                split=(args.runtime or args.muramasa_split).resolve() if args.runtime or args.muramasa_split else None,
+                builder=(args.builder or args.muramasa_builder).resolve() if args.builder or args.muramasa_builder else None,
+                profile=args.profile.resolve() if args.profile else None, application_id=args.application_id,
+                keystore=args.keystore.resolve() if args.keystore else None))

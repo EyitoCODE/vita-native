@@ -98,6 +98,10 @@ final class LibraryFiles {
         return DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
     }
 
+    static boolean isTreeSelection(Uri uri) {
+        return DocumentsContract.isTreeUri(uri) && uri.getPathSegments().size() == 2;
+    }
+
     static String path(Uri tree) { return DocumentsContract.getTreeDocumentId(tree); }
 
     Scan scan() {
@@ -319,10 +323,106 @@ final class LibraryFiles {
         }
     }
 
-    private InputStream input(Uri uri) throws IOException {
+    InputStream input(Uri uri) throws IOException {
         InputStream input = resolver.openInputStream(uri);
         if (input == null) throw new IOException("File is unavailable.");
         return input;
+    }
+
+    void copyTree(Uri source, java.nio.file.Path destination, long limit,
+                  java.util.function.LongConsumer progress) throws IOException {
+        Uri root = isTreeSelection(source) ? treeDocument(source) : source;
+        copyDirectory(root, destination, 0, new long[2], limit, progress);
+    }
+
+    private void copyDirectory(Uri source, java.nio.file.Path destination, int depth, long[] totals, long limit,
+                               java.util.function.LongConsumer progress) throws IOException {
+        if (depth > 32) throw new IOException("The selected folder is nested too deeply.");
+        byte[] buffer = new byte[64 * 1024];
+        for (Child entry : children(source)) {
+            if (++totals[0] > 65536) throw new IOException("Too many entries in the selected folder.");
+            String name = entry.name();
+            if (name == null || name.contains("/")) throw new IOException("Invalid document name.");
+            VitaDump.validatePath(name);
+            java.nio.file.Path output = destination.resolve(name);
+            if (entry.directory()) {
+                java.nio.file.Files.createDirectory(output);
+                copyDirectory(entry.uri(), output, depth + 1, totals, limit, progress);
+            } else {
+                try (InputStream contents = input(entry.uri());
+                     OutputStream sink = java.nio.file.Files.newOutputStream(output,
+                             java.nio.file.StandardOpenOption.CREATE_NEW)) {
+                    for (int count; (count = contents.read(buffer)) != -1; ) {
+                        totals[1] += count;
+                        if (totals[1] > limit) throw new IOException("The selected folder is larger than expected.");
+                        sink.write(buffer, 0, count);
+                    }
+                }
+                progress.accept(totals[1]);
+            }
+        }
+    }
+
+    byte[] folderMetadata(Uri source) throws IOException {
+        Uri root = isTreeSelection(source) ? treeDocument(source) : source;
+        for (Child folder : children(root)) {
+            if (!folder.directory() || !folder.name().equalsIgnoreCase("sce_sys")) continue;
+            for (Child file : children(folder.uri())) {
+                if (file.name().equalsIgnoreCase("param.sfo") && !file.directory()) {
+                    try (InputStream contents = input(file.uri())) {
+                        return contents.readNBytes(128 * 1024);
+                    }
+                }
+            }
+        }
+        throw new IOException("Missing sce_sys/param.sfo.");
+    }
+
+    record DlcSource(Uri uri, String name, boolean directory) {}
+
+    List<DlcSource> dlcSources(String titleId) {
+        Map<String, DlcSource> found = new LinkedHashMap<>();
+        for (Folder folder : folders()) {
+            if (folder.kind() == Kind.DLC) scanDlc(treeDocument(folder.uri()), titleId, 3, found);
+        }
+        return List.copyOf(found.values());
+    }
+
+    private void scanDlc(Uri directory, String titleId, int depth, Map<String, DlcSource> found) {
+        try {
+            if (protectedPath(directory)) return;
+            String name = VitaAddons.matchingId(folderMetadata(directory), titleId);
+            if (name != null) {
+                found.putIfAbsent(identity(directory), new DlcSource(directory, name, true));
+                return;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Containers and unrelated entries have no add-on metadata of their own.
+        }
+        try {
+            for (Child child : children(directory)) {
+                if (child.directory() && depth > 0 && !child.name().startsWith(".")) {
+                    scanDlc(child.uri(), titleId, depth - 1, found);
+                } else if (!child.directory() && child.name().toLowerCase(Locale.ROOT).endsWith(".zip")) {
+                    try (var descriptor = resolver.openFileDescriptor(child.uri(), "r")) {
+                        if (descriptor == null) continue;
+                        try (var zip = new java.util.zip.ZipFile("/proc/self/fd/" + descriptor.getFd())) {
+                            var entry = zip.getEntry("sce_sys/param.sfo");
+                            if (entry == null || entry.getSize() > 128 * 1024) continue;
+                            try (InputStream contents = zip.getInputStream(entry)) {
+                                String name = VitaAddons.matchingId(contents.readNBytes(128 * 1024), titleId);
+                                if (name != null) found.putIfAbsent(identity(child.uri()),
+                                        new DlcSource(child.uri(), name, false));
+                            }
+                        }
+                    } catch (IOException | RuntimeException ignored) {
+                        // An unreadable or non-seekable ZIP is still available through the manual picker.
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Other registered folders remain usable when this location is disconnected.
+        }
     }
 
     private static byte[] readPrefix(InputStream input, int limit) throws IOException {

@@ -58,6 +58,13 @@ public final class HostedSavesTest {
                     .findFirst().orElseThrow();
             saves.restore(beforeDelete);
             check(Files.readString(location.resolve(SAVE)).equals("original"), "restore after deletion");
+
+            HostedSaves secondTitle = new HostedSaves(root.toFile(), "PCSF00024");
+            secondTitle.importSaves(zip(Map.of("savedata/PCSF00024/.slot0", "second title")));
+            expectFailure(() -> secondTitle.importSaves(zip(Map.of("savedata/PCSE00240/.slot0", "different title"))));
+            check(Files.readString(secondTitle.location().resolve(".slot0")).equals("second title"),
+                    "title-scoped import preserves the second title's save");
+            check(Files.readString(location.resolve(SAVE)).equals("original"), "title-scoped import preserves Muramasa");
             System.out.println("Hosted save tests passed.");
         } finally {
             try (var files = Files.walk(root)) {

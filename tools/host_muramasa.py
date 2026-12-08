@@ -69,10 +69,51 @@ def stage_export(export, aapt, staging, split=None, builder=None):
         for name in ('libvita_python.so', 'libvita_zig.so'):
             shutil.copyfile(builder / name, native / name)
         shutil.copyfile(builder / 'builder.zip', assets / 'builder.zip')
+        if (builder / 'firmware-pup.txt').is_file():
+            shutil.copyfile(builder / 'firmware-pup.txt', assets / 'firmware-pup.txt')
     return assets, native, match.group(1)
 
 
-def stage_java(exporter, sdl, staging, split=False):
+def stage_builder(staging, runtime, toolkit, profile):
+    import json
+    info = json.loads((profile / 'title.json').read_text(encoding='utf-8'))
+    title = info['title_id']
+    label = info['label']
+    module = info.get('module', f'libvitanative_{title.lower()}.so')
+    features = info['features']
+    if (not re.fullmatch(r'PCS[A-I][0-9]{5}', title)
+            or not re.fullmatch(r'libvitanative_[a-z0-9_]+\.so', module)
+            or not label.strip() or not re.fullmatch(r'[\w,]+', features)):
+        raise ValueError('Invalid hosted title profile')
+    assets = staging / 'host-assets'
+    nativ = assets / 'nativ'
+    nativ.mkdir(parents=True)
+    data = (profile / 'data.txt').read_text(encoding='utf-8')
+    if (not re.search(r'^id\s+[a-f0-9]{32}$', data, re.M)
+            or not re.search(r'^bytes\s+[1-9][0-9]*$', data, re.M)
+            or not re.search(r'^eboot_sha256\s+[a-f0-9]{64}$', data, re.M)
+            or re.search(r'^module\s', data, re.M)):
+        raise ValueError('Hosted data.txt needs id, bytes and eboot_sha256')
+    data = data.rstrip() + f'\nmodule {module}\n'
+    (nativ / 'data.txt').write_text(data, encoding='utf-8')
+    (nativ / f'{title}.txt').write_text(data, encoding='utf-8')
+    for name in ('launch.txt', 'stamp.txt'):
+        shutil.copyfile(profile / name, nativ / name)
+    if (runtime / 'licenses').is_dir():
+        shutil.copytree(runtime / 'licenses', assets / 'licenses')
+    native = staging / 'arm64'
+    native.mkdir()
+    for name in LIBS:
+        shutil.copyfile(runtime / name, native / name)
+    for name in ('libvita_python.so', 'libvita_zig.so'):
+        shutil.copyfile(toolkit / name, native / name)
+    shutil.copyfile(toolkit / 'builder.zip', assets / 'builder.zip')
+    if (toolkit / 'firmware-pup.txt').is_file():
+        shutil.copyfile(toolkit / 'firmware-pup.txt', assets / 'firmware-pup.txt')
+    return assets, native, features, title, label, module
+
+
+def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LIB):
     # Integrate a temporary copy. The source checkout and the standalone export stay usable.
     source = staging / 'exporter'
     android = source / 'runtime/platform/android'
@@ -88,7 +129,7 @@ def stage_java(exporter, sdl, staging, split=False):
     setup = android / 'SetupActivity.java'
     java = replace(setup.read_text(encoding='utf-8'),
                    '        File ext = getExternalFilesDir(null);\n        fs = new File(ext != null ? ext : getFilesDir(), "fs");',
-                   f'        fs = new File(getFilesDir(), "games/{TITLE}/fs");')
+                   f'        fs = new File(getFilesDir(), "games/{title}/fs");')
     java = replace(java, '        playButton.setOnClickListener(v -> play());', '''        playButton.setOnClickListener(v -> {
             if (getIntent().hasExtra("dev.vitanative.graphics.v1")) vitaNativeStart();
             else play();
@@ -98,7 +139,7 @@ def stage_java(exporter, sdl, staging, split=False):
     java = replace(java, 'pick.setText("Choose the game\'s data file");', 'pick.setText("Choose game ZIP");')
     java = replace(java, r'''            text.setText(title + "\n\nThe game's files are not here yet. Copy " + info.get("file")
                     + " (made with this APK) to this device, then choose it here -- or open it with this app from your file manager.");''',
-                   r'''            text.setText(title + "\n\nChoose a ZIP of your decrypted US 1.00 game dump or the matching Project Nativ data ZIP.");''')
+                   r'''            text.setText(title + "\n\nChoose the matching decrypted game data ZIP.");''')
     java = replace(java, '            unpack(null, parseLong(info.get("bytes")));', '            unpack(null);')
     start = java.index('    private void fromUri(Uri u) {')
     end = java.index('    private static void delete(File f) {', start)
@@ -135,7 +176,7 @@ def stage_java(exporter, sdl, staging, split=False):
                 int[] lastProgress = {{0}};
                 InputStream input = uri == null ? getAssets().open("nativ-data/app0.zip")
                         : getContentResolver().openInputStream(uri);
-                dev.vitanative.library.VitaDump.extract(input, staging.toPath(), "{TITLE}", info.get("id"), limit, size -> {{
+                dev.vitanative.library.VitaDump.extract(input, staging.toPath(), "{title}", info.get("id"), limit, size -> {{
                     int progress = (int) (size * 1000 / limit);
                     if (progress >= lastProgress[0] + 5) {{
                         lastProgress[0] = progress;
@@ -177,13 +218,13 @@ def stage_java(exporter, sdl, staging, split=False):
     java = replace(activity.read_text(encoding='utf-8'),
                    '        File files = new File(getFilesDir(), "nativ");\n        File ext = getExternalFilesDir(null);\n'
                    '        File data = ext != null ? ext : getFilesDir();',
-                   f'        File data = new File(getFilesDir(), "games/{TITLE}");\n'
+                   f'        File data = new File(getFilesDir(), "games/{title}");\n'
                    '        File files = new File(data, "nativ");')
     if split:
         java = replace(java, '        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);',
                        f'''        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);
         File moduleDir = new File(data, "modules");
-        File module = new File(moduleDir, "{GUEST_LIB}");
+        File module = new File(moduleDir, "{module}");
         boolean built = module.isFile();
         for (String image : new String[]{{"game.img", "libc.img", "libfios2.img", "libgpu_es4.img", "libgxm_es4.img"}}) {{
             built &= new File(moduleDir, image).isFile();
@@ -194,11 +235,27 @@ def stage_java(exporter, sdl, staging, split=False):
         java = replace(java, '.replace("$FILES", files.getAbsolutePath())',
                        '.replace("$FILES", imageDir.getAbsolutePath())')
     java = replace(java, '    @Override\n    protected void onDestroy() {', f'''    private java.nio.channels.FileChannel saveSession;
+    private dev.vitanative.library.HostedPlaytime playtime;
+
+    @Override
+    public void onResume() {{
+        super.onResume();
+        if (saveSession != null) {{
+            if (playtime == null) playtime = new dev.vitanative.library.HostedPlaytime(this, "{title}");
+            playtime.resume();
+        }}
+    }}
+
+    @Override
+    public void onPause() {{
+        if (playtime != null) playtime.pause();
+        super.onPause();
+    }}
 
     @Override
     public void loadLibraries() {{
         try {{
-            saveSession = new dev.vitanative.library.HostedSaves(getFilesDir(), "{TITLE}").openSession();
+            saveSession = new dev.vitanative.library.HostedSaves(getFilesDir(), "{title}").openSession();
         }} catch (java.io.IOException error) {{
             throw new IllegalStateException(error.getMessage(), error);
         }}
@@ -239,18 +296,20 @@ def stage_java(exporter, sdl, staging, split=False):
     return sorted(android.glob('*.java')) + sorted(sdl_java.glob('*.java')), android / 'runtime-options.json'
 
 
-def add_activities(manifest, features, builder=False):
+def add_activities(manifest, features, builder=False, title=TITLE, label='Muramasa Rebirth'):
     ET.SubElement(manifest, 'uses-permission', {NS + 'name': 'android.permission.VIBRATE'})
     app = manifest.find('application')
     app.set(NS + 'debuggable', 'true')  # The private build supports copying a legacy save with run-as.
     app.set(NS + 'extractNativeLibs', 'true')  # AdrenoTools needs a filesystem path for its hooks.
     common = {'exported': 'false', 'process': ':game', 'screenOrientation': 'sensorLandscape',
-              'theme': '@style/VitaNativeFullscreen', 'taskAffinity': 'dev.vitanative.library.pcse00240'}
+              'theme': '@style/VitaNativeFullscreen',
+              'taskAffinity': manifest.attrib['package'] + '.' + title.lower()}
     setup = ET.SubElement(app, 'activity', {NS + key: value for key, value in dict(common,
-        name=SETUP, label='Muramasa Rebirth', launchMode='singleTop', excludeFromRecents='true',
+        name=SETUP, label=label, launchMode='singleTop', excludeFromRecents='true',
         configChanges='orientation|screenSize|keyboardHidden').items()})
     for name, value in (('dev.vitanative.graphics.v1', 'true'), ('dev.vitanative.features', features)):
         ET.SubElement(setup, 'meta-data', {NS + 'name': name, NS + 'value': value})
+    ET.SubElement(setup, 'meta-data', {NS + 'name': 'dev.vitanative.hosted_title', NS + 'value': title})
     if builder:
         for permission in ('FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'WAKE_LOCK'):
             ET.SubElement(manifest, 'uses-permission', {NS + 'name': 'android.permission.' + permission})
@@ -258,6 +317,6 @@ def add_activities(manifest, features, builder=False):
         ET.SubElement(app, 'service', {NS + 'name': '.AndroidBuildService', NS + 'exported': 'false',
                                       NS + 'foregroundServiceType': 'dataSync'})
     ET.SubElement(app, 'activity', {NS + key: value for key, value in dict(common,
-        name=GAME, label='Muramasa Rebirth', launchMode='singleTop', preferMinimalPostProcessing='true',
+        name=GAME, label=label, launchMode='singleTop', preferMinimalPostProcessing='true',
         configChanges='layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|'
                       'uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation').items()})
