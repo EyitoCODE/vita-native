@@ -22,8 +22,9 @@
 - [ ] Test **Build on this device** for Gravity Rush (`PCSF00024`) on the Retroid Pocket 6 and inspect `build.log` if anything fails.
 - [ ] Ensure `SetupActivity` / `NativActivity` sets `VITANATIVE_GAME_MODULE` to `libvitanative_<titleid>.so` when launching a non-Muramasa hosted title (currently `guest_loader.c` defaults to `libvitanative_muramasa.so` if `VITANATIVE_GAME_MODULE` is unset).
 
-### 3. Wire `DLC folder` into Game Settings → DLC
+### 3. Wire `DLC folder` & Support Uncompressed Vita3K Folders (`app/` & `addcont/`)
 - [ ] Scan registered `LibraryFiles.Kind.DLC` folders so matching add-on ZIPs/folders appear directly in **Game settings → DLC** without needing to browse manually each time.
+- [ ] Support using regular/uncompressed folders directly—such as Vita3K's `ux0/app/<TITLE_ID>` and `ux0/addcont/<TITLE_ID>` folders—in both the game/DLC scanners and `AndroidBuildActivity` / `VitaAddons`, so users don't have to zip an extracted folder or `.pkg` they already have set up in Vita3K.
 
 ### 4. Windows PC Keystore Note
 - [ ] The current APK on the RP6 was signed with the Mac's `build/debug.keystore` (gitignored). If installing from Windows with a different `debug.keystore`, either uninstall `dev.vitanative.library` first or use the same keystore.
