@@ -1,4 +1,4 @@
-"""Package local ARM64 tools for the Android Muramasa developer APK."""
+"""Package local ARM64 tools for the Android on-device developer APK."""
 
 import argparse
 from pathlib import Path
@@ -6,7 +6,7 @@ import shutil
 import zipfile
 
 
-def package(output, zig, runner, python, capstone, nativ, packs, kit):
+def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None):
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(zig / 'zig', output / 'libvita_zig.so')
     shutil.copyfile(runner, output / 'libvita_python.so')
@@ -28,7 +28,12 @@ def package(output, zig, runner, python, capstone, nativ, packs, kit):
         copy(capstone, 'bindings/capstone')
         for name in ('pipeline', 'recompiler', 'decrypt/nidmap.tsv'):
             copy(nativ / name, 'nativ/' + name)
-        copy(packs / 'PCSE00240/pack.toml', 'packs/PCSE00240/pack.toml')
+        pack_files = [packs / title / 'pack.toml' for title in titles] if titles else sorted(packs.glob('*/pack.toml'))
+        if not pack_files:
+            raise FileNotFoundError(f'No pack.toml files found under {packs}')
+        for pack_file in pack_files:
+            title_id = pack_file.parent.name
+            copy(pack_file, f'packs/{title_id}/pack.toml')
         copy(kit, 'kit')
         for name in ('generate_guest.sh', 'compile_guest.sh', 'guest_module.c', 'guest_module.h', 'guest_module.map'):
             copy(android / name, name)
@@ -38,4 +43,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('output', 'zig', 'runner', 'python', 'capstone', 'nativ', 'packs', 'kit'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--titles', nargs='+', help='Optional list of title IDs whose pack.toml should be bundled')
     package(**vars(parser.parse_args()))

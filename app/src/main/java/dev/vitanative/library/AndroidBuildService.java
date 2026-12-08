@@ -33,7 +33,17 @@ public final class AndroidBuildService extends Service {
 
     static volatile boolean running;
     static volatile String state = "";
+    static volatile int progress = -1;
+    static volatile boolean cancelled;
+    private static volatile Process activeProcess;
     private NotificationManager notifications;
+    private String notificationTitle = "Building game";
+
+    static void requestCancel() {
+        cancelled = true;
+        Process process = activeProcess;
+        if (process != null) process.destroyForcibly();
+    }
 
     @Override public IBinder onBind(Intent intent) {
         return null;
@@ -42,24 +52,35 @@ public final class AndroidBuildService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (running) return START_NOT_STICKY;
         running = true;
+        cancelled = false;
+        progress = -1;
         state = "Preparing the build…";
+        String titleId = intent != null ? intent.getStringExtra("title_id") : null;
+        HostedBuild target = new HostedBuild(this, titleId);
+        notificationTitle = "Building " + target.gameName;
         notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Game builds",
                 NotificationManager.IMPORTANCE_LOW));
         startForeground(NOTIFICATION, notification(state));
-        Uri game = intent.getParcelableExtra("game", Uri.class);
-        Uri firmware = intent.getParcelableExtra("firmware", Uri.class);
+        Uri game = intent != null ? intent.getParcelableExtra("game", Uri.class) : null;
+        Uri firmware = intent != null ? intent.getParcelableExtra("firmware", Uri.class) : null;
         new Thread(() -> {
             PowerManager.WakeLock wakeLock = getSystemService(PowerManager.class)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VitaNative:GameBuild");
             wakeLock.acquire(45 * 60 * 1000L);
             try {
-                build(new HostedBuild(this), game, firmware);
+                build(target, game, firmware);
+                progress = 1000;
                 state = "Build complete.";
             } catch (Exception | LinkageError failure) {
-                android.util.Log.e("VitaNativeBuild", "Game build failed", failure);
-                state = "Build failed. " + (failure.getMessage() == null ? "See the build log." : failure.getMessage());
+                if (cancelled) {
+                    state = "Build cancelled.";
+                } else {
+                    android.util.Log.e("VitaNativeBuild", "Game build failed", failure);
+                    state = "Build failed. " + (failure.getMessage() == null ? "See the build log." : failure.getMessage());
+                }
             } finally {
+                activeProcess = null;
                 if (wakeLock.isHeld()) wakeLock.release();
                 running = false;
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -72,21 +93,26 @@ public final class AndroidBuildService extends Service {
     private Notification notification(String message) {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, AndroidBuildActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, CHANNEL).setContentTitle("Building Muramasa Rebirth")
+        return new Notification.Builder(this, CHANNEL).setContentTitle(notificationTitle)
                 .setContentText(message).setContentIntent(open).setSmallIcon(android.R.drawable.stat_sys_download)
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
-    private void update(String message) {
+    private void update(String message, int stepProgress) {
         state = message;
+        progress = stepProgress;
         notifications.notify(NOTIFICATION, notification(message));
+    }
+
+    private void checkCancelled() throws IOException {
+        if (cancelled) throw new IOException("Build cancelled.");
     }
 
     private void build(HostedBuild target, Uri game, Uri firmware) throws Exception {
         if (!target.canBuild() || firmware == null) throw new IOException("Choose the decrypted firmware ZIP.");
         if (target.ready()) return;
         boolean imported = target.hasData();
-        if (!imported && game == null) throw new IOException("Choose the Muramasa US 1.00 game ZIP.");
+        if (!imported && game == null) throw new IOException("Choose the " + target.gameName + " game ZIP.");
         if (getFilesDir().getUsableSpace() < 2L * 1024 * 1024 * 1024) {
             throw new IOException("Free up at least 2 GB of internal storage.");
         }
@@ -100,35 +126,42 @@ public final class AndroidBuildService extends Service {
         try {
             Path tools = Files.createDirectory(work.resolve("tools"));
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
-            update("Checking firmware…");
+            update("Checking firmware…", 50);
             importFirmware(firmware, firmwareDir);
+            checkCancelled();
             Path app0 = imported ? target.fs.resolve("app0") : Files.createDirectory(work.resolve("app0"));
             if (!imported) {
-                update("Importing game files…");
-                VitaDump.extract(getContentResolver().openInputStream(game), app0, HostedBuild.TITLE,
+                update("Importing game files…", 150);
+                VitaDump.extract(getContentResolver().openInputStream(game), app0, target.titleId,
                         target.dataId(), target.dataLimit(), size -> {});
             }
+            checkCancelled();
             Path eboot = app0.resolve("eboot.bin.elf");
             if (!Files.isRegularFile(eboot)) throw new IOException("The dump must include decrypted eboot.bin.elf.");
-            update("Preparing build tools…");
+            update("Preparing build tools…", 250);
             unpackTools(tools);
+            checkCancelled();
             Path bin = new java.io.File(getApplicationInfo().nativeLibraryDir).toPath();
             Path generation = work.resolve("generated");
-            update("Analyzing and translating game code…");
+            update("Analyzing and translating game code…", 350);
+            String expectedHash = target.expectedEbootSha256.isEmpty() ? "any" : target.expectedEbootSha256;
             run(tools, work, log, "generate_guest.sh", 0, bin.resolve("libvita_python.so"), tools.resolve("nativ"),
-                    tools.resolve("packs"), eboot, firmwareDir, generation);
-            Path sources = generation.resolve("library/decrypted/" + HostedBuild.TITLE + "/recomp");
+                    tools.resolve("packs"), Path.of(target.titleId), Path.of(expectedHash), eboot, firmwareDir, generation);
+            checkCancelled();
+            Path sources = generation.resolve("library/decrypted/" + target.titleId + "/recomp");
             for (String file : GUEST_FILES) Files.copy(tools.resolve(file), sources.resolve(file));
             Path module = Files.createDirectory(work.resolve("modules"));
             long sourceCount;
             try (var files = Files.list(sources)) {
                 sourceCount = files.filter(file -> file.getFileName().toString().endsWith(".c")).count();
             }
-            update("Compiling game code…");
+            update("Compiling game code…", 450);
             run(tools, work, log, "compile_guest.sh", sourceCount, bin.resolve("libvita_zig.so"), tools.resolve("kit"), sources,
-                    bin.resolve("libmain.so"), module);
+                    bin.resolve("libmain.so"), Path.of(target.moduleName), module);
+            checkCancelled();
+            update("Finalizing build…", 980);
             for (String image : HostedBuild.IMAGES) Files.copy(sources.resolve(image), module.resolve(image));
-            if (!HostedBuild.complete(module)) throw new IOException("The compiler returned an incomplete build.");
+            if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
             Files.createDirectories(target.fs);
             if (!imported) {
                 Path installed = target.fs.resolve("app0");
@@ -161,6 +194,7 @@ public final class AndroidBuildService extends Service {
         command.environment().put("ZIG_LOCAL_CACHE_DIR", work.resolve("zig-local").toString());
         command.environment().put("TMPDIR", work.toString());
         Process process = command.start();
+        activeProcess = process;
         String last = "";
         int compiled = 0;
         try (var input = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
@@ -172,12 +206,15 @@ public final class AndroidBuildService extends Service {
                 output.flush();
                 if (!line.isBlank()) last = line;
                 if (sourceCount > 0 && line.startsWith("Compiled ")) {
-                    update("Compiling game code… " + ++compiled + " / " + sourceCount);
+                    int pct = 450 + (int) ((500L * ++compiled) / sourceCount);
+                    update("Compiling game code… " + compiled + " / " + sourceCount, Math.min(pct, 950));
                 }
             }
         } finally {
-            if (Thread.currentThread().isInterrupted()) process.destroy();
+            if (cancelled || Thread.currentThread().isInterrupted()) process.destroyForcibly();
+            activeProcess = null;
         }
+        checkCancelled();
         if (process.waitFor() != 0) {
             throw new IOException(last.isEmpty() ? "The build tool stopped." : last);
         }
@@ -186,6 +223,7 @@ public final class AndroidBuildService extends Service {
     private void importFirmware(Uri source, Path folder) throws Exception {
         try (var zip = new ZipInputStream(open(source))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                checkCancelled();
                 String name = entry.getName();
                 if (entry.isDirectory() || !FIRMWARE.containsKey(name)) {
                     throw new IOException("The firmware ZIP must contain the four supported ELF files at its root.");
@@ -211,6 +249,7 @@ public final class AndroidBuildService extends Service {
     private void unpackTools(Path directory) throws IOException {
         try (var zip = new ZipInputStream(getAssets().open("builder.zip"))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                checkCancelled();
                 Path target = directory.resolve(entry.getName()).normalize();
                 if (!target.startsWith(directory)) throw new IOException("Invalid build toolkit.");
                 if (entry.isDirectory()) continue;

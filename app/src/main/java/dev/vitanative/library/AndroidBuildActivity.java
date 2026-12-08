@@ -1,21 +1,49 @@
 package dev.vitanative.library;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.format.Formatter;
+import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public final class AndroidBuildActivity extends Activity {
     private static final int GAME = 1;
     private static final int FIRMWARE = 2;
+    private static final int PROGRESS_MAX = 1000;
+    private static final long REQUIRED_SPACE_BYTES = 2L * 1024 * 1024 * 1024;
+    private static final int LOW_BATTERY_PERCENT = 20;
+    private static final int BG = Color.rgb(10, 24, 32);
+    private static final int PANEL = Color.rgb(21, 42, 47);
+    private static final int OUTLINE = Color.rgb(60, 87, 89);
+    private static final int ACCENT = Color.rgb(44, 103, 91);
+    private static final int FOCUS = Color.rgb(94, 150, 135);
+    private static final int FG = Color.rgb(239, 242, 240);
+    private static final int MUTED = Color.rgb(179, 194, 196);
+    private static final int WARN = Color.rgb(236, 186, 104);
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable update = new Runnable() {
         @Override public void run() {
@@ -26,37 +54,98 @@ public final class AndroidBuildActivity extends Activity {
     private HostedBuild target;
     private Uri game;
     private Uri firmware;
+    private TextView storageCheck;
+    private TextView batteryCheck;
     private Button gameButton;
     private Button firmwareButton;
+    private ProgressBar progressBar;
     private Button buildButton;
+    private Button cancelButton;
+    private Button logButton;
     private TextView status;
     private boolean starting;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        target = new HostedBuild(this);
+        String titleId = getIntent() != null ? getIntent().getStringExtra("title_id") : null;
+        if (titleId == null && saved != null) titleId = saved.getString("title_id");
+        target = new HostedBuild(this, titleId);
         if (saved != null) {
             game = saved.getParcelable("game", Uri.class);
             firmware = saved.getParcelable("firmware", Uri.class);
         }
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        int padding = Math.round(20 * getResources().getDisplayMetrics().density);
+        int padding = dp(20);
         page.setPadding(padding, padding, padding, padding);
-        page.setBackgroundColor(Color.rgb(10, 24, 32));
+        page.setBackgroundColor(BG);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(page);
         setContentView(scroll);
-        TextView title = text(page, "Build Muramasa Rebirth", 24);
+
+        TextView title = text(page, "Build " + target.gameName, 24, FG, true);
         title.setAccessibilityHeading(true);
-        text(page, "US 1.00 · PCSE00240", 15);
-        gameButton = button(page, "Choose game ZIP", () -> pick(GAME));
-        text(page, "Use the matching decrypted dump with eboot.bin.elf.", 14);
-        firmwareButton = button(page, "Choose firmware ZIP", () -> pick(FIRMWARE));
-        text(page, "Include libc, libfios2, libgxm_es4 and libgpu_es4 as decrypted .suprx.elf files.", 14);
-        buildButton = button(page, "Build on this device", this::build);
-        status = text(page, "", 15);
+        String subtitle = (target.gameVersion.isEmpty() ? "" : target.gameVersion + " · ")
+                + target.titleId + " · On-device native module build";
+        text(page, subtitle, 14, MUTED, false).setPadding(0, dp(4), 0, dp(12));
+
+        LinearLayout checksCard = card(page);
+        text(checksCard, "Before you build", 16, FG, true);
+        storageCheck = text(checksCard, "", 14, MUTED, false);
+        storageCheck.setPadding(0, dp(6), 0, 0);
+        batteryCheck = text(checksCard, "", 14, MUTED, false);
+        batteryCheck.setPadding(0, dp(4), 0, 0);
+        TextView note = text(checksCard,
+                "Building runs in the background and can take several minutes. Keep at least 2.0 GB free and do not force-close the app.",
+                13, MUTED, false);
+        note.setPadding(0, dp(6), 0, 0);
+
+        LinearLayout gameCard = card(page);
+        text(gameCard, "Step 1 · Game dump ZIP", 16, FG, true);
+        text(gameCard, "Choose the matching decrypted " + target.gameName + " dump ZIP containing eboot.bin.elf.",
+                13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
+        gameButton = button(gameCard, "Choose game ZIP", false, () -> pick(GAME));
+
+        LinearLayout firmwareCard = card(page);
+        text(firmwareCard, "Step 2 · Firmware ZIP", 16, FG, true);
+        text(firmwareCard, "Include decrypted libc.suprx.elf, libfios2.suprx.elf, libgxm_es4.suprx.elf, and libgpu_es4.suprx.elf.",
+                13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
+        firmwareButton = button(firmwareCard, "Choose firmware ZIP", false, () -> pick(FIRMWARE));
+
+        LinearLayout buildCard = card(page);
+        text(buildCard, "Step 3 · Build native module", 16, FG, true);
+        status = text(buildCard, "", 14, MUTED, false);
+        status.setPadding(0, dp(4), 0, dp(8));
+
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(PROGRESS_MAX);
+        progressBar.setIndeterminate(true);
+        progressBar.setProgressTintList(ColorStateList.valueOf(FOCUS));
+        progressBar.setProgressBackgroundTintList(ColorStateList.valueOf(OUTLINE));
+        progressBar.setIndeterminateTintList(ColorStateList.valueOf(FOCUS));
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(-1, -2);
+        barParams.bottomMargin = dp(10);
+        buildCard.addView(progressBar, barParams);
+        progressBar.setVisibility(View.GONE);
+
+        buildButton = button(buildCard, "Build on this device", true, this::confirmBuild);
+
+        cancelButton = button(buildCard, "Cancel build", false, () -> {
+            AndroidBuildService.requestCancel();
+            renderState();
+        });
+        LinearLayout.LayoutParams cancelMargin = (LinearLayout.LayoutParams) cancelButton.getLayoutParams();
+        cancelMargin.topMargin = dp(8);
+        cancelButton.setLayoutParams(cancelMargin);
+        cancelButton.setVisibility(View.GONE);
+
+        logButton = button(buildCard, "View build log", false, this::showBuildLog);
+        LinearLayout.LayoutParams logMargin = (LinearLayout.LayoutParams) logButton.getLayoutParams();
+        logMargin.topMargin = dp(8);
+        logButton.setLayoutParams(logMargin);
+        logButton.setVisibility(View.GONE);
+
         renderState();
     }
 
@@ -71,6 +160,7 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
+        state.putString("title_id", target.titleId);
         state.putParcelable("game", game);
         state.putParcelable("firmware", firmware);
         super.onSaveInstanceState(state);
@@ -91,20 +181,58 @@ public final class AndroidBuildActivity extends Activity {
         renderState();
     }
 
-    private void build() {
+    private void confirmBuild() {
         if (target.ready()) {
             finish();
             return;
         }
         if (AndroidBuildService.running || firmware == null || (game == null && !target.hasData())) return;
+        long freeBytes = getFilesDir().getUsableSpace();
+        if (freeBytes < REQUIRED_SPACE_BYTES) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Not enough free space")
+                    .setMessage("Building needs at least 2.0 GB of free internal storage, and "
+                            + Formatter.formatShortFileSize(this, freeBytes)
+                            + " is free now. Free up some space, then try again.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+
+        BatteryStatus battery = batteryStatus();
+        StringBuilder message = new StringBuilder()
+                .append("Building ").append(target.gameName).append(" (").append(target.titleId)
+                .append(") compiles the native game module on this device.\n\n")
+                .append("• Free space: ").append(Formatter.formatShortFileSize(this, freeBytes))
+                .append(" available (2.0 GB minimum).\n")
+                .append("• Time & background: runs in the background and can take several minutes. Do not force-close the app.\n")
+                .append("• Power: keep your device charged while building.");
+        if (battery.percent >= 0 && !battery.charging && battery.percent < LOW_BATTERY_PERCENT) {
+            message.append("\n\nWarning: Battery is at ").append(battery.percent)
+                    .append("% and not charging. Plug in a charger so Android does not stop the build.");
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Start on-device build?")
+                .setMessage(message.toString())
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start build", (dialog, which) -> startBuild())
+                .show();
+    }
+
+    private void startBuild() {
+        if (AndroidBuildService.running || firmware == null || (game == null && !target.hasData())) return;
         Intent intent = new Intent(this, AndroidBuildService.class)
-                .putExtra("game", game).putExtra("firmware", firmware);
+                .putExtra("title_id", target.titleId)
+                .putExtra("game", game)
+                .putExtra("firmware", firmware);
         ClipData permissions = ClipData.newRawUri("Firmware ZIP", firmware);
         if (game != null) permissions.addItem(new ClipData.Item(game));
         intent.setClipData(permissions);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             AndroidBuildService.state = "";
+            AndroidBuildService.progress = -1;
             starting = true;
             startForegroundService(intent);
         } catch (RuntimeException error) {
@@ -114,35 +242,154 @@ public final class AndroidBuildActivity extends Activity {
         renderState();
     }
 
+    private void showBuildLog() {
+        Path log = target.root.resolve("build.log");
+        String content;
+        try {
+            if (!Files.isRegularFile(log)) {
+                content = "No build log found.";
+            } else {
+                String full = Files.readString(log, StandardCharsets.UTF_8);
+                int maxChars = 6000;
+                content = full.length() > maxChars ? "…\n" + full.substring(full.length() - maxChars) : full;
+            }
+        } catch (IOException error) {
+            content = "Could not read build log: " + error.getMessage();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Build log")
+                .setMessage(content)
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
     private void renderState() {
         boolean ready = target.ready();
         if (AndroidBuildService.running || !AndroidBuildService.state.isEmpty()) starting = false;
         boolean busy = starting || AndroidBuildService.running;
         boolean hasData = target.hasData();
+
+        if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        long freeBytes = getFilesDir().getUsableSpace();
+        boolean enoughSpace = freeBytes >= REQUIRED_SPACE_BYTES;
+        storageCheck.setText((enoughSpace ? "✓ Storage: " : "⚠ Storage: ")
+                + Formatter.formatShortFileSize(this, freeBytes) + " free (needs 2.0 GB)");
+        storageCheck.setTextColor(enoughSpace ? MUTED : WARN);
+
+        BatteryStatus battery = batteryStatus();
+        if (battery.percent >= 0) {
+            boolean lowUnplugged = !battery.charging && battery.percent < LOW_BATTERY_PERCENT;
+            batteryCheck.setText((lowUnplugged ? "⚠ Battery: " : "✓ Battery: ")
+                    + battery.percent + "% (" + (battery.charging ? "Charging" : "Not charging") + ")");
+            batteryCheck.setTextColor(lowUnplugged ? WARN : MUTED);
+            batteryCheck.setVisibility(View.VISIBLE);
+        } else {
+            batteryCheck.setVisibility(View.GONE);
+        }
+
         gameButton.setText(hasData ? "Game data ready" : game == null ? "Choose game ZIP" : "Game ZIP selected");
         firmwareButton.setText(firmware == null ? "Choose firmware ZIP" : "Firmware ZIP selected");
         gameButton.setEnabled(!ready && !busy && !hasData);
         firmwareButton.setEnabled(!ready && !busy);
-        buildButton.setText(ready ? "Back to library" : "Build on this device");
-        buildButton.setEnabled(ready || !busy && target.canBuild() && (hasData || game != null) && firmware != null);
-        status.setText(ready ? "Build complete." : starting ? "Preparing the build…" : AndroidBuildService.state);
+        buildButton.setText(ready ? "Back to library" : busy ? "Building…" : "Build on this device");
+        buildButton.setEnabled(ready || (!busy && target.canBuild() && (hasData || game != null) && firmware != null));
+
+        if (busy) {
+            progressBar.setVisibility(View.VISIBLE);
+            int pct = AndroidBuildService.progress;
+            progressBar.setIndeterminate(pct < 0);
+            if (pct >= 0) progressBar.setProgress(pct);
+            cancelButton.setVisibility(View.VISIBLE);
+            cancelButton.setEnabled(!AndroidBuildService.cancelled);
+            cancelButton.setText(AndroidBuildService.cancelled ? "Cancelling…" : "Cancel build");
+        } else {
+            progressBar.setVisibility(View.GONE);
+            cancelButton.setVisibility(View.GONE);
+        }
+
+        String stateText = ready ? "Build complete."
+                : starting ? "Preparing the build…"
+                : AndroidBuildService.state.isEmpty() ? "Select your game and firmware ZIPs above, then start the build."
+                : AndroidBuildService.state;
+        status.setText(stateText);
+        status.setTextColor((stateText.startsWith("Build failed") || stateText.equals("Build cancelled.")) ? WARN : MUTED);
+
+        boolean hasLog = !busy && (stateText.startsWith("Build failed") || stateText.equals("Build cancelled."))
+                && Files.isRegularFile(target.root.resolve("build.log"));
+        logButton.setVisibility(hasLog ? View.VISIBLE : View.GONE);
     }
 
-    private TextView text(LinearLayout page, String value, float size) {
+    private record BatteryStatus(int percent, boolean charging) {}
+
+    private BatteryStatus batteryStatus() {
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery == null) return new BatteryStatus(-1, false);
+        int level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        int percent = (level >= 0 && scale > 0) ? (level * 100) / scale : -1;
+        boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL;
+        return new BatteryStatus(percent, charging);
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(14);
+        box.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(PANEL);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), OUTLINE);
+        box.setBackground(bg);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(12);
+        parent.addView(box, params);
+        return box;
+    }
+
+    private TextView text(LinearLayout parent, String value, float size, int color, boolean bold) {
         TextView text = new TextView(this);
         text.setText(value);
         text.setTextSize(size);
-        text.setTextColor(Color.rgb(239, 242, 240));
-        page.addView(text);
+        text.setTextColor(color);
+        if (bold) text.setTypeface(Typeface.DEFAULT_BOLD);
+        parent.addView(text);
         return text;
     }
 
-    private Button button(LinearLayout page, String label, Runnable action) {
+    private Button button(LinearLayout parent, String label, boolean primary, Runnable action) {
         Button button = new Button(this);
         button.setAllCaps(false);
         button.setText(label);
+        button.setTextColor(FG);
+        button.setTextSize(15);
+        button.setFocusable(true);
+        StateListDrawable states = new StateListDrawable();
+        GradientDrawable focused = rounded(primary ? FOCUS : ACCENT, OUTLINE);
+        GradientDrawable normal = rounded(primary ? ACCENT : BG, OUTLINE);
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[]{android.R.attr.state_pressed}, focused);
+        states.addState(new int[]{}, normal);
+        button.setBackground(states);
+        button.setPadding(dp(14), dp(10), dp(14), dp(10));
         button.setOnClickListener(view -> action.run());
-        page.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
         return button;
+    }
+
+    private GradientDrawable rounded(int fill, int stroke) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fill);
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), stroke);
+        return bg;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

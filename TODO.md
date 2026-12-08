@@ -1,0 +1,29 @@
+# Vita Native — TODO & Handoff Notes
+
+## Completed (2026-12-08)
+- [x] **Main Settings → Folders**: Added `DLC folder` (`LibraryFiles.Kind.DLC`) directly under `Game folder` in `LibraryFiles.java` and `LibrarySettings.java`.
+- [x] **On-device Build UI & Warnings**: Updated `AndroidBuildActivity.java` with Vita Native styling, numbered steps (Game ZIP, Firmware ZIP, Build), pre-build storage (`>= 2.0 GB`) and battery (`< 20%` unplugged) checks/warnings, confirmation dialog, `ProgressBar`, keep-screen-on, **Cancel build** button, and **View build log** dialog.
+- [x] **Title-agnostic On-Device Builder**: Generalized `generate_guest.sh`, `compile_guest.sh`, `package_android_builder.py`, `HostedBuild.java`, `AndroidBuildService.java`, and `LibraryActivity.java` (`hostedSetup` / `hostedBuildFor`) so hosted builds are not hardcoded to `PCSE00240`.
+- [x] **Gravity Rush Registration**: Added `PCSF00024` and `PCSA00011` (`Gravity Rush`, `1.00`) to `Game.SUPPORTED` in `Game.java`.
+
+## Next Up (Continue on Windows PC)
+
+### 1. Vita3K-style Official Sony Firmware Prompt & Download Link
+- [ ] In `AndroidBuildActivity.java` (Step 2 · Firmware ZIP) — and/or in Main Settings — add a **"Download official firmware"** prompt/button that opens Sony's official PS Vita system software page using the same locale URL pattern as **Vita3K** (`android/app/src/main/java/org/vita3k/emulator/data/FirmwareLinks.kt`):
+  - `https://www.playstation.com/<locale>/support/hardware/psvita/system-software/` (e.g. `https://www.playstation.com/en-us/support/hardware/psvita/system-software/`).
+- [ ] (Optional) Support selecting `PSVUPDAT.PUP` / `PSP2UPDAT.PUP` directly in `AndroidBuildActivity` and extracting/decrypting `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`, and `libgpu_es4.suprx.elf` on-device so users don't have to pre-build `firmware.zip` on a PC.
+
+### 2. Test On-Device Gravity Rush (`PCSF00024`) Build on RP6
+- [ ] Generate `firmware.zip` from Sony's `PSVUPDAT.PUP` (3.74) using `nativ-SP`:
+  ```sh
+  python3 pipeline/vitarecomp.py firmware /path/to/PSVUPDAT.PUP
+  ```
+  and zip `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`, `libgpu_es4.suprx.elf` at the ZIP root.
+- [ ] Test **Build on this device** for Gravity Rush (`PCSF00024`) on the Retroid Pocket 6 and inspect `build.log` if anything fails.
+- [ ] Ensure `SetupActivity` / `NativActivity` sets `VITANATIVE_GAME_MODULE` to `libvitanative_<titleid>.so` when launching a non-Muramasa hosted title (currently `guest_loader.c` defaults to `libvitanative_muramasa.so` if `VITANATIVE_GAME_MODULE` is unset).
+
+### 3. Wire `DLC folder` into Game Settings → DLC
+- [ ] Scan registered `LibraryFiles.Kind.DLC` folders so matching add-on ZIPs/folders appear directly in **Game settings → DLC** without needing to browse manually each time.
+
+### 4. Windows PC Keystore Note
+- [ ] The current APK on the RP6 was signed with the Mac's `build/debug.keystore` (gitignored). If installing from Windows with a different `debug.keystore`, either uninstall `dev.vitanative.library` first or use the same keystore.

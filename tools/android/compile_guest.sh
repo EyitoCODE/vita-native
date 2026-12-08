@@ -2,17 +2,17 @@
 # Compile Project Nativ's generated C with ARM64 Zig and the Android 29 NDK headers/stubs.
 set -eu
 
-if [ "$#" -ne 5 ]; then
-    echo "Usage: compile_guest.sh <zig> <ndk-kit> <generated-source> <libmain.so> <output-dir>" >&2
+if [ "$#" -ne 6 ]; then
+    echo "Usage: compile_guest.sh <zig> <ndk-kit> <generated-source> <libmain.so> <guest-soname> <output-dir>" >&2
     exit 2
 fi
 zig=$1
 kit=$2
 source=$3
 runtime=$4
-destination=$5
+guest=$5
+destination=$6
 target=aarch64-linux-android29
-guest=libvitanative_muramasa.so
 mkdir -p "$destination"
 work=$(mktemp -d "$destination/.compile-XXXXXX")
 trap 'rm -f "$work"/*.o "$work/$guest"; rmdir "$work"' EXIT

@@ -30,7 +30,7 @@ import java.util.HashSet;
 
 final class LibraryFiles {
     enum Kind {
-        GAME("Game folder"), BUILD("Build folder"), FRONTEND("Frontend folder");
+        GAME("Game folder"), DLC("DLC folder"), BUILD("Build folder"), FRONTEND("Frontend folder");
         final String label;
         Kind(String label) { this.label = label; }
     }
@@ -104,7 +104,7 @@ final class LibraryFiles {
         Map<String, Item> found = new LinkedHashMap<>();
         int unavailable = 0;
         for (Folder folder : folders()) {
-            if (folder.kind() == Kind.FRONTEND) continue;
+            if (folder.kind() == Kind.FRONTEND || folder.kind() == Kind.DLC) continue;
             try {
                 unavailable += scanFolder(folder.kind(), treeDocument(folder.uri()), 2, found);
             } catch (IOException | RuntimeException error) {

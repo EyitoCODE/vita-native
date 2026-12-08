@@ -4,7 +4,9 @@ import java.util.List;
 
 record Game(String titleId, String name, String version) {
     static final List<Game> SUPPORTED = List.of(
-            new Game("PCSE00240", "Muramasa Rebirth", "1.00"));
+            new Game("PCSE00240", "Muramasa Rebirth", "1.00"),
+            new Game("PCSF00024", "Gravity Rush", "1.00"),
+            new Game("PCSA00011", "Gravity Rush", "1.00"));
 
     String nativePackage() {
         return "local.nativ." + titleId.toLowerCase(java.util.Locale.ROOT);

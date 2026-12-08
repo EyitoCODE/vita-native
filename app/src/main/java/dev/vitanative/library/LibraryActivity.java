@@ -1630,13 +1630,17 @@ public final class LibraryActivity extends Activity {
         playButton.setEnabled(installed || Game.find(game.titleId()) != null);
     }
 
+    private HostedBuild hostedBuildFor(Game game) {
+        return HostedBuild.TITLE.equals(game.titleId()) ? hostedBuild : new HostedBuild(this, game.titleId());
+    }
+
     private boolean installed(Game game) {
-        if (hostedSetup(game) != null) return hostedBuild.ready();
+        if (hostedSetup(game) != null) return hostedBuildFor(game).ready();
         return getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null;
     }
 
     private Intent hostedSetup(Game game) {
-        if (!"PCSE00240".equals(game.titleId())) return null;
+        if (Game.find(game.titleId()) == null) return null;
         Intent setup = new Intent().setClassName(getPackageName(), "org.projectnativ.app.SetupActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
@@ -1682,7 +1686,7 @@ public final class LibraryActivity extends Activity {
 
     private void primaryGameAction(Game game) {
         if (installed(game)) play(game);
-        else if (hostedSetup(game) != null && hostedBuild.canBuild()) startActivity(hostedBuild.intent());
+        else if (hostedSetup(game) != null && hostedBuildFor(game).canBuild()) startActivity(hostedBuildFor(game).intent());
         else if (hostedSetup(game) != null) launchBuild(game, false);
         else if (Game.find(game.titleId()) != null) switchTab(Tab.BUILDS, false);
         else launchError(game.name() + " has no supported build in Vita Native.");

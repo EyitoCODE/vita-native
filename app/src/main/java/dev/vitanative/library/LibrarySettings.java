@@ -143,6 +143,7 @@ final class LibrarySettings {
     private String folderPurpose(LibraryFiles.Kind kind) {
         return switch (kind) {
             case GAME -> "Find Vita PKGs and extracted game folders.";
+            case DLC -> "Find decrypted Vita DLC ZIPs and folders.";
             case BUILD -> "Find exported native APKs.";
             case FRONTEND -> "Start shortcut exports in your frontend’s Vita folder.";
         };
