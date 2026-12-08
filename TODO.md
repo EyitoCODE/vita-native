@@ -26,5 +26,8 @@
 - [ ] Scan registered `LibraryFiles.Kind.DLC` folders so matching add-on ZIPs/folders appear directly in **Game settings → DLC** without needing to browse manually each time.
 - [ ] Support using regular/uncompressed folders directly—such as Vita3K's `ux0/app/<TITLE_ID>` and `ux0/addcont/<TITLE_ID>` folders—in both the game/DLC scanners and `AndroidBuildActivity` / `VitaAddons`, so users don't have to zip an extracted folder or `.pkg` they already have set up in Vita3K.
 
-### 4. Windows PC Keystore Note
+### 4. Show Storage Space for the Selected Build Folder's Drive
+- [ ] In `AndroidBuildActivity.java` (and `LibrarySettings.java` / `LibraryActivity.java` space displays), read free storage for the drive/volume of the user's selected **Build folder** (e.g., SD card via `StatFs` / `StorageManager` / SAF tree URI) rather than always showing internal storage (`getFilesDir().getUsableSpace()`).
+
+### 5. Windows PC Keystore Note
 - [ ] The current APK on the RP6 was signed with the Mac's `build/debug.keystore` (gitignored). If installing from Windows with a different `debug.keystore`, either uninstall `dev.vitanative.library` first or use the same keystore.
