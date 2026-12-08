@@ -6,37 +6,56 @@ import sys
 
 
 SIDEBAR = r'''
-    private boolean vitaEdge;
+    private int vitaEdge;
     private float vitaEdgeX, vitaEdgeY;
-    private boolean vitaPanel;
+    private boolean vitaPanel, vitaSwipeConsumed;
+    private boolean vitaQuickStateAvailable = true;
+    private native boolean vitaQuickSettingsOpen();
+
+    private boolean vitaQuickOpen() {
+        if (!vitaQuickStateAvailable) return false;
+        try { return vitaQuickSettingsOpen(); }
+        catch (UnsatisfiedLinkError olderBuild) { vitaQuickStateAvailable = false; return false; }
+    }
 
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        int action = event.getActionMasked();
         float edge = 24 * getResources().getDisplayMetrics().density;
-        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
-            vitaEdge = event.getX() < edge;
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            vitaSwipeConsumed = false;
             vitaEdgeX = event.getX();
             vitaEdgeY = event.getY();
+            int width = getWindow().getDecorView().getWidth();
+            vitaEdge = vitaQuickOpen() ? 0 : vitaEdgeX < edge ? 1 : vitaEdgeX > width - edge ? -1 : 0;
         }
-        if (vitaEdge && event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE
-                && event.getX() - vitaEdgeX > edge * 3
+        if (vitaSwipeConsumed) return true;
+        if (action == android.view.MotionEvent.ACTION_POINTER_DOWN) vitaEdge = 0;
+        if (vitaEdge != 0 && action == android.view.MotionEvent.ACTION_MOVE
+                && (event.getX() - vitaEdgeX) * vitaEdge > edge * 3
                 && Math.abs(event.getY() - vitaEdgeY) < edge * 3) {
-            vitaEdge = false;
+            int side = vitaEdge;
+            vitaEdge = 0;
+            vitaSwipeConsumed = true;
             android.view.MotionEvent cancel = android.view.MotionEvent.obtain(event);
             cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
             super.dispatchTouchEvent(cancel);
             cancel.recycle();
-            showVitaPanel();
+            if (side > 0) showVitaPanel();
+            else vitaKey(android.view.KeyEvent.KEYCODE_F10);
             return true;
         }
-        if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP
-                || event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) vitaEdge = false;
+        if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) vitaEdge = 0;
         return super.dispatchTouchEvent(event);
     }
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int code = event.getKeyCode();
         if (code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_BUTTON_MODE) {
-            if (event.getAction() == android.view.KeyEvent.ACTION_UP) showVitaPanel();
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                boolean held = event.getEventTime() - event.getDownTime() >= 500;
+                if (held || vitaQuickOpen()) vitaKey(android.view.KeyEvent.KEYCODE_F10);
+                else showVitaPanel();
+            }
             return true;
         }
         return super.dispatchKeyEvent(event);
@@ -55,13 +74,28 @@ SIDEBAR = r'''
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = Math.round(18 * getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad, pad, pad);
-        box.setBackgroundColor(android.graphics.Color.rgb(18, 38, 43));
+        android.graphics.drawable.GradientDrawable surface = new android.graphics.drawable.GradientDrawable();
+        surface.setColor(android.graphics.Color.rgb(18, 38, 43));
+        surface.setCornerRadius(pad);
+        box.setBackground(surface);
         android.widget.TextView title = new android.widget.TextView(this);
-        title.setText("Vita Native");
+        title.setText("Game session");
         title.setTextColor(android.graphics.Color.WHITE);
-        title.setTextSize(24);
+        title.setTextSize(22);
+        title.setAccessibilityHeading(true);
         box.addView(title);
-        String[] labels = {"Resume", "Game settings", "Toggle FPS overlay", "Exit to library"};
+        String game = android.system.Os.getenv("RECOMP_GAME_NAME");
+        if (game == null || game.trim().isEmpty()) game = android.system.Os.getenv("RECOMP_TITLE");
+        if (game != null && !game.trim().isEmpty()) {
+            android.widget.TextView subtitle = new android.widget.TextView(this);
+            subtitle.setText(game);
+            subtitle.setTextColor(android.graphics.Color.rgb(179, 194, 196));
+            subtitle.setTextSize(14);
+            subtitle.setPadding(0, pad / 4, 0, pad / 2);
+            box.addView(subtitle);
+        }
+        String[] labels = {"Resume game", "Quick settings", "Toggle FPS overlay", "Capture frame", "Exit to library"};
+        android.widget.Button resume = null;
         for (int i = 0; i < labels.length; i++) {
             final int action = i;
             android.widget.Button button = new android.widget.Button(this);
@@ -69,6 +103,9 @@ SIDEBAR = r'''
             button.setAllCaps(false);
             button.setTextColor(android.graphics.Color.rgb(239, 242, 240));
             button.setTextSize(17);
+            button.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+            button.setPadding(pad, 0, pad, 0);
+            if (i == 0) resume = button;
             android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
             for (int state = 0; state < 3; state++) {
                 android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
@@ -80,7 +117,7 @@ SIDEBAR = r'''
                         : state == 1 ? new int[]{android.R.attr.state_pressed} : new int[0], shape);
             }
             button.setBackground(background);
-            box.addView(button, new android.widget.LinearLayout.LayoutParams(-1, pad * 3));
+            box.addView(button, new android.widget.LinearLayout.LayoutParams(-1, Math.round(48 * getResources().getDisplayMetrics().density)));
             android.widget.LinearLayout.LayoutParams slot = (android.widget.LinearLayout.LayoutParams) button.getLayoutParams();
             slot.topMargin = pad / 2;
             button.setLayoutParams(slot);
@@ -88,7 +125,8 @@ SIDEBAR = r'''
                 panel.dismiss();
                 if (action == 1) vitaKey(android.view.KeyEvent.KEYCODE_F10);
                 else if (action == 2) vitaKey(android.view.KeyEvent.KEYCODE_F1);
-                else if (action == 3) new android.app.AlertDialog.Builder(this)
+                else if (action == 3) vitaKey(android.view.KeyEvent.KEYCODE_F12);
+                else if (action == 4) new android.app.AlertDialog.Builder(this)
                         .setTitle("Exit to library?")
                         .setMessage("Save your progress in the game before exiting.")
                         .setNegativeButton("Cancel", null)
@@ -100,16 +138,33 @@ SIDEBAR = r'''
                         }).show();
             });
         }
-        panel.setContentView(box);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(box);
+        panel.setContentView(scroll);
         panel.setOnDismissListener(dialog -> vitaPanel = false);
+        panel.setOnKeyListener((dialog, key, event) -> {
+            if (key == android.view.KeyEvent.KEYCODE_BUTTON_B || key == android.view.KeyEvent.KEYCODE_BUTTON_MODE) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) panel.dismiss();
+                return true;
+            }
+            android.view.View focus = panel.getCurrentFocus();
+            if (key == android.view.KeyEvent.KEYCODE_BUTTON_A && focus instanceof android.widget.Button) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) focus.performClick();
+                return true;
+            }
+            return false;
+        });
         android.view.Window window = panel.getWindow();
         if (window != null) {
             window.setBackgroundDrawableResource(android.R.color.transparent);
-            window.setGravity(android.view.Gravity.LEFT | android.view.Gravity.TOP);
-            window.setLayout(Math.round(300 * getResources().getDisplayMetrics().density), -1);
+            window.setGravity(android.view.Gravity.LEFT | android.view.Gravity.CENTER_VERTICAL);
+            window.setDimAmount(0.22f);
         }
         panel.show();
-        if (window != null) window.setLayout(Math.round(300 * getResources().getDisplayMetrics().density), -1);
+        if (window != null) window.setLayout(Math.min(pad * 17, getWindow().getDecorView().getWidth() - pad),
+                getWindow().getDecorView().getHeight() - pad * 2);
+        if (resume != null) resume.requestFocus();
     }
 '''
 
@@ -189,7 +244,7 @@ def main():
                       "                ready();\n                playButton.setEnabled(true);\n                getIntent()")
         setup.write_text(s)
         pipeline.write_text(p)
-        start = a.index("    private boolean vitaEdge;")
+        start = a.index("    private int vitaEdge;" if "    private int vitaEdge;" in a else "    private boolean vitaEdge;")
         activity.write_text(a[:start] + SIDEBAR + "\n}\n")
         print("Vita Native runtime integration already installed.")
         subprocess.run([sys.executable, str(Path(__file__).with_name("theme_runtime.py")),

@@ -118,7 +118,7 @@ def stage_java(exporter, sdl, staging):
     java = replace(java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");
                             if (library != null) startActivity(library);
-''', '''                            android.content.Intent library = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+''', '''                            android.content.Intent library = new android.content.Intent("dev.vitanative.library.RETURN_TO_LIBRARY")
                                     .setClassName(getPackageName(), "dev.vitanative.library.LibraryActivity")
                                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                             | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP

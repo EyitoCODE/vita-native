@@ -39,7 +39,7 @@ The current export links the title and runtime into `libmain.so` and uses fixed 
 
 ## Shortcuts
 
-Open **Game settings → Library → Preferences → Create shortcut** for the selected game.
+Open **Game settings → Shortcuts → Create shortcut** for the selected game.
 
 - **Android** uses the launcher’s pinned shortcut API where supported. The shortcut passes a validated title ID to Vita Native, which resolves it against its installed library.
 - **ES-DE** exports a plain UTF-8 text file named for the game, such as `Muramasa Rebirth.psvita`, containing `PCSE00240` on one line. The user selects the frontend's `ROMs/psvita` folder with Android's directory picker. ES-DE's default Vita command opens Vita3K. Vita Native needs its own alternate emulator entry to route the same title ID to the native build. Other frontends will be tested separately.
@@ -86,7 +86,8 @@ Builds shows installation status and links to the PC build instructions.
 | About | App version, credits, and planned features. |
 
 Press and hold a game tile in Library, or select **Game settings** on the entry,
-to open that game's settings. A game can
+to open a game overview with Play, Graphics, Game options, Controls, Display, and
+Shortcuts. Back returns from a category to the overview. A game can
 override shortcut type, export folder, launch confirmation, graphics, and display selection,
 or inherit the active profile's defaults. The Default profile keeps settings
 from earlier Vita Native versions.
@@ -165,10 +166,13 @@ touch controls. Changes apply on the next start. Compatible games open directly
 from Vita Native's Play action, including frontend shortcuts.
 
 In a game, swipe in from the left edge, press Android Back, or press the
-controller Guide button to open the Vita Native sidebar. It offers Resume,
-Game settings, FPS overlay, and Exit to library. Game settings opens the existing
-native runtime editor for button mapping, touch layout, graphics and audio.
-The gameplay continues while the Android sidebar is open.
+controller Guide button to open the session menu. It offers Resume, Quick settings,
+the FPS overlay, frame capture, and Exit to library. Swipe in from the right edge
+or hold Guide to open Quick settings directly. Gameplay pauses while Quick settings
+is open. The panel has Display, Game, Controls, Performance, and Help tabs with
+the native runtime's live options. L1 and R1 switch tabs with a controller.
+Re-export the native game with the updated integration script to get the docked
+Quick settings layout. Older compiled modules can still open their native editor.
 
 The launcher, prompts, sidebar, and native settings editor share the Vita Native
 teal palette. The runtime integration script applies the theme when preparing an
