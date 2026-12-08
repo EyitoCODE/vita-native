@@ -63,9 +63,9 @@ public final class LibraryActivity extends Activity {
     private static final String[] DISPLAY_CHOICES = {"Android default", "Prefer a secondary display"};
     private static final String NATIVE_GRAPHICS = "dev.vitanative.graphics.v1";
     private static final String[] RENDER_SCALES = {"Native build default", "1× · 960 × 544",
-            "2× · 1920 × 1088", "3× · 2880 × 1632"};
+            "2× · 1920 × 1088", "3× · 2880 × 1632", "4× · 3840 × 2176", "5× · 4800 × 2720", "6× · 5760 × 3264"};
     private static final String[] GRAPHICS_TOGGLE = {"Native build default", "Off", "On"};
-    private static final String[] SHARPENING = {"Native build default", "Off", "Light", "Strong"};
+    private static final String[] OSD_CHOICES = {"Native build default", "Off", "Basic", "Full"};
     private static final String SHOULDER_NAV = "shoulder_navigation";
     private static final String STARTUP = "startup";
     private enum Tab {
@@ -99,6 +99,7 @@ public final class LibraryActivity extends Activity {
     private UserProfiles profiles;
     private SharedPreferences preferences;
     private LibrarySettings librarySettings;
+    private RuntimeSettings runtimeSettings;
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
     private Game selected = Game.SUPPORTED.get(0);
@@ -119,8 +120,10 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        runtimeSettings = new RuntimeSettings(this);
         profiles = new UserProfiles(this);
         preferences = profiles.settings();
+        RuntimeSettings.migrate(preferences);
         librarySettings = new LibrarySettings(this, state, () -> showPage(false), value -> status.setText(value));
         if (effectiveChoice(null, STARTUP) == 1) {
             active = Tab.valueOf(preferences.getString("last_tab", Tab.LIBRARY.name()));
@@ -427,19 +430,22 @@ public final class LibraryActivity extends Activity {
             return;
         }
         String[] groups = switch (section) {
-            case CONSOLE -> new String[]{"Runtime", "Game"};
-            case GRAPHICS -> new String[]{"Image", "Performance", "Driver"};
-            case CONTROLS -> new String[]{"Navigation", "Game controls"};
-            case SCREENS -> new String[]{"Displays", "Android"};
+            case CONSOLE -> new String[]{"Runtime", "Game", "Audio", "Online"};
+            case GRAPHICS -> new String[]{"Image", "Performance", "Driver", "Advanced"};
+            case CONTROLS -> new String[]{"Navigation", "Game controls", "Touch", "Sticks", "Motion", "Button mapping", "Keyboard", "Mouse"};
+            case SCREENS -> new String[]{"Displays", "Android", "Picture"};
             case USERS -> new String[]{"Profiles", "Vita3K"};
             case APP -> new String[]{"Startup", "Android"};
-            case HELP -> new String[]{"Guides", "Support"};
+            case HELP -> new String[]{"Guides", "Support", "Language"};
             case DEVELOPER -> new String[]{"Diagnostics", "Runtime"};
             case ABOUT -> new String[]{"Overview", "Credits"};
             default -> throw new IllegalStateException();
         };
+        HorizontalScrollView groupRail = new HorizontalScrollView(this);
         LinearLayout tabs = new LinearLayout(this);
-        page.addView(tabs);
+        groupRail.setHorizontalScrollBarEnabled(false);
+        groupRail.addView(tabs);
+        page.addView(groupRail);
         for (int i = 0; i < groups.length; i++) {
             int index = i;
             Button tab = button(groups[i], i == settingsPage);
@@ -452,9 +458,10 @@ public final class LibraryActivity extends Activity {
                 View selected = getWindow().getDecorView().findViewWithTag("settings-page-" + index);
                 if (focus && selected != null) selected.requestFocusFromTouch();
             });
-            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(44), 1);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, dp(44));
             slot.rightMargin = dp(5);
             tabs.addView(tab, slot);
+            if (i == settingsPage) tab.post(() -> groupRail.smoothScrollTo(tab.getLeft(), 0));
         }
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -464,6 +471,32 @@ public final class LibraryActivity extends Activity {
         position.topMargin = dp(12);
         page.addView(panel, position);
         buildGroupedSettings(panel, game);
+        buildRuntimeOptions(panel, game, groups[settingsPage]);
+    }
+
+    private void buildRuntimeOptions(LinearLayout page, Game game, String group) {
+        List<org.json.JSONObject> options = runtimeSettings.group(section.name(), group);
+        if (options.isEmpty()) return;
+        heading(page, "Changes apply on the next game start. Game-specific features depend on the native build.", 15, SUBTLE);
+        for (org.json.JSONObject definition : options) {
+            org.json.JSONObject option = game != null && definition.optString("key").equals("frame_rate")
+                    ? RuntimeSettings.frameRates(definition, rate -> supportsRuntimeOption(game, "frame_rate_" + rate))
+                    : definition;
+            String requirement = option.optString("requires");
+            if (game != null && !requirement.isEmpty() && !supportsRuntimeOption(game, requirement)) continue;
+            String label = option.optString("label") + "  ·  " + RuntimeSettings.label(preferences, game, option);
+            action(page, label, false, () -> RuntimeSettings.edit(this, preferences, game, option, () -> showPage(false)));
+        }
+    }
+
+    private boolean supportsRuntimeOption(Game game, String option) {
+        Intent intent = getPackageManager().getLaunchIntentForPackage(game.nativePackage());
+        if (intent == null || intent.getComponent() == null) return false;
+        try {
+            Bundle meta = getPackageManager().getActivityInfo(intent.getComponent(), PackageManager.GET_META_DATA).metaData;
+            String capabilities = meta == null ? "" : meta.getString("dev.vitanative.features", "");
+            return java.util.Arrays.asList(capabilities.split(",")).contains(option);
+        } catch (PackageManager.NameNotFoundException error) { return false; }
     }
 
     private void buildGroupedSettings(LinearLayout page, Game game) {
@@ -474,8 +507,8 @@ public final class LibraryActivity extends Activity {
                 if (settingsPage == 0) {
                     heading(page, "Native Vita runtime", 23, TEXT);
                     heading(page, "Graphics defaults are applied by Vita Native when a compatible game starts.", 15, SUBTLE);
-                    heading(page, "Audio and game timing currently use the native runtime configuration.", 15, SUBTLE);
-                } else {
+                    heading(page, "Game, audio, display and control options are configured here and applied when a game starts.", 15, SUBTLE);
+                } else if (settingsPage == 1) {
                     heading(page, target.name(), 23, TEXT);
                     heading(page, target.titleId() + " · " + gameStatus(target), 15, SUBTLE);
                     if (installed(target)) action(page, "Installed game details", false, () -> openSystem(
@@ -487,14 +520,15 @@ public final class LibraryActivity extends Activity {
                 if (settingsPage == 0 && game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
                         new String[]{"On", "Off"}, null);
                 if (settingsPage == 0) heading(page, "Use the D-pad to move, confirm to select, and Back to return. Hold a game tile for its configuration.", 15, SUBTLE);
-                else {
+                else if (settingsPage == 2) {
                     settingChoice(page, "Touch controls", "touch_controls",
                             new String[]{"Native build default", "Automatic", "Always show", "Hide"}, game);
                     heading(page, "Swipe in from the left edge, press Back, or press the controller Guide button to open the game sidebar.", 15, SUBTLE);
-                    heading(page, "Open Game settings from the sidebar to edit button mapping and the touch layout.", 15, SUBTLE);
+
                 }
             }
             case SCREENS -> {
+                if (settingsPage == 2) break;
                 if (settingsPage == 1) {
                     action(page, "Android display settings", false, () -> openSystem(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
                     break;
@@ -513,6 +547,7 @@ public final class LibraryActivity extends Activity {
                         new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
             }
             case HELP -> {
+                if (settingsPage == 2) break;
                 if (settingsPage == 1) {
                     action(page, "GitHub issues", false, () -> openWeb(PROJECT + "/issues"));
                     break;
@@ -615,19 +650,20 @@ public final class LibraryActivity extends Activity {
             driverSettings(page, game);
             return;
         }
+        if (settingsPage == 3) return;
         Game target = game == null ? selected : game;
         Intent launch = getPackageManager().getLaunchIntentForPackage(target.nativePackage());
         heading(page, supportsGraphics(launch)
                 ? "Changes apply the next time you start the game from Vita Native."
                 : "These settings require a compatible native build to take effect.", 15, SUBTLE);
         if (settingsPage == 1) {
-            settingChoice(page, "FPS overlay", "fps_overlay", GRAPHICS_TOGGLE, game);
-            heading(page, "Frame rate and game timing are controlled by the native runtime.", 15, SUBTLE);
+            settingChoice(page, "FPS overlay", "fps_overlay", OSD_CHOICES, game);
+            heading(page, "Set game timing under Console → Game. Higher frame-rate limits depend on the game's build.", 15, SUBTLE);
             return;
         }
         settingChoice(page, "Render scale", "render_scale", RENDER_SCALES, game);
         settingChoice(page, "Anti-aliasing", "post_aa", GRAPHICS_TOGGLE, game);
-        settingChoice(page, "Sharpening", "sharpen", SHARPENING, game);
+
     }
 
     private String driverUri(Game game) {
@@ -858,6 +894,7 @@ public final class LibraryActivity extends Activity {
 
     private void applyProfile() {
         preferences = profiles.settings();
+        RuntimeSettings.migrate(preferences);
         rememberTab();
         refreshSettings(!getWindow().getDecorView().isInTouchMode());
     }
@@ -1051,6 +1088,7 @@ public final class LibraryActivity extends Activity {
             for (String key : new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "touch_controls"}) {
                 graphics.putInt(key, effectiveChoice(game, key));
             }
+            graphics.putString("runtime_settings", runtimeSettings.serialize(preferences, game));
             launch.putExtra(NATIVE_GRAPHICS, graphics);
             String driver = driverUri(game);
             if (!driver.isEmpty()) {

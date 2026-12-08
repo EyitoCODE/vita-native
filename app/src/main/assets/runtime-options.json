@@ -1,0 +1,1226 @@
+{
+  "choices": {
+    "controller": {
+      "values": [
+        "none",
+        "south",
+        "east",
+        "west",
+        "north",
+        "start",
+        "back",
+        "dpad_up",
+        "dpad_down",
+        "dpad_left",
+        "dpad_right",
+        "left_stick",
+        "right_stick",
+        "left_shoulder",
+        "right_shoulder",
+        "left_trigger",
+        "right_trigger",
+        "guide"
+      ],
+      "labels": [
+        "Unbound",
+        "South (A / Cross)",
+        "East (B / Circle)",
+        "West (X / Square)",
+        "North (Y / Triangle)",
+        "Start",
+        "Select / Back",
+        "D-pad up",
+        "D-pad down",
+        "D-pad left",
+        "D-pad right",
+        "Left stick click",
+        "Right stick click",
+        "Left bumper",
+        "Right bumper",
+        "Left trigger",
+        "Right trigger",
+        "Guide"
+      ]
+    },
+    "keyboard": {
+      "values": [
+        "none",
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "J",
+        "K",
+        "L",
+        "M",
+        "N",
+        "O",
+        "P",
+        "Q",
+        "R",
+        "S",
+        "T",
+        "U",
+        "V",
+        "W",
+        "X",
+        "Y",
+        "Z",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "Up",
+        "Down",
+        "Left",
+        "Right",
+        "Return",
+        "Space",
+        "Escape",
+        "Tab",
+        "Backspace",
+        "Delete",
+        "Insert",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Left Shift",
+        "Right Shift",
+        "Left Ctrl",
+        "Right Ctrl",
+        "Left Alt",
+        "Right Alt",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F5",
+        "F6",
+        "F7",
+        "F8",
+        "F9",
+        "F10",
+        "F11",
+        "F12",
+        "F13",
+        "F14",
+        "F15",
+        "F16",
+        "F17",
+        "F18",
+        "F19",
+        "F20",
+        "F21",
+        "F22",
+        "F23",
+        "F24"
+      ],
+      "labels": [
+        "none",
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "J",
+        "K",
+        "L",
+        "M",
+        "N",
+        "O",
+        "P",
+        "Q",
+        "R",
+        "S",
+        "T",
+        "U",
+        "V",
+        "W",
+        "X",
+        "Y",
+        "Z",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "Up",
+        "Down",
+        "Left",
+        "Right",
+        "Return",
+        "Space",
+        "Escape",
+        "Tab",
+        "Backspace",
+        "Delete",
+        "Insert",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Left Shift",
+        "Right Shift",
+        "Left Ctrl",
+        "Right Ctrl",
+        "Left Alt",
+        "Right Alt",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F5",
+        "F6",
+        "F7",
+        "F8",
+        "F9",
+        "F10",
+        "F11",
+        "F12",
+        "F13",
+        "F14",
+        "F15",
+        "F16",
+        "F17",
+        "F18",
+        "F19",
+        "F20",
+        "F21",
+        "F22",
+        "F23",
+        "F24"
+      ]
+    }
+  },
+  "options": [
+    {
+      "key": "aspect",
+      "label": "Picture fit",
+      "section": "SCREENS",
+      "group": "Picture",
+      "values": [
+        "fit",
+        "stretch",
+        "fill"
+      ],
+      "labels": [
+        "Fit",
+        "Stretch",
+        "Fill"
+      ],
+      "requires": "",
+      "environment": "RECOMP_ASPECT"
+    },
+    {
+      "key": "aspect_ratio",
+      "label": "Widescreen view",
+      "section": "SCREENS",
+      "group": "Picture",
+      "values": [
+        "native",
+        "16:10",
+        "3:2",
+        "21:9",
+        "32:9",
+        "window"
+      ],
+      "labels": [
+        "Native",
+        "16:10",
+        "3:2",
+        "21:9",
+        "32:9",
+        "Window"
+      ],
+      "requires": "aspect",
+      "environment": "RECOMP_ASPECT_RATIO"
+    },
+    {
+      "key": "hud_layout",
+      "label": "HUD layout",
+      "section": "SCREENS",
+      "group": "Picture",
+      "values": [
+        "edges",
+        "16:9",
+        "stretch"
+      ],
+      "labels": [
+        "Screen edges",
+        "Centered 16:9",
+        "Stretch"
+      ],
+      "requires": "aspect"
+    },
+    {
+      "key": "fullscreen",
+      "label": "Fullscreen",
+      "section": "SCREENS",
+      "group": "Picture",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "present_mode",
+      "label": "Presentation",
+      "section": "GRAPHICS",
+      "group": "Performance",
+      "values": [
+        "vsync",
+        "mailbox",
+        "immediate"
+      ],
+      "labels": [
+        "VSync",
+        "Mailbox",
+        "Immediate"
+      ],
+      "requires": "",
+      "environment": "RECOMP_PRESENT_MODE"
+    },
+    {
+      "key": "anisotropy",
+      "label": "Texture filtering",
+      "section": "GRAPHICS",
+      "group": "Image",
+      "values": [
+        "1",
+        "2",
+        "4",
+        "8",
+        "16"
+      ],
+      "labels": [
+        "1×",
+        "2×",
+        "4×",
+        "8×",
+        "16×"
+      ],
+      "requires": "",
+      "environment": "RECOMP_ANISO"
+    },
+    {
+      "key": "shadow_filter",
+      "label": "Shadow filtering",
+      "section": "GRAPHICS",
+      "group": "Image",
+      "values": [
+        "0",
+        "1",
+        "2"
+      ],
+      "labels": [
+        "Game default samples",
+        "Soft",
+        "Softer"
+      ],
+      "requires": "",
+      "environment": "RECOMP_SHADOW_FILTER"
+    },
+    {
+      "key": "full_res_world",
+      "label": "Full-resolution world buffers",
+      "section": "GRAPHICS",
+      "group": "Advanced",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": "",
+      "environment": "RECOMP_TARGET_SCALE"
+    },
+    {
+      "key": "ssao",
+      "label": "Ambient occlusion",
+      "section": "GRAPHICS",
+      "group": "Advanced",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": "ssao",
+      "environment": "RECOMP_SSAO_ON"
+    },
+    {
+      "key": "ssao_strength",
+      "label": "Ambient occlusion strength",
+      "section": "GRAPHICS",
+      "group": "Advanced",
+      "min": 0,
+      "max": 2,
+      "default": 1,
+      "step": 0.05,
+      "requires": "ssao"
+    },
+    {
+      "key": "fsr",
+      "label": "FSR upscaling",
+      "section": "GRAPHICS",
+      "group": "Advanced",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": "fsr"
+    },
+    {
+      "key": "perf_log",
+      "label": "Record performance log",
+      "section": "GRAPHICS",
+      "group": "Performance",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "frame_rate",
+      "label": "Game frame rate",
+      "section": "CONSOLE",
+      "group": "Game",
+      "values": [
+        "30",
+        "60",
+        "120"
+      ],
+      "labels": [
+        "30 FPS",
+        "60 FPS (experimental)",
+        "120 FPS (experimental)"
+      ],
+      "requires": "frame_rate",
+      "environment": "RECOMP_FRAME_RATE"
+    },
+    {
+      "key": "game_lang",
+      "label": "Game language",
+      "section": "CONSOLE",
+      "group": "Game",
+      "values": [
+        "auto",
+        "en_us",
+        "en_gb",
+        "de",
+        "fr",
+        "es",
+        "it",
+        "nl",
+        "pt",
+        "pt_br",
+        "pl",
+        "fi",
+        "sv",
+        "da",
+        "no",
+        "tr",
+        "ru",
+        "ja",
+        "ko",
+        "zh_hans",
+        "zh_hant"
+      ],
+      "labels": [
+        "System",
+        "English (US)",
+        "English (UK)",
+        "German",
+        "French",
+        "Spanish",
+        "Italian",
+        "Dutch",
+        "Portuguese",
+        "Portuguese (Brazil)",
+        "Polish",
+        "Finnish",
+        "Swedish",
+        "Danish",
+        "Norwegian",
+        "Turkish",
+        "Russian",
+        "Japanese",
+        "Korean",
+        "Chinese (Simplified)",
+        "Chinese (Traditional)"
+      ],
+      "requires": "",
+      "environment": "RECOMP_GAME_LANG"
+    },
+    {
+      "key": "volume",
+      "label": "Game volume",
+      "section": "CONSOLE",
+      "group": "Audio",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "step": 0.05,
+      "requires": "",
+      "environment": "RECOMP_VOLUME"
+    },
+    {
+      "key": "audio_buffers",
+      "label": "Audio buffers",
+      "section": "CONSOLE",
+      "group": "Audio",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "labels": [
+        "1 (low latency)",
+        "2",
+        "3",
+        "4"
+      ],
+      "requires": "",
+      "environment": "RECOMP_AUDIO_QUEUE"
+    },
+    {
+      "key": "audio_sync_trim_ms",
+      "label": "Audio sync adjustment (ms)",
+      "section": "CONSOLE",
+      "group": "Audio",
+      "min": -100,
+      "max": 100,
+      "default": 0,
+      "step": 1,
+      "requires": ""
+    },
+    {
+      "key": "controller_layout",
+      "label": "Vita controller layout",
+      "section": "CONSOLE",
+      "group": "Game",
+      "values": [
+        "0",
+        "1",
+        "2"
+      ],
+      "labels": [
+        "Ask",
+        "Handheld",
+        "PS TV"
+      ],
+      "requires": "pstv"
+    },
+    {
+      "key": "fov",
+      "label": "Field of view",
+      "section": "CONSOLE",
+      "group": "Game",
+      "min": 0.75,
+      "max": 1.5,
+      "default": 1,
+      "step": 0.05,
+      "requires": "fov",
+      "environment": "RECOMP_FOV"
+    },
+    {
+      "key": "view_distance",
+      "label": "View distance",
+      "section": "CONSOLE",
+      "group": "Game",
+      "min": 1,
+      "max": 3,
+      "default": 1,
+      "step": 0.05,
+      "requires": "view_distance",
+      "environment": "RECOMP_VIEW_DISTANCE"
+    },
+    {
+      "key": "scenery_detail",
+      "label": "Scenery detail",
+      "section": "CONSOLE",
+      "group": "Game",
+      "min": 1,
+      "max": 8,
+      "default": 1,
+      "step": 0.05,
+      "requires": "scenery_detail"
+    },
+    {
+      "key": "character_detail",
+      "label": "Character detail",
+      "section": "CONSOLE",
+      "group": "Game",
+      "min": 1,
+      "max": 8,
+      "default": 1,
+      "step": 0.05,
+      "requires": "character_detail"
+    },
+    {
+      "key": "skip_mission_intros",
+      "label": "Skip mission introductions",
+      "section": "CONSOLE",
+      "group": "Game",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": "skip_mission_intros",
+      "environment": "RECOMP_SKIP_MISSION_INTROS"
+    },
+    {
+      "key": "online",
+      "label": "Online services",
+      "section": "CONSOLE",
+      "group": "Online",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": "online"
+    },
+    {
+      "key": "save_dialog",
+      "label": "Save dialog",
+      "section": "CONSOLE",
+      "group": "Game",
+      "values": [
+        "ask",
+        "auto"
+      ],
+      "labels": [
+        "Choose a save slot",
+        "Automatic"
+      ],
+      "requires": "",
+      "environment": "RECOMP_SAVE_DIALOG"
+    },
+    {
+      "key": "input_mode",
+      "label": "Input mode",
+      "section": "CONTROLS",
+      "group": "Game controls",
+      "values": [
+        "auto",
+        "pad",
+        "kbm"
+      ],
+      "labels": [
+        "Automatic",
+        "Controller",
+        "Keyboard and mouse"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "shoulder_buttons",
+      "label": "L/R shoulder buttons",
+      "section": "CONTROLS",
+      "group": "Game controls",
+      "values": [
+        "triggers",
+        "bumpers"
+      ],
+      "labels": [
+        "Triggers",
+        "Bumpers"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "touch_cursor_speed",
+      "label": "Touch cursor speed",
+      "section": "CONTROLS",
+      "group": "Touch",
+      "min": 0.25,
+      "max": 3,
+      "default": 1,
+      "step": 0.05,
+      "requires": ""
+    },
+    {
+      "key": "osb_size",
+      "label": "Touch button size",
+      "section": "CONTROLS",
+      "group": "Touch",
+      "min": 0.75,
+      "max": 1.5,
+      "default": 1,
+      "step": 0.05,
+      "requires": ""
+    },
+    {
+      "key": "stick_l_sens",
+      "label": "Left stick sensitivity",
+      "section": "CONTROLS",
+      "group": "Sticks",
+      "min": 0.5,
+      "max": 2,
+      "default": 1,
+      "step": 0.01,
+      "requires": ""
+    },
+    {
+      "key": "stick_r_sens",
+      "label": "Right stick sensitivity",
+      "section": "CONTROLS",
+      "group": "Sticks",
+      "min": 0.5,
+      "max": 2,
+      "default": 1,
+      "step": 0.01,
+      "requires": ""
+    },
+    {
+      "key": "stick_l_dead",
+      "label": "Left stick dead zone",
+      "section": "CONTROLS",
+      "group": "Sticks",
+      "min": 0,
+      "max": 0.3,
+      "default": 0,
+      "step": 0.01,
+      "requires": ""
+    },
+    {
+      "key": "stick_r_dead",
+      "label": "Right stick dead zone",
+      "section": "CONTROLS",
+      "group": "Sticks",
+      "min": 0,
+      "max": 0.3,
+      "default": 0,
+      "step": 0.01,
+      "requires": ""
+    },
+    {
+      "key": "gyro",
+      "label": "Gyroscope",
+      "section": "CONTROLS",
+      "group": "Motion",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "gyro_pose",
+      "label": "Controller pose",
+      "section": "CONTROLS",
+      "group": "Motion",
+      "values": [
+        "upright",
+        "flat"
+      ],
+      "labels": [
+        "Upright",
+        "Flat"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "gyro_sens",
+      "label": "Gyroscope sensitivity",
+      "section": "CONTROLS",
+      "group": "Motion",
+      "min": 0.25,
+      "max": 3,
+      "default": 1,
+      "step": 0.05,
+      "requires": ""
+    },
+    {
+      "key": "camera",
+      "label": "Vita camera source",
+      "section": "CONTROLS",
+      "group": "Motion",
+      "values": [
+        "light",
+        "webcam",
+        "dark"
+      ],
+      "labels": [
+        "Simulated lamp",
+        "Device camera",
+        "Dark frame"
+      ],
+      "requires": "",
+      "environment": "RECOMP_CAMERA"
+    },
+    {
+      "key": "mouse_look",
+      "label": "Mouse look",
+      "section": "CONTROLS",
+      "group": "Mouse",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "raw_look",
+      "label": "Direct mouse aim",
+      "section": "CONTROLS",
+      "group": "Mouse",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "mouse_sens",
+      "label": "Mouse sensitivity",
+      "section": "CONTROLS",
+      "group": "Mouse",
+      "min": 0.1,
+      "max": 5,
+      "default": 1,
+      "step": 0.05,
+      "requires": ""
+    },
+    {
+      "key": "mouse_invert",
+      "label": "Invert mouse Y",
+      "section": "CONTROLS",
+      "group": "Mouse",
+      "values": [
+        "0",
+        "1"
+      ],
+      "labels": [
+        "Off",
+        "On"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "pad_bind_cross",
+      "label": "Cross",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_circle",
+      "label": "Circle",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_square",
+      "label": "Square",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_triangle",
+      "label": "Triangle",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_start",
+      "label": "Start",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_select",
+      "label": "Select",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_up",
+      "label": "D-pad up",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_down",
+      "label": "D-pad down",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_left",
+      "label": "D-pad left",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_right",
+      "label": "D-pad right",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_l3",
+      "label": "L3",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_r3",
+      "label": "R3",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_l",
+      "label": "L",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_r",
+      "label": "R",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_l2",
+      "label": "L2 / Front touch cursor",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_r2",
+      "label": "R2 / Rear touch cursor",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "pad_bind_ps",
+      "label": "PS button",
+      "section": "CONTROLS",
+      "group": "Button mapping",
+      "requires": "",
+      "choices": "controller"
+    },
+    {
+      "key": "bind_move_up",
+      "label": "Left stick up",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_move_down",
+      "label": "Left stick down",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_move_left",
+      "label": "Left stick left",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_move_right",
+      "label": "Left stick right",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_look_up",
+      "label": "Right stick up",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_look_down",
+      "label": "Right stick down",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_look_left",
+      "label": "Right stick left",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_look_right",
+      "label": "Right stick right",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_up",
+      "label": "D-pad up",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_down",
+      "label": "D-pad down",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_left",
+      "label": "D-pad left",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_right",
+      "label": "D-pad right",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_cross",
+      "label": "Cross",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_circle",
+      "label": "Circle",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_square",
+      "label": "Square",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_triangle",
+      "label": "Triangle",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_l",
+      "label": "L",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_r",
+      "label": "R",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_start",
+      "label": "Start",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_select",
+      "label": "Select",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_ps",
+      "label": "PS",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_l2",
+      "label": "L2",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_r2",
+      "label": "R2",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_l3",
+      "label": "L3",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "bind_r3",
+      "label": "R3",
+      "section": "CONTROLS",
+      "group": "Keyboard",
+      "requires": "",
+      "choices": "keyboard"
+    },
+    {
+      "key": "menu_lang",
+      "label": "In-game menu language",
+      "section": "HELP",
+      "group": "Language",
+      "values": [
+        "auto",
+        "en",
+        "de"
+      ],
+      "labels": [
+        "System",
+        "English",
+        "German"
+      ],
+      "requires": ""
+    },
+    {
+      "key": "sharpen",
+      "label": "Sharpening strength",
+      "section": "GRAPHICS",
+      "group": "Image",
+      "min": 0,
+      "max": 1,
+      "default": 0.35,
+      "step": 0.01,
+      "requires": "",
+      "environment": "RECOMP_SHARPEN"
+    }
+  ]
+}

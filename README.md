@@ -148,3 +148,29 @@ The gameplay continues while the Android sidebar is open.
 The launcher, prompts, sidebar, and native settings editor share the Vita Native
 teal palette. The runtime integration script applies the theme when preparing an
 exporter. Android's file picker follows the device's system theme.
+
+### Runtime settings in the app
+
+The runtime options are available as profile defaults and per-game overrides.
+Console groups game timing, game language, audio and title-specific options.
+Graphics groups image quality, performance, drivers and advanced rendering.
+Controls includes input mode, touch visibility and size, stick sensitivity and
+dead zones, gyro, controller mapping, keyboard mapping and mouse settings.
+Screens includes picture fit, fullscreen, widescreen and HUD placement.
+The in-game menu language is under Help.
+
+Changes take effect on the next launch through Vita Native. The native build
+reads validated startup overrides without rewriting its settings file.
+Choosing Native build default uses the runtime's own configuration. A per-game
+option can also follow the active profile's global default.
+
+The export advertises title-specific capabilities and allowed frame rates.
+Vita Native filters those per-game choices accordingly. Hardware-dependent
+options such as gyro and camera require the corresponding device support.
+Live actions such as recentering motion, taking a screenshot and current-frame
+performance statistics are available in the in-game editor.
+
+The shared option definitions are in
+`app/src/main/assets/runtime-options.json`. The runtime integration script
+also installs `tools/transfer_runtime_settings.py`, which connects them to the
+native settings loader. Older native builds need re-exporting for these options.

@@ -55,7 +55,7 @@ def build(jdk, platform, tools):
         unsigned = tmp / "unsigned.apk"
         compiled = tmp / "resources.zip"
         run(aapt, "compile", "--dir", APP / "res", "-o", compiled)
-        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-o", unsigned, compiled)
+        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-A", APP / "assets", "-o", unsigned, compiled)
         sources = sorted((APP / "java").rglob("*.java"))
         run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
             "-d", classes, *sources)

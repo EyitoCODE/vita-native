@@ -189,6 +189,8 @@ def main():
         print("Vita Native runtime integration already installed.")
         subprocess.run([sys.executable, str(Path(__file__).with_name("theme_runtime.py")),
                         str(args.exporter)], check=True)
+        subprocess.run([sys.executable, str(Path(__file__).with_name("transfer_runtime_settings.py")),
+                        str(args.exporter)], check=True)
         return
     s = replace_once(s, "        startActivity(game);", '''        if (getIntent().hasExtra("dev.vitanative.graphics.v1")) {
             game.removeExtra(DriverStore.EXTRA_DRIVER);
@@ -217,6 +219,8 @@ def main():
     pipeline.write_text(p)
     print("Integrated Vita Native runtime controls, drivers, and sidebar.")
     subprocess.run([sys.executable, str(Path(__file__).with_name("theme_runtime.py")),
+                    str(args.exporter)], check=True)
+    subprocess.run([sys.executable, str(Path(__file__).with_name("transfer_runtime_settings.py")),
                     str(args.exporter)], check=True)
 
 
