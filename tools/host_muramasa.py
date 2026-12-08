@@ -114,11 +114,17 @@ def stage_java(exporter, sdl, staging):
                    '        File data = ext != null ? ext : getFilesDir();',
                    f'        File data = new File(getFilesDir(), "games/{TITLE}");\n'
                    '        File files = new File(data, "nativ");')
-    # The hosted task sits above the library. Finishing the game returns to the previous task.
+    # A game restored from the launcher or frontend may have no library task underneath it.
     java = replace(java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");
                             if (library != null) startActivity(library);
-''', '')
+''', '''                            android.content.Intent library = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                                    .setClassName(getPackageName(), "dev.vitanative.library.LibraryActivity")
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                            | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                            | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                            startActivity(library);
+''')
     activity.write_text(java, encoding='utf-8')
 
     sdl_java = staging / 'sdl-java'
