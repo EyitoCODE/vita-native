@@ -81,7 +81,7 @@ Builds shows installation status and links to the PC build instructions.
 | App | Startup page and a link to Android's app settings. |
 | Help | Build instructions, shortcut instructions, and GitHub issues. |
 | Developer | Copy device, app version, and installed build diagnostics. |
-| About | App version, project links, and credits. |
+| About | App version, credits, and planned features. |
 
 Press and hold a game tile in Library, or select **Game settings** on the entry,
 to open that game's settings. A game can
@@ -140,7 +140,7 @@ Muramasa launcher informed the game settings entry point and Android file picker
 
 Document reused source and its applicable license and notices before incorporating it. User game files, firmware, keys, saves, and generated game builds stay local.
 
-Other Settings sections use grouped mini-tabs: Console (Runtime, Game), Graphics (Image, Performance, Driver), Controls (Navigation, Game controls), Screens (Displays, Android), Users (Profiles, Vita3K), App (Startup, Android), Help (Guides, Support), Developer (Diagnostics, Runtime), and About (Overview, Credits).
+Other Settings sections use grouped mini-tabs: Console (Runtime, Game), Graphics (Image, Performance, Driver), Controls (Navigation, Game controls), Screens (Displays, Android), Users (Profiles, Vita3K), App (Startup, Android), Help (Guides, Support), Developer (Diagnostics, Runtime), and About (Overview, Credits, Future updates).
 
 ### Integrated game controls
 

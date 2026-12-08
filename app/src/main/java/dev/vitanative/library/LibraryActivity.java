@@ -496,7 +496,7 @@ public final class LibraryActivity extends Activity {
             case APP -> new String[]{"Startup", "Android"};
             case HELP -> new String[]{"Guides", "Support", "Language"};
             case DEVELOPER -> new String[]{"Diagnostics", "Runtime"};
-            case ABOUT -> new String[]{"Overview", "Credits"};
+            case ABOUT -> new String[]{"Overview", "Credits", "Future updates"};
             default -> throw new IllegalStateException();
         };
         String[] groups = java.util.Arrays.copyOf(sections, sections.length + 1);
@@ -712,11 +712,14 @@ public final class LibraryActivity extends Activity {
                     heading(page, "Vita Native " + version(), 23, TEXT);
                     heading(page, "Your Vita game library and native Android build settings.", 15, SUBTLE);
                     action(page, "GitHub project", false, () -> openWeb(PROJECT));
-                } else {
+                } else if (settingsPage == 1) {
                     action(page, "Project Nativ", false, () -> openWeb("https://github.com/TheLostPantheon/nativ"));
                     action(page, "nativ-SP", false, () -> openWeb("https://github.com/Luufen/nativ-SP"));
                     action(page, "Peanuts Native · interface inspiration", false, () -> openWeb("https://github.com/igawa6/peanuts-native"));
                     action(page, "Vita3K", false, () -> openWeb("https://github.com/Vita3K/Vita3K"));
+                } else {
+                    heading(page, "Profile trophies", 23, TEXT);
+                    heading(page, "A long-term plan to view trophies on your profile and compare them with other players.", 15, SUBTLE);
                 }
             }
         }
