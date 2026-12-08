@@ -20,6 +20,7 @@ final class LibraryPlaytime {
     static Map<Game, Long> recent(Context context) {
         Map<String, Game> packages = new HashMap<>();
         for (Game game : Game.SUPPORTED) packages.put(game.nativePackage(), game);
+        packages.put(context.getPackageName(), Game.find("PCSE00240"));
         Map<Game, Long> totals = new HashMap<>();
         Map<Game, Long> sessions = new HashMap<>();
         long now = System.currentTimeMillis();

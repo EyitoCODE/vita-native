@@ -3,10 +3,13 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+
+import host_muramasa
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +22,7 @@ def run(*arguments):
     subprocess.run([str(argument) for argument in arguments], check=True, cwd=ROOT)
 
 
-def build(jdk, platform, tools):
+def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None):
     suffix = ".exe" if os.name == "nt" else ""
     java = jdk / "bin" / ("java" + suffix)
     javac = jdk / "bin" / ("javac" + suffix)
@@ -49,14 +52,23 @@ def build(jdk, platform, tools):
         ET.register_namespace("android", ANDROID_NS)
         manifest = ET.parse(APP / "AndroidManifest.xml")
         manifest.getroot().set("package", "dev.vitanative.library")
+        sources = sorted((APP / "java").rglob("*.java"))
+        assets = APP / "assets"
+        native = None
+        if muramasa:
+            assets, native, features = host_muramasa.stage_export(muramasa, aapt, tmp)
+            hosted_sources, schema = host_muramasa.stage_java(exporter, sdl, tmp)
+            sources.extend(hosted_sources)
+            shutil.copytree(APP / "assets", assets, dirs_exist_ok=True)
+            shutil.copyfile(schema, assets / "nativ/runtime-options.json")
+            host_muramasa.add_activities(manifest.getroot(), features)
         min_sdk = manifest.find("uses-sdk").attrib[f"{{{ANDROID_NS}}}minSdkVersion"]
         manifest_path = tmp / "AndroidManifest.xml"
         manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
         unsigned = tmp / "unsigned.apk"
         compiled = tmp / "resources.zip"
         run(aapt, "compile", "--dir", APP / "res", "-o", compiled)
-        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-A", APP / "assets", "-o", unsigned, compiled)
-        sources = sorted((APP / "java").rglob("*.java"))
+        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-A", assets, "-o", unsigned, compiled)
         run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
             "-d", classes, *sources)
         run(java, "-cp", d8, "com.android.tools.r8.D8", "--lib", android,
@@ -64,13 +76,16 @@ def build(jdk, platform, tools):
         with zipfile.ZipFile(unsigned, "a") as archive:
             for item in sorted(dex.glob("classes*.dex")):
                 archive.write(item, item.name, compress_type=zipfile.ZIP_DEFLATED)
+            if native:
+                for item in sorted(native.glob("*.so")):
+                    archive.write(item, f"lib/arm64-v8a/{item.name}", compress_type=zipfile.ZIP_STORED)
         aligned = tmp / "aligned.apk"
-        run(zipalign, "4", unsigned, aligned)
+        run(zipalign, "-P", "16", "4", unsigned, aligned)
         signed = tmp / "launcher.apk"
         run(java, "-jar", signer, "sign", "--ks", key, "--ks-pass", "pass:android",
             "--key-pass", "pass:android", "--out", signed, aligned)
         run(java, "-jar", signer, "verify", signed)
-        output = BUILD / "vita-native-debug.apk"
+        output = BUILD / ("vita-native-muramasa-debug.apk" if muramasa else "vita-native-debug.apk")
         signed.replace(output)
         return output
 
@@ -80,5 +95,12 @@ if __name__ == "__main__":
     parser.add_argument("--jdk", type=Path, required=True)
     parser.add_argument("--platform", type=Path, required=True)
     parser.add_argument("--build-tools", type=Path, required=True)
+    parser.add_argument("--muramasa", type=Path, help="Private integrated Project Nativ APK export")
+    parser.add_argument("--exporter", type=Path, help="Matching nativ-SP source checkout")
+    parser.add_argument("--sdl", type=Path, help="SDL3-3.4.16 source archive used for the export")
     args = parser.parse_args()
-    print(build(args.jdk.resolve(), args.platform.resolve(), args.build_tools.resolve()))
+    if any((args.muramasa, args.exporter, args.sdl)) and not all((args.muramasa, args.exporter, args.sdl)):
+        parser.error("--muramasa, --exporter and --sdl must be provided together")
+    inputs = (args.muramasa, args.exporter, args.sdl)
+    print(build(args.jdk.resolve(), args.platform.resolve(), args.build_tools.resolve(),
+                *(path.resolve() if path else None for path in inputs)))

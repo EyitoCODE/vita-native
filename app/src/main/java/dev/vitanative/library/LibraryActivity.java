@@ -428,7 +428,15 @@ public final class LibraryActivity extends Activity {
     private void buildStatus(LinearLayout page) {
         heading(page, selected.name(), 25, TEXT);
         buildState = heading(page, "", 15, SUBTLE);
-        heading(page, "Build and install your native APK on the PC using Project Nativ.", 15, SUBTLE);
+        if (hostedSetup(selected) != null) {
+            heading(page, "On first launch, choose the data ZIP from the matching Project Nativ export.", 15, SUBTLE);
+            if (getPackageManager().getLaunchIntentForPackage(selected.nativePackage()) != null) {
+                Game game = selected;
+                action(page, "Open standalone build", false, () -> launchBuild(game, true, false, true));
+            }
+        } else {
+            heading(page, "Build and install your native APK on the PC using Project Nativ.", 15, SUBTLE);
+        }
         buildPlay = action(page, "Open installed build", true, () -> play(selected));
         action(page, "View build guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
     }
@@ -438,9 +446,10 @@ public final class LibraryActivity extends Activity {
         heading(page, "Shortcut exports go to the folder you choose. Native game data stays with the installed game.", 15, SUBTLE);
         action(page, "Export " + selected.name() + " .psvita", true, this::pickExport);
         if (installed(selected)) {
-            action(page, "Manage installed game storage", false, () -> openSystem(
+            String label = hostedSetup(selected) != null ? "Manage Vita Native storage" : "Manage installed game storage";
+            action(page, label, false, () -> openSystem(
                     new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:" + selected.nativePackage()))));
+                            Uri.parse("package:" + buildPackage(selected)))));
         }
     }
 
@@ -615,7 +624,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private boolean supportsRuntimeOption(Game game, String option) {
-        Intent intent = getPackageManager().getLaunchIntentForPackage(game.nativePackage());
+        Intent intent = buildIntent(game);
         if (intent == null || intent.getComponent() == null) return false;
         try {
             Bundle meta = getPackageManager().getActivityInfo(intent.getComponent(), PackageManager.GET_META_DATA).metaData;
@@ -637,7 +646,7 @@ public final class LibraryActivity extends Activity {
                     heading(page, target.name(), 23, TEXT);
                     heading(page, target.titleId() + " · " + gameStatus(target), 15, SUBTLE);
                     if (installed(target)) action(page, "Installed game details", false, () -> openSystem(
-                            new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + target.nativePackage()))));
+                            new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + buildPackage(target)))));
                 }
             }
             case GRAPHICS -> buildGraphicsSettings(page, game);
@@ -686,7 +695,7 @@ public final class LibraryActivity extends Activity {
             case DEVELOPER -> {
                 if (settingsPage == 1) {
                     heading(page, target.titleId() + " · " + gameStatus(target), 19, TEXT);
-                    heading(page, supportsGraphics(getPackageManager().getLaunchIntentForPackage(target.nativePackage()))
+                    heading(page, supportsGraphics(buildIntent(target))
                             ? "Vita Native graphics integration available" : "Graphics integration unavailable for this build", 15, SUBTLE);
                     break;
                 }
@@ -787,7 +796,7 @@ public final class LibraryActivity extends Activity {
         }
         if (settingsPage == 3) return;
         Game target = game == null ? selected : game;
-        Intent launch = getPackageManager().getLaunchIntentForPackage(target.nativePackage());
+        Intent launch = buildIntent(target);
         heading(page, supportsGraphics(launch)
                 ? "Changes apply the next time you start the game from Vita Native."
                 : "These settings require a compatible native build to take effect.", 15, SUBTLE);
@@ -892,7 +901,7 @@ public final class LibraryActivity extends Activity {
         return "Vita Native " + version() + "\n" + Build.MANUFACTURER + " " + Build.MODEL
                 + "\nAndroid " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
                 + "\nABIs: " + String.join(", ", Build.SUPPORTED_ABIS)
-                + "\n" + game.titleId() + " / " + game.nativePackage()
+                + "\n" + game.titleId() + " / " + buildPackage(game)
                 + (installed(game) ? " installed" : " missing");
     }
 
@@ -1130,7 +1139,8 @@ public final class LibraryActivity extends Activity {
         if (active == Tab.LIBRARY && title != null) updateSelection(selected);
         if (active == Tab.BUILDS) {
             boolean installed = installed(selected);
-            buildState.setText(installed ? "Native Android package installed" : "Native Android package needed");
+            buildState.setText(hostedSetup(selected) != null ? "Hosted in Vita Native"
+                    : installed ? "Native Android package installed" : "Native Android package needed");
             buildPlay.setEnabled(installed);
         }
         if (active == Tab.STORAGE) {
@@ -1182,10 +1192,44 @@ public final class LibraryActivity extends Activity {
     }
 
     private boolean installed(Game game) {
-        return getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null;
+        return buildIntent(game) != null;
+    }
+
+    private Intent hostedSetup(Game game) {
+        if (!"PCSE00240".equals(game.titleId())) return null;
+        Intent setup = new Intent().setClassName(getPackageName(), "org.projectnativ.app.SetupActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getPackageManager().getActivityInfo(setup.getComponent(), 0);
+            return setup;
+        } catch (PackageManager.NameNotFoundException missing) {
+            return null;
+        }
+    }
+
+    private Intent buildIntent(Game game) {
+        Intent hosted = hostedSetup(game);
+        return hosted == null ? getPackageManager().getLaunchIntentForPackage(game.nativePackage()) : hosted;
+    }
+
+    private String buildPackage(Game game) {
+        return hostedSetup(game) == null ? game.nativePackage() : getPackageName();
+    }
+
+    private boolean resumeHostedGame() {
+        for (ActivityManager.AppTask task : getSystemService(ActivityManager.class).getAppTasks()) {
+            ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+            if (info != null && info.topActivity != null && getPackageName().equals(info.topActivity.getPackageName())
+                    && "org.projectnativ.app.NativActivity".equals(info.topActivity.getClassName())) {
+                task.moveToFront();
+                return true;
+            }
+        }
+        return false;
     }
 
     private String gameStatus(Game game) {
+        if (hostedSetup(game) != null) return "Hosted by Vita Native";
         if (installed(game)) return "Ready to play";
         return Game.find(game.titleId()) == null ? "Not supported yet" : "Needs a build";
     }
@@ -1252,11 +1296,12 @@ public final class LibraryActivity extends Activity {
     }
 
     private void launchBuild(Game game, boolean applyGraphics) {
-        launchBuild(game, applyGraphics, false);
+        launchBuild(game, applyGraphics, false, false);
     }
 
-    private void launchBuild(Game game, boolean applyGraphics, boolean systemDriver) {
-        Intent launch = getPackageManager().getLaunchIntentForPackage(game.nativePackage());
+    private void launchBuild(Game game, boolean applyGraphics, boolean systemDriver, boolean standalone) {
+        Intent hosted = standalone ? null : hostedSetup(game);
+        Intent launch = hosted == null ? getPackageManager().getLaunchIntentForPackage(game.nativePackage()) : hosted;
         if (launch == null) {
             launchError("Install the native Android build for " + game.name() + " first.");
             return;
@@ -1278,7 +1323,7 @@ public final class LibraryActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle("GPU driver unavailable")
                             .setMessage("Reconnect the storage containing the driver ZIP, or start with the system driver.")
                             .setNegativeButton("Cancel", null)
-                            .setPositiveButton("Use system driver", (dialog, which) -> launchBuild(game, applyGraphics, true)).show();
+                            .setPositiveButton("Use system driver", (dialog, which) -> launchBuild(game, applyGraphics, true, standalone)).show();
                     return;
                 }
                 graphics.putString("driver_uri", driver);
@@ -1288,6 +1333,7 @@ public final class LibraryActivity extends Activity {
             }
         }
         try {
+            if (hosted != null && resumeHostedGame()) return;
             if (effectiveChoice(game, "game_display") == 1) {
                 ActivityManager manager = getSystemService(ActivityManager.class);
                 for (Display display : secondaryDisplays()) {

@@ -10,6 +10,9 @@
         <item name="android:colorButtonNormal">#1B3033</item>
         <item name="android:alertDialogTheme">@style/VitaNativeDialog</item>
     </style>
+    <style name="VitaNativeFullscreen" parent="VitaNative">
+        <item name="android:windowFullscreen">true</item>
+    </style>
     <style name="VitaNativeDialog" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#7AC1AB</item>

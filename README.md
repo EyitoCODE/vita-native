@@ -1,6 +1,6 @@
 # Vita Native
 
-Vita Native is an Android library prototype for supported PS Vita games. The first app opens an existing native Android package for Muramasa Rebirth US (`PCSE00240`, version 1.00), and creates Android and frontend shortcuts. Its private RP6 build has verified physical and touch controls, music, repeated save/load, and a 30 FPS gameplay baseline. Preparing and installing native packages still uses Project Nativ on the PC.
+Vita Native is an Android library prototype for supported PS Vita games. Muramasa Rebirth US (`PCSE00240`, version 1.00) can open through a standalone Project Nativ package or a private hosted build of Vita Native. Android and frontend shortcuts use the same title ID for both. The standalone RP6 build has verified physical and touch controls, music, repeated save/load, and a 30 FPS gameplay baseline.
 
 ## Build and use the app
 
@@ -8,12 +8,34 @@ Build `app` in Android Studio with JDK 17 and Android SDK Platform 35, or use
 `python tools/build_debug.py --jdk <jdk> --platform <sdk-platform> --build-tools <build-tools>`.
 The standalone tool writes `build/vita-native-debug.apk`. Install on Android 13 or later alongside your own Project Nativ build of Muramasa. The Play button opens that package's setup screen, where you can start the game.
 
-## First milestone
+### Private hosted Muramasa build
 
-1. Use the existing Project Nativ PC-assisted ARM64 build. Give each library entry a title ID, build status, and installed target. Keep saves associated with the title.
-2. After a successful install, offer **Pin Android shortcut**, **Export .psvita shortcut**, or both. Keep those actions available from the game's detail screen.
-3. Test both shortcuts against the same installed native build on the RP6. Confirm that ES-DE groups the file under **PlayStation Vita** and uses the Vita Native launch command. If a build is missing, open its library entry with a clear install or rebuild action.
-4. Add a second supported title before expanding to on-device builds.
+The hosted build installs under `dev.vitanative.library` with the same local launcher signing key. Play, Android pinned shortcuts and ES-DE resolve `PCSE00240` to the hosted build. If the legacy package is still installed, **Builds → Open standalone build** opens the legacy copy and its saves.
+
+Prepare a private US 1.00 export with `tools/integrate_runtime.py` and Project Nativ's `export-apk PCSE00240 … --abi arm64 --data apart`. Use the matching nativ-SP source and SDL3 3.4.16 source archive from its Android toolchain. The prototype was developed against nativ-SP `93bf3631a779ec239e2b83d6b92bc3b54a9053b6`.
+
+```text
+python tools/build_debug.py --jdk <jdk> --platform <sdk-platform> --build-tools <build-tools> --muramasa <private-export.apk> --exporter <nativ-SP-source> --sdl <SDL3-3.4.16.tar.gz>
+adb install -r build/vita-native-muramasa-debug.apk
+```
+
+For an existing standalone save, exit gameplay, install the hosted APK, and run the copy before first Play. Pick a new local backup directory under `build/` or another private location. The tool copies `fs/savedata0` and `settings.ini` when present, keeps the original on the RP6, and refuses to overwrite an existing hosted title directory. Keep the standalone package until you have loaded the copied save. This copies Project Nativ saves. PS Vita and Vita3K save compatibility still require validation.
+
+```text
+python tools/migrate_muramasa.py --backup build/muramasa-rp6-backup
+```
+
+Open Muramasa and use the system document picker to choose the matching Project Nativ data ZIP. The hosted setup checks the export's data ID, imports `app0`, and keeps runtime state under `files/games/PCSE00240`. Keep the existing Vita Native installation and signing key to retain launcher profiles, settings and GPU driver links through the update.
+
+The builder packages the export's ARM64 `.so` files and launch images at build time. SDL and Project Nativ run in Vita Native's `:game` process so exiting gameplay tears down the native and Vulkan process state. The build reuses the runtime's setup, driver import, option validation and in-game sidebar. It stages the exporter sources and carries forward the export's license notices. Keep the compiled APK and game data private.
+
+The current export links the title and runtime into `libmain.so` and uses fixed SDL/JNI names. A second hosted title needs its own validated compatibility profile, title-scoped data/assets and an explicit native entry point or library naming strategy. The library's discovered PKGs and game folders are inventory. They do not establish compatibility. Use the physical PS Vita as a reference for save/load, input, audio, frame pacing and rendering on the same region and game version.
+
+## Compatibility milestones
+
+1. Verify hosted Muramasa's first setup, save migration, sidebar, controller, drivers and both shortcut types on the RP6. Confirm that ES-DE groups the file under **PlayStation Vita** and uses the Vita Native launch command.
+2. Compare the same game version on an original PS Vita and the RP6.
+3. Validate a second title before generalizing the hosted module format or expanding to on-device builds.
 
 ## Shortcuts
 
@@ -23,11 +45,12 @@ The standalone tool writes `build/vita-native-debug.apk`. Install on Android 13 
 [Android pinned shortcuts](https://developer.android.com/reference/android/content/pm/ShortcutManager.html) · [ES-DE PlayStation Vita setup](https://docs.es-de.org/userguide/)
 
 For ES-DE on Android, add this command to the `psvita` system in your custom
-`es_systems.xml`, alongside any existing Vita3K commands. Choose **Vita Native
-(Standalone)** as the alternate emulator for Muramasa.
+`es_systems.xml`, alongside any existing Vita3K commands. Choose **Vita Native**
+as the alternate emulator for Muramasa. An existing **Vita Native (Standalone)**
+entry with the same command also opens the hosted build when present.
 
 ```xml
-<command label="Vita Native (Standalone)">%ANDROIDAPP%=dev.vitanative.library/dev.vitanative.library.LibraryActivity %ACTION%=dev.vitanative.library.PLAY %EXTRA_title_id%=%INJECT%=%ROM%</command>
+<command label="Vita Native">%ANDROIDAPP%=dev.vitanative.library/dev.vitanative.library.LibraryActivity %ACTION%=dev.vitanative.library.PLAY %EXTRA_title_id%=%INJECT%=%ROM%</command>
 ```
 
 The direct Android launch entry point can also be tested with:
