@@ -48,6 +48,36 @@ static void build_ui(void) {
     path.write_text(source, encoding="utf-8")
 
 
+def apply_compact_quick_menu(path):
+    source = path.read_text(encoding="utf-8")
+    if "ui::show_row_explanations = !quick;" in source:
+        return
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Unsupported native menu layout: {old.strip()}")
+        source = source.replace(old, new)
+
+    replace('ui::heading(ui_tr(g_tab_ids[g_section]), em * 1.25f);\n'
+            '\tui::muted_wrapped(ui_tr(g_tab_blurb_ids[g_section]));',
+            'if (!quick) {\n'
+            '\t\tui::heading(ui_tr(g_tab_ids[g_section]), em * 1.25f);\n'
+            '\t\tui::muted_wrapped(ui_tr(g_tab_blurb_ids[g_section]));\n\t}')
+    replace('pages[g_section]();', 'ui::show_row_explanations = !quick;\n'
+            '\tpages[g_section]();\n\tui::show_row_explanations = true;')
+    replace('note_s("aspect_ratio"));',
+            'ui::show_row_explanations || window_aspect_supported() ? note_s("aspect_ratio")\n'
+            '\t\t: ui_tr("game.cheat_unsupported"));')
+    replace('if (note) {   /* (what the touch cursor', 'if (note && ui::show_row_explanations) {   /* (what the touch cursor')
+    for hint in ("help.bar_hint", "help.bug_hint"):
+        replace(f'ui::muted_wrapped(ui_tr("{hint}"));',
+                f'if (ui::show_row_explanations) ui::muted_wrapped(ui_tr("{hint}"));')
+    replace('ImGui::TextWrapped("%s", ui_tr("help.about.body"));',
+            'if (ui::show_row_explanations) ImGui::TextWrapped("%s", ui_tr("help.about.body"));')
+    path.write_text(source, encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
@@ -67,10 +97,17 @@ def main():
     next_widget = source.index("\ninline ", tabs + 1)
     tab_layout = source[tabs:next_widget].replace("ImGui::CalcTextSize(labels[i])",
                                                  "ImGui::CalcTextSize(labels[i], nullptr, true)")
-    theme.write_text(source[:tabs] + tab_layout + source[next_widget:])
+    source = source[:tabs] + tab_layout + source[next_widget:]
+    if "inline bool show_row_explanations" not in source:
+        source = source.replace("inline bool two_pane = false;",
+                                "inline bool two_pane = false;\ninline bool show_row_explanations = true;")
+        source = source.replace("if (explanation && *explanation)",
+                                "if (show_row_explanations && explanation && *explanation)")
+    theme.write_text(source)
     overlay = root / "runtime/ui/overlay.cpp"
     if overlay.is_file():  # The hosted Java staging pass uses the already-compiled native module.
         apply_quick_menu(overlay)
+        apply_compact_quick_menu(overlay)
     android = root / "runtime/platform/android"
     resources = Path(__file__).resolve().parents[1] / "app/src/main/res"
     shutil.copytree(resources, android / "vitanative-res", dirs_exist_ok=True)
