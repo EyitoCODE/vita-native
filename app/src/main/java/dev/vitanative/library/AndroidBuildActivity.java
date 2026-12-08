@@ -2,6 +2,7 @@ package dev.vitanative.library;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -112,6 +113,8 @@ public final class AndroidBuildActivity extends Activity {
         text(firmwareCard, "Include decrypted libc.suprx.elf, libfios2.suprx.elf, libgxm_es4.suprx.elf, and libgpu_es4.suprx.elf.",
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
         firmwareButton = button(firmwareCard, "Choose firmware ZIP", false, () -> pick(FIRMWARE));
+        Button downloadFirmware = button(firmwareCard, "Download official firmware", false, this::openFirmwarePage);
+        ((LinearLayout.LayoutParams) downloadFirmware.getLayoutParams()).topMargin = dp(8);
 
         LinearLayout buildCard = card(page);
         text(buildCard, "Step 3 · Build native module", 16, FG, true);
@@ -170,6 +173,29 @@ public final class AndroidBuildActivity extends Activity {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
                         new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"}), request);
+    }
+
+    private void openFirmwarePage() {
+        String url = FirmwareLinks.officialPage(getResources().getConfiguration().getLocales().get(0));
+        String message = "Open PlayStation Support to download the official PS Vita system software. "
+                + "Prepare the decrypted firmware ZIP from that download, then return to Choose firmware ZIP.";
+        new AlertDialog.Builder(this)
+                .setTitle("Download official firmware")
+                .setMessage(message)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Open PlayStation Support", (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                .addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (ActivityNotFoundException | SecurityException unavailable) {
+                        new AlertDialog.Builder(this).setTitle("Browser unavailable").setMessage(url)
+                                .setPositiveButton("Copy link", (copy, choice) ->
+                                        getSystemService(android.content.ClipboardManager.class)
+                                                .setPrimaryClip(ClipData.newPlainText("PlayStation firmware", url)))
+                                .setNegativeButton("Close", null).show();
+                    }
+                })
+                .show();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

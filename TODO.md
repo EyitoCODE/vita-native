@@ -9,11 +9,12 @@
 ## Next Up (Continue on Windows PC)
 
 ### 1. Vita3K-style Official Sony Firmware Prompt & Download Link
-- [ ] In `AndroidBuildActivity.java` (Step 2 · Firmware ZIP) — and/or in Main Settings — add a **"Download official firmware"** prompt/button that opens Sony's official PS Vita system software page using the same locale URL pattern as **Vita3K** (`android/app/src/main/java/org/vita3k/emulator/data/FirmwareLinks.kt`):
+- [x] **Build → Firmware ZIP → Download official firmware** opens Sony's official PS Vita system software page using the device locale and Vita3K's URL pattern:
   - `https://www.playstation.com/<locale>/support/hardware/psvita/system-software/` (e.g. `https://www.playstation.com/en-us/support/hardware/psvita/system-software/`).
 - [ ] (Optional) Support selecting `PSVUPDAT.PUP` / `PSP2UPDAT.PUP` directly in `AndroidBuildActivity` and extracting/decrypting `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`, and `libgpu_es4.suprx.elf` on-device so users don't have to pre-build `firmware.zip` on a PC.
 
 ### 2. Test On-Device Gravity Rush (`PCSF00024`) Build on RP6
+- The local nativ-SP checkout has a `PCSF00024` pack. The Android packaging script still stages the Muramasa runtime and metadata, so a Gravity Rush-specific package and a matching dump are needed for the device test.
 - [ ] Generate `firmware.zip` from Sony's `PSVUPDAT.PUP` (3.74) using `nativ-SP`:
   ```sh
   python3 pipeline/vitarecomp.py firmware /path/to/PSVUPDAT.PUP
@@ -40,4 +41,4 @@
 - [ ] Support a multi-game **build queue** and optional charging/battery threshold toggle in **Settings → Library → Builds**.
 
 ### 7. Windows PC Keystore Note
-- [ ] The current APK on the RP6 was signed with the Mac's `build/debug.keystore` (gitignored). If installing from Windows with a different `debug.keystore`, either uninstall `dev.vitanative.library` first or use the same keystore.
+- [ ] Use the Mac's `build/debug.keystore` (gitignored) for an in-place update. The RP6's installed signing certificate differs from the Windows debug certificate. Use a separate test package when building with the Windows key so the existing install and saves stay intact.
