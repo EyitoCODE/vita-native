@@ -131,10 +131,12 @@ PREPARE_DRIVER = r'''
             String id = null;
             try {
                 android.content.SharedPreferences cache = getSharedPreferences("vita-native-drivers", MODE_PRIVATE);
-                DriverStore.Driver driver = drivers.find(cache.getString(uri, null));
+                String revision = options.getString("driver_revision", "");
+                String cacheKey = revision.isEmpty() ? uri : uri + "#" + revision;
+                DriverStore.Driver driver = drivers.find(cache.getString(cacheKey, null));
                 if (driver == null) {
                     driver = drivers.install(Uri.parse(uri));
-                    cache.edit().putString(uri, driver.id).apply();
+                    cache.edit().putString(cacheKey, driver.id).apply();
                 }
                 id = driver.id;
             } catch (Exception | LinkageError error) {
@@ -180,6 +182,9 @@ def main():
                         '    <queries><package android:name="dev.vitanative.library" /></queries>\n'
                         '    <uses-permission android:name="android.permission.VIBRATE" />')
     if "private void vitaNativeStart()" in s:
+        start_driver = s.index("    private void vitaNativeStart()")
+        end_driver = s.index("    private void play()", start_driver)
+        s = s[:start_driver] + PREPARE_DRIVER + "\n" + s[end_driver:]
         s = s.replace("                ready();\n                getIntent()",
                       "                ready();\n                playButton.setEnabled(true);\n                getIntent()")
         setup.write_text(s)

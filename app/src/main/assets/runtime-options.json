@@ -230,7 +230,6 @@
         "Fill"
       ],
       "requires": "",
-      "environment": "RECOMP_ASPECT",
       "default": "fit"
     },
     {
@@ -255,7 +254,7 @@
         "Window"
       ],
       "requires": "aspect",
-      "environment": "RECOMP_ASPECT_RATIO",
+      "environment": "RECOMP_ASPECT",
       "default": "native"
     },
     {
@@ -275,22 +274,6 @@
       ],
       "requires": "aspect",
       "default": "edges"
-    },
-    {
-      "key": "fullscreen",
-      "label": "Fullscreen",
-      "section": "SCREENS",
-      "group": "Picture",
-      "values": [
-        "0",
-        "1"
-      ],
-      "labels": [
-        "Off",
-        "On"
-      ],
-      "requires": "",
-      "default": "1"
     },
     {
       "key": "present_mode",

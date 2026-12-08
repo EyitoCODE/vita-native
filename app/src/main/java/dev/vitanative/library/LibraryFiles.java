@@ -84,6 +84,11 @@ final class LibraryFiles {
 
     void addImport(Uri uri) { register("imports", uri, false); }
 
+    boolean usesUri(String uri) {
+        if (entries("imports").contains(uri)) return true;
+        return folders().stream().anyMatch(folder -> folder.uri().toString().equals(uri));
+    }
+
     Uri primary(Kind kind) {
         List<String> values = entries(kind.name());
         return values.isEmpty() ? null : Uri.parse(values.get(0));
@@ -101,7 +106,7 @@ final class LibraryFiles {
         for (Folder folder : folders()) {
             if (folder.kind() == Kind.FRONTEND) continue;
             try {
-                scanFolder(folder.kind(), treeDocument(folder.uri()), 2, found);
+                unavailable += scanFolder(folder.kind(), treeDocument(folder.uri()), 2, found);
             } catch (IOException | RuntimeException error) {
                 unavailable++;
             }
@@ -124,7 +129,9 @@ final class LibraryFiles {
         found.putIfAbsent(identity(item.uri()), item);
     }
 
-    private void scanFolder(Kind kind, Uri folder, int depth, Map<String, Item> found) throws IOException {
+    private int scanFolder(Kind kind, Uri folder, int depth, Map<String, Item> found) throws IOException {
+        if (protectedPath(folder)) return 0;
+        int unavailable = 0;
         List<Child> children = children(folder);
         if (kind == Kind.GAME) {
             for (Child child : children) {
@@ -134,14 +141,18 @@ final class LibraryFiles {
                 } catch (IOException ignored) {
                     // Ignore incomplete dumps discovered during a scan.
                 }
-                return;
+                return 0;
             }
         }
         for (Child child : children) {
             String name = child.name().toLowerCase(Locale.ROOT);
             if (child.directory()) {
                 if (depth > 0 && !name.equals("savedata") && !name.equals("android") && !name.startsWith(".")) {
-                    scanFolder(kind, child.uri(), depth - 1, found);
+                    try {
+                        unavailable += scanFolder(kind, child.uri(), depth - 1, found);
+                    } catch (IOException | RuntimeException error) {
+                        unavailable++;
+                    }
                 }
             } else if (kind == Kind.BUILD && name.endsWith(".apk")) {
                 add(found, new Item(child.uri(), child.name(), "", child.size(), false));
@@ -153,6 +164,7 @@ final class LibraryFiles {
                 }
             }
         }
+        return unavailable;
     }
 
     Item inspect(Uri chosen) throws IOException {
@@ -210,10 +222,11 @@ final class LibraryFiles {
             int key = keys + keyOffset;
             if (!new String(bytes, key, field.length() + 1, StandardCharsets.US_ASCII).equals(field + "\0")) continue;
             int relative = sfo.getInt(entry + 12);
-            if (relative >= 0 && relative <= bytes.length - values - 9 && sfo.getInt(entry + 4) >= 9) {
+            int length = sfo.getInt(entry + 4);
+            if (relative >= 0 && relative <= bytes.length - values
+                    && length > 0 && length <= bytes.length - values - relative) {
                 int start = values + relative;
                 int end = start;
-                int length = Math.min(sfo.getInt(entry + 4), bytes.length - start);
                 while (end < start + length && bytes[end] != 0) end++;
                 return new String(bytes, start, end - start, StandardCharsets.UTF_8);
             }
@@ -222,13 +235,17 @@ final class LibraryFiles {
     }
 
     record Entry(Game game, android.graphics.drawable.Drawable artwork) {}
+    record Catalog(List<Entry> entries, int unavailable) {}
 
-    List<Entry> entries() {
+    Catalog catalog() {
+        Scan scan = scan();
         Map<String, Entry> games = new LinkedHashMap<>();
+        Map<String, Integer> scores = new HashMap<>();
         for (Game game : Game.SUPPORTED) games.put(game.titleId(), new Entry(game, null));
-        for (Item item : scan().items()) {
+        for (Item item : scan.items()) {
             if (item.titleId().isEmpty()) continue;
             String name = item.name();
+            String version = "";
             android.graphics.drawable.Drawable artwork = null;
             if (item.directory()) {
                 try {
@@ -237,13 +254,27 @@ final class LibraryFiles {
                         for (Child child : children(folder.uri())) {
                             if (child.name().equalsIgnoreCase("param.sfo")) {
                                 try (InputStream input = input(child.uri())) {
-                                    String title = readSfoString(readPrefix(input, 128 * 1024), "TITLE");
-                                    if (!title.isEmpty()) name = title.replace('\n', ' ');
+                                    byte[] sfo = readPrefix(input, 128 * 1024);
+                                    String title = readSfoString(sfo, "TITLE")
+                                            .replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
+                                    if (!title.isEmpty()) name = title;
+                                    version = readSfoString(sfo, "APP_VER");
                                 }
                             } else if (child.name().equalsIgnoreCase("icon0.png")) {
                                 try (InputStream input = input(child.uri())) {
-                                    android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(input);
-                                    if (bitmap != null) artwork = new android.graphics.drawable.BitmapDrawable(bitmap);
+                                    android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                                    bounds.inJustDecodeBounds = true;
+                                    android.graphics.BitmapFactory.decodeStream(input, null, bounds);
+                                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                                        bounds.inJustDecodeBounds = false;
+                                        bounds.inSampleSize = 1;
+                                        while (bounds.outWidth / bounds.inSampleSize > 256
+                                                || bounds.outHeight / bounds.inSampleSize > 256) bounds.inSampleSize *= 2;
+                                        try (InputStream pixels = input(child.uri())) {
+                                            android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(pixels, null, bounds);
+                                            if (bitmap != null) artwork = new android.graphics.drawable.BitmapDrawable(bitmap);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -253,10 +284,17 @@ final class LibraryFiles {
                 }
             }
             Game supported = Game.find(item.titleId());
-            if (supported != null) name = supported.name();
-            games.put(item.titleId(), new Entry(new Game(item.titleId(), name, ""), artwork));
+            if (supported != null) {
+                name = supported.name();
+                if (version.isEmpty()) version = supported.version();
+            }
+            int score = (item.directory() ? 4 : 0) + (artwork != null ? 2 : 0) + (!name.equals(item.titleId()) ? 1 : 0);
+            if (score > scores.getOrDefault(item.titleId(), -1)) {
+                games.put(item.titleId(), new Entry(new Game(item.titleId(), name, version), artwork));
+                scores.put(item.titleId(), score);
+            }
         }
-        return new ArrayList<>(games.values());
+        return new Catalog(new ArrayList<>(games.values()), scan.inaccessible());
     }
 
     private List<Child> children(Uri directory) throws IOException {
@@ -336,17 +374,30 @@ final class LibraryFiles {
         }
     }
 
+    private static boolean protectedPath(Uri uri) {
+        String path = DocumentsContract.getDocumentId(uri).toLowerCase(Locale.ROOT).replace(':', '/');
+        for (String segment : path.split("/")) {
+            if (segment.equals("savedata") || segment.equals("save") || segment.equals("saves")) return true;
+        }
+        return false;
+    }
+
+    private static boolean managedFile(Item item) {
+        String name = item.name().toLowerCase(Locale.ROOT);
+        return !item.directory() && (name.endsWith(".pkg") || name.endsWith(".apk")) && !protectedPath(item.uri());
+    }
+
     // Only consider byte-identical PKGs or APKs, and never offer a directory or save to delete.
     List<Duplicate> duplicates(List<Item> items) throws IOException {
         Set<Long> seen = new HashSet<>();
         Set<Long> repeated = new HashSet<>();
         for (Item item : items) {
-            if (!item.directory() && item.size() > 0 && !seen.add(item.size())) repeated.add(item.size());
+            if (managedFile(item) && item.size() > 0 && !seen.add(item.size())) repeated.add(item.size());
         }
         Map<String, Item> originals = new HashMap<>();
         List<Duplicate> matches = new ArrayList<>();
         for (Item item : items) {
-            if (item.directory() || !repeated.contains(item.size())) continue;
+            if (!managedFile(item) || !repeated.contains(item.size())) continue;
             String extension = item.name().toLowerCase(Locale.ROOT);
             String key = extension.substring(extension.lastIndexOf('.')) + fingerprint(item.uri());
             Item original = originals.putIfAbsent(key, item);
@@ -356,6 +407,10 @@ final class LibraryFiles {
     }
 
     void deleteDuplicate(Duplicate match) throws IOException {
+        if (!managedFile(match.keep()) || !managedFile(match.copy())
+                || identity(match.keep().uri()).equals(identity(match.copy().uri())) || !writable(match.copy())) {
+            throw new IOException("These files are not eligible for duplicate removal.");
+        }
         if (!fingerprint(match.keep().uri()).equals(fingerprint(match.copy().uri()))) {
             throw new IOException("The copies have changed. Run the duplicate check again.");
         }
@@ -363,6 +418,9 @@ final class LibraryFiles {
     }
 
     boolean move(Item item, Uri destination) throws IOException {
+        if (!managedFile(item) || !writable(item) || protectedPath(treeDocument(destination))) {
+            throw new IOException("Choose a writable PKG or APK outside save folders.");
+        }
         Uri folder = treeDocument(destination);
         for (Child child : children(folder)) {
             if (child.name().equalsIgnoreCase(item.name())) {
@@ -371,6 +429,7 @@ final class LibraryFiles {
         }
         Uri copy = DocumentsContract.createDocument(resolver, folder, "application/octet-stream", item.name());
         if (copy == null) throw new IOException("The destination could not create the file.");
+        if (identity(copy).equals(identity(item.uri()))) throw new IOException("Choose a different destination.");
         boolean verified = false;
         String checksum;
         try {

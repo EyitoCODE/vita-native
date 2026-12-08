@@ -102,6 +102,9 @@ public final class LibraryActivity extends Activity {
     private RuntimeSettings runtimeSettings;
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
+    private boolean scanning;
+    private boolean scanAgain;
+    private int unavailableLocations;
     private Game selected = Game.SUPPORTED.get(0);
     private Game exporting;
     private Game editingGame;
@@ -124,7 +127,7 @@ public final class LibraryActivity extends Activity {
         profiles = new UserProfiles(this);
         preferences = profiles.settings();
         RuntimeSettings.migrate(preferences);
-        librarySettings = new LibrarySettings(this, state, () -> showPage(false), value -> status.setText(value));
+        librarySettings = new LibrarySettings(this, state, () -> showPage(false), this::refreshLibrary, value -> status.setText(value));
         if (effectiveChoice(null, STARTUP) == 1) {
             active = Tab.valueOf(preferences.getString("last_tab", Tab.LIBRARY.name()));
         }
@@ -134,10 +137,10 @@ public final class LibraryActivity extends Activity {
             if (savedTab != null) active = Tab.valueOf(savedTab);
             section = Section.valueOf(state.getString("section", Section.LIBRARY.name()));
             settingsPage = state.getInt("settings_page");
-            Game restored = Game.find(state.getString("selected"));
+            Game restored = Game.restore(state.getString("selected"), state.getString("selected_name"), state.getString("selected_version"));
             if (restored != null) selected = restored;
-            exporting = Game.find(state.getString("exporting"));
-            editingGame = Game.find(state.getString("editing_game"));
+            exporting = Game.restore(state.getString("exporting"), state.getString("export_name"), state.getString("export_version"));
+            editingGame = Game.restore(state.getString("editing_game"), state.getString("editing_name"), state.getString("editing_version"));
             gameSettingsFromLibrary = state.getBoolean("game_settings_from_library");
             folderScope = state.getString("folder_scope");
             driverScope = state.getString("driver_scope");
@@ -146,16 +149,35 @@ public final class LibraryActivity extends Activity {
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         showPage(false);
-        new Thread(() -> {
-            List<LibraryFiles.Entry> discovered = new LibraryFiles(this).entries();
-            runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                libraryEntries = discovered;
-                if (active == Tab.LIBRARY) showPage(false);
-            });
-        }, "vita-library-scan").start();
         if (pendingVita3kUser != null) addProfile(pendingVita3kUser);
         handleLaunch(getIntent());
+    }
+
+    private void refreshLibrary() {
+        if (scanning) {
+            scanAgain = true;
+            return;
+        }
+        scanning = true;
+        new Thread(() -> {
+            LibraryFiles.Catalog discovered = new LibraryFiles(this).catalog();
+            runOnUiThread(() -> {
+                scanning = false;
+                if (isDestroyed() || isFinishing()) return;
+                libraryEntries = discovered.entries();
+                unavailableLocations = discovered.unavailable();
+                if (active == Tab.LIBRARY) {
+                    Object focused = getCurrentFocus() == null ? null : getCurrentFocus().getTag();
+                    showPage(false);
+                    View target = focused == null ? null : getWindow().getDecorView().findViewWithTag(focused);
+                    if (target != null) target.requestFocusFromTouch();
+                }
+                if (scanAgain) {
+                    scanAgain = false;
+                    refreshLibrary();
+                }
+            });
+        }, "vita-library-scan").start();
     }
 
     @Override protected void onResume() {
@@ -163,6 +185,7 @@ public final class LibraryActivity extends Activity {
         if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
                 && librarySettings.showingPlaytime()) showPage(false);
         else refreshPage();
+        refreshLibrary();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -173,12 +196,22 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("selected", selected.titleId());
+        state.putString("selected_name", selected.name());
+        state.putString("selected_version", selected.version());
         state.putString("tab", active.name());
         state.putInt("filter", filter);
         state.putString("section", section.name());
         state.putInt("settings_page", settingsPage);
-        if (exporting != null) state.putString("exporting", exporting.titleId());
-        if (editingGame != null) state.putString("editing_game", editingGame.titleId());
+        if (exporting != null) {
+            state.putString("exporting", exporting.titleId());
+            state.putString("export_name", exporting.name());
+            state.putString("export_version", exporting.version());
+        }
+        if (editingGame != null) {
+            state.putString("editing_game", editingGame.titleId());
+            state.putString("editing_name", editingGame.name());
+            state.putString("editing_version", editingGame.version());
+        }
         state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
         if (folderScope != null) state.putString("folder_scope", folderScope);
         if (driverScope != null) state.putString("driver_scope", driverScope);
@@ -213,6 +246,7 @@ public final class LibraryActivity extends Activity {
             for (int i = 0; i < FILTERS.length; i++) {
                 int index = i;
                 Button item = button(FILTERS[i], i == filter);
+                item.setTag("filter." + i);
                 item.setSelected(i == filter);
                 if (i == filter) selectedTab = item;
                 item.setOnClickListener(view -> selectFilter(index, !view.isInTouchMode()));
@@ -250,6 +284,7 @@ public final class LibraryActivity extends Activity {
         back.setTextSize(27);
         back.setPadding(0, 0, 0, 0);
         back.setContentDescription("Back");
+        back.setTag("back");
         back.setOnClickListener(view -> onBackPressed());
         LinearLayout.LayoutParams backSlot = new LinearLayout.LayoutParams(dp(48), dp(48));
         backSlot.rightMargin = dp(12);
@@ -265,6 +300,7 @@ public final class LibraryActivity extends Activity {
         settings.setTextSize(27);
         settings.setPadding(0, 0, 0, 0);
         settings.setContentDescription("Settings");
+        settings.setTag("settings");
         settings.setOnClickListener(view -> switchTab(Tab.SETTINGS, false));
         toolbar.addView(settings, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
@@ -318,6 +354,9 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrary(LinearLayout page) {
+        if (unavailableLocations > 0) {
+            heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or check Settings → Library → Folders.", 15, SUBTLE);
+        }
         List<LibraryFiles.Entry> visible = libraryEntries.stream()
                 .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
         if (visible.isEmpty()) {
@@ -334,8 +373,13 @@ public final class LibraryActivity extends Activity {
         for (LibraryFiles.Entry entry : libraryEntries) {
             Game game = entry.game();
             if (!matchesFilter(game)) continue;
-            Button card = button(game.name() + "\n" + gameStatus(game), true);
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            Button card = button(game.name(), true);
+            card.setMaxLines(2);
+            card.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.setContentDescription(game.name() + ", select game");
+            card.setTag("game." + game.titleId());
             card.setTextSize(20);
             if (entry.artwork() != null) {
                 Drawable artwork = entry.artwork();
@@ -358,9 +402,14 @@ public final class LibraryActivity extends Activity {
                 openGameSettings();
                 return true;
             });
+            tile.setOnClickListener(view -> card.performClick());
+            tile.setOnLongClickListener(view -> card.performLongClick());
+            tile.setFocusable(false);
             LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(210), dp(210));
             position.rightMargin = dp(10);
-            cards.addView(card, position);
+            tile.addView(card, new LinearLayout.LayoutParams(-1, 0, 1));
+            heading(tile, gameStatus(game), 14, SUBTLE).setGravity(Gravity.CENTER);
+            cards.addView(tile, position);
         }
 
         title = heading(page, "", 27, TEXT);
@@ -490,7 +539,15 @@ public final class LibraryActivity extends Activity {
             String requirement = option.optString("requires");
             if (game != null && !requirement.isEmpty() && !supportsRuntimeOption(game, requirement)) continue;
             String label = option.optString("label") + "  ·  " + RuntimeSettings.label(preferences, game, option);
-            action(page, label, false, () -> RuntimeSettings.edit(this, preferences, game, option, () -> showPage(false)));
+            String tag = "runtime." + option.optString("key");
+            action(page, label, false, () -> {
+                boolean controller = !getWindow().getDecorView().isInTouchMode();
+                RuntimeSettings.edit(this, preferences, game, option, () -> {
+                    showPage(false);
+                    View target = getWindow().getDecorView().findViewWithTag(tag);
+                    if (controller && target != null) target.requestFocusFromTouch();
+                });
+            }).setTag(tag);
         }
     }
 
@@ -596,7 +653,10 @@ public final class LibraryActivity extends Activity {
                 }
             }
             case SCREENS -> {
-                if (settingsPage == 2) break;
+                if (settingsPage == 2) {
+                    heading(page, "Games start fullscreen on Android.", 15, SUBTLE);
+                    break;
+                }
                 if (settingsPage == 1) {
                     action(page, "Android display settings", false, () -> openSystem(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
                     break;
@@ -745,6 +805,17 @@ public final class LibraryActivity extends Activity {
         return preferences.getString(key(game, "driver_uri"), preferences.getString("driver_uri", ""));
     }
 
+    private Uri driverPickerFolder() {
+        android.os.storage.StorageManager manager = getSystemService(android.os.storage.StorageManager.class);
+        for (android.os.storage.StorageVolume volume : manager.getStorageVolumes()) {
+            if (volume.isRemovable() && volume.getUuid() != null
+                    && android.os.Environment.MEDIA_MOUNTED.equals(volume.getState())) {
+                return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", volume.getUuid() + ":Download");
+            }
+        }
+        return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download");
+    }
+
     private void driverSettings(LinearLayout page, Game game) {
         String uri = driverUri(game);
         GpuDrivers drivers = new GpuDrivers(this);
@@ -771,8 +842,7 @@ public final class LibraryActivity extends Activity {
             Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/zip")
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    .putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(
-                            "content://com.android.externalstorage.documents/document/1214-13D1%3ADownload"))
+                    .putExtra(DocumentsContract.EXTRA_INITIAL_URI, driverPickerFolder())
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try { startActivityForResult(picker, IMPORT_DRIVER); }
             catch (ActivityNotFoundException error) { status.setText("No Android file picker is available."); }
@@ -862,7 +932,8 @@ public final class LibraryActivity extends Activity {
                 .setPositiveButton("Remove profile", (dialog, which) -> {
                     profiles.remove(profile);
                     String folder = profile.vita3kFolder();
-                    if (folder != null && profiles.all().stream().noneMatch(other -> folder.equals(other.vita3kFolder()))) {
+                    if (folder != null && !new LibraryFiles(this).usesUri(folder)
+                            && profiles.all().stream().noneMatch(other -> folder.equals(other.vita3kFolder()))) {
                         Uri uri = Uri.parse(folder);
                         if (hasReadAccess(uri)) {
                             try {
@@ -1000,6 +1071,7 @@ public final class LibraryActivity extends Activity {
         String current = options[effective] + (effective == defaultIndex ? " (default)" : "");
         if (override && !preferences.contains(preference)) current = "Global default (" + current + ")";
         action(page, label + "  ·  " + current, false, () -> {
+            boolean controller = !getWindow().getDecorView().isInTouchMode();
             java.util.ArrayList<String> choices = new java.util.ArrayList<>();
             if (override) choices.add("Use global default");
             for (int i = first; i < options.length; i++) {
@@ -1014,9 +1086,11 @@ public final class LibraryActivity extends Activity {
                         else preferences.edit().putInt(preference, index - (override ? 1 : 0) + first).apply();
                         rememberTab();
                         dialog.dismiss();
-                        refreshSettings(!getWindow().getDecorView().isInTouchMode());
+                        refreshSettings(false);
+                        View target = getWindow().getDecorView().findViewWithTag("preference." + preference);
+                        if (controller && target != null) target.requestFocusFromTouch();
                     }).setNegativeButton("Cancel", null).show();
-        });
+        }).setTag("preference." + preference);
     }
 
     private String exportFolder(Game game) {
@@ -1102,7 +1176,7 @@ public final class LibraryActivity extends Activity {
         selected = game;
         boolean installed = installed(game);
         title.setText(game.name());
-        details.setText(game.titleId() + "  ·  " + game.version() + "  ·  "
+        details.setText(game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()) + "  ·  "
                 + gameStatus(game));
         playButton.setEnabled(installed);
     }
@@ -1123,21 +1197,26 @@ public final class LibraryActivity extends Activity {
             card.setCompoundDrawablesRelative(icon, null, null, null);
             card.setCompoundDrawablePadding(dp(10));
         } catch (PackageManager.NameNotFoundException ignored) {
-            // The native build is optional in the library.
+            Drawable placeholder = getDrawable(android.R.drawable.ic_menu_gallery);
+            placeholder.setBounds(0, 0, dp(80), dp(80));
+            card.setCompoundDrawables(null, placeholder, null, null);
         }
     }
 
     private void handleLaunch(Intent intent) {
         if (intent == null || !PLAY.equals(intent.getAction())) return;
-        Game requested = Game.find(intent.getStringExtra(TITLE_ID));
+        String id = intent.getStringExtra(TITLE_ID);
+        Game requested = Game.restore(id, null, null);
         setIntent(new Intent(Intent.ACTION_MAIN));
-        if (requested == null) {
-            status.setText("Vita Native does not support that title ID.");
+        if (requested == null || Game.find(id) == null && !installed(requested)) {
+            launchError("This shortcut has no supported native build installed.");
             return;
         }
         selected = requested;
-        switchTab(Tab.LIBRARY, false);
-        updateSelection(requested);
+        filter = 0;
+        active = Tab.LIBRARY;
+        editingGame = null;
+        showPage(false);
         play(requested);
     }
 
@@ -1155,6 +1234,12 @@ public final class LibraryActivity extends Activity {
         launchBuild(game, true);
     }
 
+    private void launchError(String message) {
+        status.setText(message);
+        new AlertDialog.Builder(this).setTitle("Game unavailable").setMessage(message)
+                .setPositiveButton("OK", null).show();
+    }
+
     private boolean supportsGraphics(Intent launch) {
         if (launch == null || launch.getComponent() == null) return false;
         try {
@@ -1167,22 +1252,37 @@ public final class LibraryActivity extends Activity {
     }
 
     private void launchBuild(Game game, boolean applyGraphics) {
+        launchBuild(game, applyGraphics, false);
+    }
+
+    private void launchBuild(Game game, boolean applyGraphics, boolean systemDriver) {
         Intent launch = getPackageManager().getLaunchIntentForPackage(game.nativePackage());
         if (launch == null) {
-            status.setText("Install the native Android build for " + game.name() + " first.");
+            launchError("Install the native Android build for " + game.name() + " first.");
             return;
         }
         if (applyGraphics && supportsGraphics(launch)) {
             Bundle graphics = new Bundle();
             for (String key : new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "touch_controls"}) {
-                graphics.putInt(key, effectiveChoice(game, key));
+                int value = effectiveChoice(game, key);
+                graphics.putInt(key, value == 0 ? defaultChoice(key) : value);
             }
             graphics.putString("runtime_settings", runtimeSettings.serialize(preferences, game));
             launch.putExtra(NATIVE_GRAPHICS, graphics);
-            String driver = driverUri(game);
+            String driver = systemDriver ? "" : driverUri(game);
             if (!driver.isEmpty()) {
                 Uri uri = Uri.parse(driver);
+                try (android.content.res.AssetFileDescriptor file = getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                    if (file == null) throw new IOException("Driver is unavailable");
+                } catch (IOException | SecurityException error) {
+                    new AlertDialog.Builder(this).setTitle("GPU driver unavailable")
+                            .setMessage("Reconnect the storage containing the driver ZIP, or start with the system driver.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Use system driver", (dialog, which) -> launchBuild(game, applyGraphics, true)).show();
+                    return;
+                }
                 graphics.putString("driver_uri", driver);
+                graphics.putString("driver_revision", new GpuDrivers(this).revision(driver));
                 launch.setClipData(ClipData.newRawUri("GPU driver", uri));
                 launch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             }
@@ -1203,7 +1303,7 @@ public final class LibraryActivity extends Activity {
             }
             startActivity(launch);
         } catch (ActivityNotFoundException | SecurityException error) {
-            status.setText("Could not open the installed native build.");
+            launchError("Could not open the installed native build.");
         }
     }
 
@@ -1338,6 +1438,7 @@ public final class LibraryActivity extends Activity {
 
     private Button action(LinearLayout parent, String label, boolean primary, Runnable handler) {
         Button button = button(label, primary);
+        button.setTag("action." + label);
         button.setOnClickListener(view -> handler.run());
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(
                 parent.getOrientation() == LinearLayout.VERTICAL ? -1 : -2, dp(54));

@@ -20,4 +20,11 @@ record Game(String titleId, String name, String version) {
         }
         return null;
     }
+
+    static Game restore(String titleId, String name, String version) {
+        if (titleId == null || !titleId.matches("PCS[A-I][0-9]{5}")) return null;
+        Game supported = find(titleId);
+        if (supported != null) return supported;
+        return new Game(titleId, name == null || name.isBlank() ? titleId : name, version == null ? "" : version);
+    }
 }

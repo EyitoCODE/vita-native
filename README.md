@@ -156,12 +156,13 @@ Console groups game timing, game language, audio and title-specific options.
 Graphics groups image quality, performance, drivers and advanced rendering.
 Controls includes input mode, touch visibility and size, stick sensitivity and
 dead zones, gyro, controller mapping, keyboard mapping and mouse settings.
-Screens includes picture fit, fullscreen, widescreen and HUD placement.
+Screens includes picture fit, widescreen and HUD placement. Android games start
+fullscreen automatically.
 The in-game menu language is under Help.
 
 Changes take effect on the next launch through Vita Native. The native build
 reads validated startup overrides without rewriting its settings file.
-Leaving a setting unmodified uses the runtime's own configuration. A per-game
+Unmodified settings use the standard values displayed in Vita Native. A per-game
 option can also follow the active profile's global default.
 
 The app marks the actual standard choice with **(default)**, such as
@@ -173,6 +174,13 @@ reset and a global full reset also restore the shared build scheduling preferenc
 From game settings, reset applies only to that game's overrides.
 Both actions ask for confirmation. Profiles, source folder registrations,
 imported driver entries and game files are managed separately from these resets.
+
+Library metadata refreshes when returning to the app and reports inaccessible
+locations. Duplicate game sources share one tile, with extracted metadata and
+artwork preferred over a PKG filename. Missing artwork uses a placeholder.
+Cleanup and moves accept PKGs or APKs outside save directories, with confirmation
+and content verification before source removal. If a selected driver ZIP is
+unavailable, Play offers the system driver for that launch.
 
 The export advertises title-specific capabilities and allowed frame rates.
 Vita Native filters those per-game choices accordingly. Hardware-dependent

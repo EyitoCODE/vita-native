@@ -16,7 +16,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 final class GpuDrivers {
-    record Driver(String uri, String label) {}
+    record Driver(String uri, String label, String revision) {}
     private final Context context;
     private final SharedPreferences store;
 
@@ -27,7 +27,9 @@ final class GpuDrivers {
 
     List<Driver> all() {
         List<Driver> result = new ArrayList<>();
-        for (String uri : store.getAll().keySet()) result.add(new Driver(uri, store.getString(uri, uri)));
+        for (String uri : store.getAll().keySet()) {
+            if (!uri.startsWith("revision.")) result.add(new Driver(uri, store.getString(uri, uri), revision(uri)));
+        }
         result.sort(Comparator.comparing(Driver::label, String.CASE_INSENSITIVE_ORDER));
         return result;
     }
@@ -36,14 +38,25 @@ final class GpuDrivers {
         return uri.isEmpty() ? "System GPU driver (default)" : store.getString(uri, "Previously selected custom driver");
     }
 
+    String revision(String uri) { return store.getString("revision." + uri, ""); }
+
     Driver inspect(Uri uri) throws Exception {
         InputStream source = context.getContentResolver().openInputStream(uri);
         if (source == null) throw new IOException("The driver ZIP could not be opened.");
-        try (ZipInputStream zip = new ZipInputStream(source)) {
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        try (ZipInputStream zip = new ZipInputStream(new java.security.DigestInputStream(source, digest))) {
             long total = 0;
+            JSONObject json = null;
+            java.util.Map<String, byte[]> libraries = new java.util.HashMap<>();
+            java.util.Set<String> names = new java.util.HashSet<>();
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
+                String path = entry.getName();
+                if (!names.add(path) || names.size() > 1024 || path.startsWith("/")
+                        || path.contains("../") || path.contains("\\")) throw new IOException("Invalid driver archive.");
                 ByteArrayOutputStream metadata = new ByteArrayOutputStream();
-                boolean meta = entry.getName().equals("meta.json");
+                ByteArrayOutputStream header = new ByteArrayOutputStream();
+                boolean libraryEntry = path.matches("[A-Za-z0-9_][A-Za-z0-9_.+-]{0,126}\\.so(\\.[0-9]+)*");
+                boolean meta = path.equals("meta.json");
                 byte[] buffer = new byte[8192];
                 for (int count; (count = zip.read(buffer)) != -1;) {
                     total += count;
@@ -52,26 +65,34 @@ final class GpuDrivers {
                         if (metadata.size() + count > 64 * 1024) throw new IOException("Driver metadata is too large.");
                         metadata.write(buffer, 0, count);
                     }
+                    if (libraryEntry && header.size() < 20) header.write(buffer, 0, Math.min(count, 20 - header.size()));
                 }
-                if (!meta) continue;
-                JSONObject json = new JSONObject(new String(metadata.toByteArray(), StandardCharsets.UTF_8));
-                String name = json.getString("name").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
-                String version = json.optString("driverVersion").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
-                String library = json.getString("libraryName");
-                if (name.isEmpty() || name.length() > 180 || version.length() > 180
-                        || !library.matches("[A-Za-z0-9_][A-Za-z0-9_.+-]{0,126}\\.so(\\.[0-9]+)*")) {
-                    throw new IOException("Invalid driver metadata.");
-                }
-                if (json.optInt("minApi", 0) > Build.VERSION.SDK_INT) {
-                    throw new IOException("This driver needs a newer Android version.");
-                }
-                return new Driver(uri.toString(), version.isEmpty() ? name : name + " (" + version + ")");
+                if (meta) json = new JSONObject(new String(metadata.toByteArray(), StandardCharsets.UTF_8));
+                if (libraryEntry) libraries.put(path, header.toByteArray());
             }
+            if (json == null) throw new IOException("Choose a driver ZIP containing meta.json.");
+            String name = json.getString("name").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
+            String version = json.optString("driverVersion").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
+            String library = json.getString("libraryName");
+            if (name.isEmpty() || name.length() > 180 || version.length() > 180
+                    || !library.matches("[A-Za-z0-9_][A-Za-z0-9_.+-]{0,126}\\.so(\\.[0-9]+)*")) {
+                throw new IOException("Invalid driver metadata.");
+            }
+            if (json.optInt("minApi", 0) > Build.VERSION.SDK_INT) {
+                throw new IOException("This driver needs a newer Android version.");
+            }
+            byte[] header = libraries.get(library);
+            if (header == null || header.length != 20 || header[0] != 0x7f || header[1] != 'E'
+                    || header[2] != 'L' || header[3] != 'F' || header[4] != 2 || header[5] != 1
+                    || header[16] != 3 || header[17] != 0 || (header[18] & 255) != 183 || header[19] != 0) {
+                throw new IOException("The ZIP does not contain the named ARM64 Vulkan driver.");
+            }
+            String revision = android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP);
+            return new Driver(uri.toString(), version.isEmpty() ? name : name + " (" + version + ")", revision);
         }
-        throw new IOException("Choose a driver ZIP containing meta.json.");
     }
 
     void add(Driver driver) {
-        store.edit().putString(driver.uri(), driver.label()).apply();
+        store.edit().putString(driver.uri(), driver.label()).putString("revision." + driver.uri(), driver.revision()).apply();
     }
 }

@@ -202,7 +202,8 @@ final class RuntimeSettings {
             for (JSONObject option : definitions) {
                 String name = option.getString("key");
                 String value = effective(preferences, game, name);
-                if (!value.isEmpty()) settings.put(name, value);
+                if (value.isEmpty()) value = contextual(preferences, game, option).optString("default");
+                settings.put(name, value);
             }
         } catch (Exception error) {
             throw new IllegalStateException(error);

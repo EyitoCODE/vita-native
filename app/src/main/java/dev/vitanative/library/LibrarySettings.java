@@ -48,6 +48,7 @@ final class LibrarySettings {
     private final LibraryFiles files;
     private final SharedPreferences build;
     private final Runnable redraw;
+    private final Runnable libraryChanged;
     private final Consumer<String> status;
     private int tab;
     private LibraryFiles.Kind picking;
@@ -57,9 +58,10 @@ final class LibrarySettings {
     private String message = "";
     private boolean busy;
 
-    LibrarySettings(Activity activity, Bundle saved, Runnable redraw, Consumer<String> status) {
+    LibrarySettings(Activity activity, Bundle saved, Runnable redraw, Runnable libraryChanged, Consumer<String> status) {
         this.activity = activity;
         this.redraw = redraw;
+        this.libraryChanged = libraryChanged;
         this.status = status;
         files = new LibraryFiles(activity);
         build = activity.getSharedPreferences("build_preferences", Activity.MODE_PRIVATE);
@@ -160,6 +162,7 @@ final class LibrarySettings {
                     .setMessage(LibraryFiles.path(folder.uri()) + "\nOnly the library link will be removed.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Disconnect", (confirm, button) -> {
                         files.removeFolder(folder);
+                        libraryChanged.run();
                         redraw.run();
                     }).show();
         }).setNegativeButton("Done", null).show();
@@ -276,6 +279,7 @@ final class LibrarySettings {
 
     private void scanResults(String titleId, String titleName) {
         run("Scanning folders…", files::scan, result -> {
+            libraryChanged.run();
             List<LibraryFiles.Item> items = result.items();
             if (titleId != null) {
                 items = items.stream().filter(item -> titleId.equals(item.titleId())).collect(Collectors.toList());
@@ -309,7 +313,10 @@ final class LibrarySettings {
                                         run("Verifying both files…", () -> {
                                             files.deleteDuplicate(match);
                                             return "Duplicate removed.";
-                                        }, this::report)).show();
+                                        }, message -> {
+                                            libraryChanged.run();
+                                            report(message);
+                                        })).show();
                     }).setNegativeButton("Cancel", null).show();
         });
     }
@@ -367,6 +374,7 @@ final class LibrarySettings {
                 files.addImport(uri);
                 return item;
             }, item -> {
+                libraryChanged.run();
                 report(item.description() + " linked.");
                 notice("Game source linked", item.description() + "\n\nPlay requires a compatible native Android build.");
             });
@@ -380,6 +388,7 @@ final class LibrarySettings {
         }
         if (request == ROOT && picking != null) {
             files.addFolder(picking, uri, primary);
+            libraryChanged.run();
             picking = null;
             message = "Folder registered.";
             redraw.run();
@@ -394,7 +403,10 @@ final class LibrarySettings {
                                 LibraryFiles.Item item = files.scan().items().stream().filter(file -> file.uri().equals(source))
                                         .findFirst().orElseThrow(() -> new IOException("The source is no longer available."));
                                 return files.move(item, uri);
-                            }, removed -> report(removed ? "File moved." : "Copy verified. The original could not be removed.")))
+                            }, removed -> {
+                                libraryChanged.run();
+                                report(removed ? "File moved." : "Copy verified. The original could not be removed.");
+                            }))
                     .show();
         }
         return true;
