@@ -752,7 +752,7 @@ public final class LibraryActivity extends Activity {
         action(page, "Select GPU driver", false, () -> {
             List<GpuDrivers.Driver> available = drivers.all();
             String[] labels = new String[available.size() + 1];
-            labels[0] = "System GPU driver";
+            labels[0] = "System GPU driver (default)";
             int checked = 0;
             for (int i = 0; i < available.size(); i++) {
                 labels[i + 1] = available.get(i).label();
@@ -982,26 +982,40 @@ public final class LibraryActivity extends Activity {
         return preferences.getInt(key(game, name), preferences.getInt(name, 0));
     }
 
+    private int defaultChoice(String name) {
+        return switch (name) {
+            case "render_scale", "fps_overlay", "touch_controls" -> 1;
+            case "post_aa" -> 2;
+            default -> 0;
+        };
+    }
+
     private void settingChoice(LinearLayout page, String label, String name, String[] options, Game game) {
         String preference = key(game, name);
         boolean override = game != null;
-        String current = options[effectiveChoice(game, name)];
+        int defaultIndex = defaultChoice(name);
+        int first = defaultIndex == 0 ? 0 : 1;
+        int effective = effectiveChoice(game, name);
+        if (first == 1 && effective == 0) effective = defaultIndex;
+        String current = options[effective] + (effective == defaultIndex ? " (default)" : "");
         if (override && !preferences.contains(preference)) current = "Global default (" + current + ")";
         action(page, label + "  ·  " + current, false, () -> {
-            String[] choices = options;
-            if (override) {
-                choices = new String[options.length + 1];
-                choices[0] = "Use global default (" + options[preferences.getInt(name, 0)] + ")";
-                System.arraycopy(options, 0, choices, 1, options.length);
+            java.util.ArrayList<String> choices = new java.util.ArrayList<>();
+            if (override) choices.add("Use global default");
+            for (int i = first; i < options.length; i++) {
+                choices.add(options[i] + (i == defaultIndex ? " (default)" : ""));
             }
-            int checked = override ? preferences.getInt(preference, -1) + 1 : preferences.getInt(name, 0);
-            new AlertDialog.Builder(this).setTitle(label).setSingleChoiceItems(choices, checked, (dialog, index) -> {
-                if (override && index == 0) preferences.edit().remove(preference).apply();
-                else preferences.edit().putInt(preference, override ? index - 1 : index).apply();
-                rememberTab();
-                dialog.dismiss();
-                refreshSettings(!getWindow().getDecorView().isInTouchMode());
-            }).setNegativeButton("Cancel", null).show();
+            int stored = preferences.getInt(preference, defaultIndex);
+            if (first == 1 && stored == 0) stored = defaultIndex;
+            int checked = override && !preferences.contains(preference) ? 0 : stored - first + (override ? 1 : 0);
+            new AlertDialog.Builder(this).setTitle(label)
+                    .setSingleChoiceItems(choices.toArray(new String[0]), checked, (dialog, index) -> {
+                        if (override && index == 0) preferences.edit().remove(preference).apply();
+                        else preferences.edit().putInt(preference, index - (override ? 1 : 0) + first).apply();
+                        rememberTab();
+                        dialog.dismiss();
+                        refreshSettings(!getWindow().getDecorView().isInTouchMode());
+                    }).setNegativeButton("Cancel", null).show();
         });
     }
 

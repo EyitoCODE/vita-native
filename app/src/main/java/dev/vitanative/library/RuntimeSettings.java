@@ -97,18 +97,45 @@ final class RuntimeSettings {
     }
 
     static String label(SharedPreferences preferences, Game game, JSONObject option) {
+        option = contextual(preferences, game, option);
         String value = effective(preferences, game, option.optString("key"));
-        String label = value.isEmpty() ? "Default" : value;
+        if (value.isEmpty()) value = option.optString("default");
+        String label = value;
         JSONArray values = option.optJSONArray("values");
         JSONArray labels = option.optJSONArray("labels");
         if (values != null) {
             for (int i = 0; i < values.length(); i++) if (value.equals(values.optString(i))) label = labels.optString(i);
         }
+        if (isDefault(value, option)) label += " (default)";
         if (game != null && !preferences.contains(key(game, option.optString("key")))) label = "Global default (" + label + ")";
         return label;
     }
 
+    private static JSONObject contextual(SharedPreferences preferences, Game game, JSONObject option) {
+        String name = option.optString("key");
+        if (!java.util.Arrays.asList("pad_bind_l", "pad_bind_r", "pad_bind_l2", "pad_bind_r2").contains(name)
+                || !effective(preferences, game, "shoulder_buttons").equals("bumpers")) return option;
+        try {
+            JSONObject copy = new JSONObject(option.toString());
+            String value = switch (name) {
+                case "pad_bind_l" -> "left_shoulder";
+                case "pad_bind_r" -> "right_shoulder";
+                case "pad_bind_l2" -> "left_trigger";
+                default -> "right_trigger";
+            };
+            copy.put("default", value);
+            return copy;
+        } catch (org.json.JSONException error) { throw new IllegalStateException(error); }
+    }
+
+    private static boolean isDefault(String value, JSONObject option) {
+        if (option.has("values")) return value.equals(option.optString("default"));
+        try { return Double.parseDouble(value) == option.optDouble("default"); }
+        catch (NumberFormatException error) { return false; }
+    }
+
     static void edit(Activity activity, SharedPreferences preferences, Game game, JSONObject option, Runnable redraw) {
+        option = contextual(preferences, game, option);
         String key = key(game, option.optString("key"));
         JSONArray values = option.optJSONArray("values");
         if (values == null) {
@@ -117,17 +144,19 @@ final class RuntimeSettings {
         }
         List<String> labels = new ArrayList<>();
         if (game != null) labels.add("Use global default");
-        labels.add("Default");
         JSONArray names = option.optJSONArray("labels");
-        for (int i = 0; i < names.length(); i++) labels.add(names.optString(i));
-        int offset = game == null ? 1 : 2;
+        for (int i = 0; i < names.length(); i++) labels.add(names.optString(i)
+                + (isDefault(values.optString(i), option) ? " (default)" : ""));
+        int offset = game == null ? 0 : 1;
         String current = preferences.getString(key, "");
-        int checked = game != null && !preferences.contains(key) ? 0 : offset - 1;
+        if (current.isEmpty()) current = option.optString("default");
+        int checked = 0;
         for (int i = 0; i < values.length(); i++) if (current.equals(values.optString(i))) checked = i + offset;
+        if (game != null && !preferences.contains(key)) checked = 0;
         new AlertDialog.Builder(activity).setTitle(option.optString("label"))
                 .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
                     if (game != null && index == 0) preferences.edit().remove(key).apply();
-                    else preferences.edit().putString(key, index == offset - 1 ? "" : values.optString(index - offset)).apply();
+                    else preferences.edit().putString(key, values.optString(index - offset)).apply();
                     dialog.dismiss();
                     redraw.run();
                 }).setNegativeButton("Cancel", null).show();
@@ -145,16 +174,12 @@ final class RuntimeSettings {
         input.selectAll();
         double min = option.optDouble("min"), max = option.optDouble("max");
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(option.optString("label"))
-                .setMessage("Enter a value from " + min + " to " + max + ". Changes apply on the next game start.")
+                .setMessage("Enter a value from " + min + " to " + max + ". "
+                        + option.optString("default") + " (default). Changes apply on the next game start.")
                 .setView(input).setNegativeButton("Cancel", null)
-                .setNeutralButton("Defaults", (d, which) -> {
-                    String[] defaults = game == null ? new String[]{"Default"}
-                            : new String[]{"Use global default", "Default"};
-                    new AlertDialog.Builder(activity).setTitle(option.optString("label")).setItems(defaults, (picker, index) -> {
-                        if (game != null && index == 1) preferences.edit().putString(key, "").apply();
-                        else preferences.edit().remove(key).apply();
-                        redraw.run();
-                    }).setNegativeButton("Cancel", null).show();
+                .setNeutralButton(game == null ? "Reset value" : "Use global", (d, which) -> {
+                    preferences.edit().remove(key).apply();
+                    redraw.run();
                 }).setPositiveButton("Save", null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {

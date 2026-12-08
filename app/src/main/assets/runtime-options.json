@@ -230,7 +230,8 @@
         "Fill"
       ],
       "requires": "",
-      "environment": "RECOMP_ASPECT"
+      "environment": "RECOMP_ASPECT",
+      "default": "fit"
     },
     {
       "key": "aspect_ratio",
@@ -254,7 +255,8 @@
         "Window"
       ],
       "requires": "aspect",
-      "environment": "RECOMP_ASPECT_RATIO"
+      "environment": "RECOMP_ASPECT_RATIO",
+      "default": "native"
     },
     {
       "key": "hud_layout",
@@ -271,7 +273,8 @@
         "Centered 16:9",
         "Stretch"
       ],
-      "requires": "aspect"
+      "requires": "aspect",
+      "default": "edges"
     },
     {
       "key": "fullscreen",
@@ -286,7 +289,8 @@
         "Off",
         "On"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "1"
     },
     {
       "key": "present_mode",
@@ -304,7 +308,8 @@
         "Immediate"
       ],
       "requires": "",
-      "environment": "RECOMP_PRESENT_MODE"
+      "environment": "RECOMP_PRESENT_MODE",
+      "default": "vsync"
     },
     {
       "key": "anisotropy",
@@ -326,7 +331,8 @@
         "16×"
       ],
       "requires": "",
-      "environment": "RECOMP_ANISO"
+      "environment": "RECOMP_ANISO",
+      "default": "1"
     },
     {
       "key": "shadow_filter",
@@ -344,7 +350,8 @@
         "Softer"
       ],
       "requires": "",
-      "environment": "RECOMP_SHADOW_FILTER"
+      "environment": "RECOMP_SHADOW_FILTER",
+      "default": "1"
     },
     {
       "key": "full_res_world",
@@ -360,7 +367,8 @@
         "On"
       ],
       "requires": "",
-      "environment": "RECOMP_TARGET_SCALE"
+      "environment": "RECOMP_TARGET_SCALE",
+      "default": "1"
     },
     {
       "key": "ssao",
@@ -376,7 +384,8 @@
         "On"
       ],
       "requires": "ssao",
-      "environment": "RECOMP_SSAO_ON"
+      "environment": "RECOMP_SSAO_ON",
+      "default": "1"
     },
     {
       "key": "ssao_strength",
@@ -402,7 +411,8 @@
         "Off",
         "On"
       ],
-      "requires": "fsr"
+      "requires": "fsr",
+      "default": "0"
     },
     {
       "key": "perf_log",
@@ -417,7 +427,8 @@
         "Off",
         "On"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "0"
     },
     {
       "key": "frame_rate",
@@ -435,7 +446,8 @@
         "120 FPS (experimental)"
       ],
       "requires": "frame_rate",
-      "environment": "RECOMP_FRAME_RATE"
+      "environment": "RECOMP_FRAME_RATE",
+      "default": "30"
     },
     {
       "key": "game_lang",
@@ -489,7 +501,8 @@
         "Chinese (Traditional)"
       ],
       "requires": "",
-      "environment": "RECOMP_GAME_LANG"
+      "environment": "RECOMP_GAME_LANG",
+      "default": "auto"
     },
     {
       "key": "volume",
@@ -521,7 +534,8 @@
         "4"
       ],
       "requires": "",
-      "environment": "RECOMP_AUDIO_QUEUE"
+      "environment": "RECOMP_AUDIO_QUEUE",
+      "default": "1"
     },
     {
       "key": "audio_sync_trim_ms",
@@ -549,7 +563,8 @@
         "Handheld",
         "PS TV"
       ],
-      "requires": "pstv"
+      "requires": "pstv",
+      "default": "0"
     },
     {
       "key": "fov",
@@ -611,7 +626,8 @@
         "On"
       ],
       "requires": "skip_mission_intros",
-      "environment": "RECOMP_SKIP_MISSION_INTROS"
+      "environment": "RECOMP_SKIP_MISSION_INTROS",
+      "default": "0"
     },
     {
       "key": "online",
@@ -626,7 +642,8 @@
         "Off",
         "On"
       ],
-      "requires": "online"
+      "requires": "online",
+      "default": "1"
     },
     {
       "key": "save_dialog",
@@ -642,7 +659,8 @@
         "Automatic"
       ],
       "requires": "",
-      "environment": "RECOMP_SAVE_DIALOG"
+      "environment": "RECOMP_SAVE_DIALOG",
+      "default": "ask"
     },
     {
       "key": "input_mode",
@@ -659,7 +677,8 @@
         "Controller",
         "Keyboard and mouse"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "auto"
     },
     {
       "key": "shoulder_buttons",
@@ -674,7 +693,8 @@
         "Triggers",
         "Bumpers"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "triggers"
     },
     {
       "key": "touch_cursor_speed",
@@ -755,7 +775,8 @@
         "Off",
         "On"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "1"
     },
     {
       "key": "gyro_pose",
@@ -770,7 +791,8 @@
         "Upright",
         "Flat"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "upright"
     },
     {
       "key": "gyro_sens",
@@ -799,7 +821,8 @@
         "Dark frame"
       ],
       "requires": "",
-      "environment": "RECOMP_CAMERA"
+      "environment": "RECOMP_CAMERA",
+      "default": "light"
     },
     {
       "key": "mouse_look",
@@ -814,7 +837,8 @@
         "Off",
         "On"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "1"
     },
     {
       "key": "raw_look",
@@ -829,7 +853,8 @@
         "Off",
         "On"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "1"
     },
     {
       "key": "mouse_sens",
@@ -855,7 +880,8 @@
         "Off",
         "On"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "0"
     },
     {
       "key": "pad_bind_cross",
@@ -863,7 +889,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "south"
     },
     {
       "key": "pad_bind_circle",
@@ -871,7 +898,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "east"
     },
     {
       "key": "pad_bind_square",
@@ -879,7 +907,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "west"
     },
     {
       "key": "pad_bind_triangle",
@@ -887,7 +916,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "north"
     },
     {
       "key": "pad_bind_start",
@@ -895,7 +925,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "start"
     },
     {
       "key": "pad_bind_select",
@@ -903,7 +934,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "back"
     },
     {
       "key": "pad_bind_up",
@@ -911,7 +943,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "dpad_up"
     },
     {
       "key": "pad_bind_down",
@@ -919,7 +952,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "dpad_down"
     },
     {
       "key": "pad_bind_left",
@@ -927,7 +961,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "dpad_left"
     },
     {
       "key": "pad_bind_right",
@@ -935,7 +970,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "dpad_right"
     },
     {
       "key": "pad_bind_l3",
@@ -943,7 +979,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "left_stick"
     },
     {
       "key": "pad_bind_r3",
@@ -951,7 +988,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "right_stick"
     },
     {
       "key": "pad_bind_l",
@@ -959,7 +997,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "left_trigger"
     },
     {
       "key": "pad_bind_r",
@@ -967,7 +1006,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "right_trigger"
     },
     {
       "key": "pad_bind_l2",
@@ -975,7 +1015,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "left_shoulder"
     },
     {
       "key": "pad_bind_r2",
@@ -983,7 +1024,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "right_shoulder"
     },
     {
       "key": "pad_bind_ps",
@@ -991,7 +1033,8 @@
       "section": "CONTROLS",
       "group": "Button mapping",
       "requires": "",
-      "choices": "controller"
+      "choices": "controller",
+      "default": "guide"
     },
     {
       "key": "bind_move_up",
@@ -999,7 +1042,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "W"
     },
     {
       "key": "bind_move_down",
@@ -1007,7 +1051,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "S"
     },
     {
       "key": "bind_move_left",
@@ -1015,7 +1060,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "A"
     },
     {
       "key": "bind_move_right",
@@ -1023,7 +1069,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "D"
     },
     {
       "key": "bind_look_up",
@@ -1031,7 +1078,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "I"
     },
     {
       "key": "bind_look_down",
@@ -1039,7 +1087,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "K"
     },
     {
       "key": "bind_look_left",
@@ -1047,7 +1096,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "J"
     },
     {
       "key": "bind_look_right",
@@ -1055,7 +1105,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "L"
     },
     {
       "key": "bind_up",
@@ -1063,7 +1114,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Up"
     },
     {
       "key": "bind_down",
@@ -1071,7 +1123,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Down"
     },
     {
       "key": "bind_left",
@@ -1079,7 +1132,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Left"
     },
     {
       "key": "bind_right",
@@ -1087,7 +1141,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Right"
     },
     {
       "key": "bind_cross",
@@ -1095,7 +1150,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "X"
     },
     {
       "key": "bind_circle",
@@ -1103,7 +1159,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "C"
     },
     {
       "key": "bind_square",
@@ -1111,7 +1168,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Z"
     },
     {
       "key": "bind_triangle",
@@ -1119,7 +1177,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "V"
     },
     {
       "key": "bind_l",
@@ -1127,7 +1186,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Q"
     },
     {
       "key": "bind_r",
@@ -1135,7 +1195,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "E"
     },
     {
       "key": "bind_start",
@@ -1143,7 +1204,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Return"
     },
     {
       "key": "bind_select",
@@ -1151,7 +1213,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "Right Shift"
     },
     {
       "key": "bind_ps",
@@ -1159,7 +1222,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "P"
     },
     {
       "key": "bind_l2",
@@ -1167,7 +1231,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "U"
     },
     {
       "key": "bind_r2",
@@ -1175,7 +1240,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "O"
     },
     {
       "key": "bind_l3",
@@ -1183,7 +1249,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "F"
     },
     {
       "key": "bind_r3",
@@ -1191,7 +1258,8 @@
       "section": "CONTROLS",
       "group": "Keyboard",
       "requires": "",
-      "choices": "keyboard"
+      "choices": "keyboard",
+      "default": "H"
     },
     {
       "key": "menu_lang",
@@ -1208,7 +1276,8 @@
         "English",
         "German"
       ],
-      "requires": ""
+      "requires": "",
+      "default": "auto"
     },
     {
       "key": "sharpen",

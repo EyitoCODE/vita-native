@@ -33,7 +33,7 @@ final class GpuDrivers {
     }
 
     String label(String uri) {
-        return uri.isEmpty() ? "System GPU driver" : store.getString(uri, "Previously selected custom driver");
+        return uri.isEmpty() ? "System GPU driver (default)" : store.getString(uri, "Previously selected custom driver");
     }
 
     Driver inspect(Uri uri) throws Exception {
