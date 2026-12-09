@@ -68,11 +68,11 @@ public final class VitaDump {
                         if (count > byteLimit - written) throw new IOException("The game archive is larger than expected.");
                         written += count;
                         length += count;
+                        progress.accept(written);
                         sink.write(buffer, 0, count);
                     }
                 }
                 files.put(relative, length);
-                progress.accept(written);
             }
         }
         if (!files.containsKey("eboot.bin") || expectedId != null && !dataId(stage, title, files).equals(expectedId)) {

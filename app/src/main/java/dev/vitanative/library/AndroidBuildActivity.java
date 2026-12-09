@@ -16,6 +16,7 @@ import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.format.Formatter;
 import android.view.View;
 import android.view.WindowManager;
@@ -52,7 +53,7 @@ public final class AndroidBuildActivity extends Activity {
     private final Runnable update = new Runnable() {
         @Override public void run() {
             renderState();
-            handler.postDelayed(this, 700);
+            handler.postDelayed(this, 1250);
         }
     };
     private HostedBuild target;
@@ -73,6 +74,10 @@ public final class AndroidBuildActivity extends Activity {
     private Button reportButton;
     private TextView buildFolderSpace;
     private TextView status;
+    private TextView buildTelemetry;
+    private ScrollView buildScroll;
+    private LinearLayout buildCard;
+    private boolean showingProgress;
     private boolean starting;
     private String startError = "";
 
@@ -93,10 +98,10 @@ public final class AndroidBuildActivity extends Activity {
         int padding = dp(20);
         page.setPadding(padding, padding, padding, padding);
         page.setBackgroundColor(BG);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(page);
-        setContentView(scroll);
+        buildScroll = new ScrollView(this);
+        buildScroll.setFillViewport(true);
+        buildScroll.addView(page);
+        setContentView(buildScroll);
 
         TextView title = text(page, "Build " + target.gameName, 24, FG, true);
         title.setAccessibilityHeading(true);
@@ -118,7 +123,7 @@ public final class AndroidBuildActivity extends Activity {
         note.setPadding(0, dp(6), 0, 0);
 
         LinearLayout gameCard = card(page);
-        text(gameCard, "Step 1 · Game files", 16, FG, true);
+        text(gameCard, "Setup 1 of 3 · Game files", 16, FG, true);
         text(gameCard, "Choose the matching decrypted " + target.gameName + " ZIP or extracted Vita3K game folder.",
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
         gameButton = button(gameCard, "Choose game ZIP", false, () -> pick(GAME));
@@ -138,7 +143,7 @@ public final class AndroidBuildActivity extends Activity {
         supportsPup = AndroidBuildService.supportsPup(this);
         if (supportsPup && saved == null && vita3k != null) firmware = vita3k.firmware();
         LinearLayout firmwareCard = card(page);
-        text(firmwareCard, "Step 2 · Firmware", 16, FG, true);
+        text(firmwareCard, "Setup 2 of 3 · Firmware", 16, FG, true);
         text(firmwareCard, supportsPup ? "Choose the official PS Vita 3.74 update (PSVUPDAT.PUP) or a decrypted firmware ZIP."
                 : "Include decrypted libc.suprx.elf, libfios2.suprx.elf, libgxm_es4.suprx.elf, and libgpu_es4.suprx.elf.",
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
@@ -146,10 +151,12 @@ public final class AndroidBuildActivity extends Activity {
         Button downloadFirmware = button(firmwareCard, "Download official firmware", false, this::openFirmwarePage);
         ((LinearLayout.LayoutParams) downloadFirmware.getLayoutParams()).topMargin = dp(8);
 
-        LinearLayout buildCard = card(page);
-        text(buildCard, "Step 3 · Build native module", 16, FG, true);
+        buildCard = card(page);
+        text(buildCard, "Setup 3 of 3 · Build native module", 16, FG, true);
         status = text(buildCard, "", 14, MUTED, false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(0, dp(4), 0, dp(8));
+        buildTelemetry = text(buildCard, "", 13, MUTED, false);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(PROGRESS_MAX);
@@ -444,6 +451,7 @@ public final class AndroidBuildActivity extends Activity {
             int pct = activeBuild ? AndroidBuildService.progress : -1;
             progressBar.setIndeterminate(pct < 0);
             if (pct >= 0) progressBar.setProgress(pct);
+            if (!showingProgress) buildScroll.post(() -> buildScroll.smoothScrollTo(0, buildCard.getTop()));
             cancelButton.setVisibility(View.VISIBLE);
             boolean cancelling = activeBuild && AndroidBuildService.cancelled;
             cancelButton.setEnabled(!cancelling);
@@ -452,19 +460,31 @@ public final class AndroidBuildActivity extends Activity {
             progressBar.setVisibility(View.GONE);
             cancelButton.setVisibility(View.GONE);
         }
+        showingProgress = busy;
 
         String stateText = ready ? "Build complete."
                 : starting ? "Preparing the build…"
                 : !startError.isEmpty() ? startError
                 : serviceState.isEmpty() ? "Select your game files and firmware above, then start the build."
                 : serviceState;
-        status.setText(stateText);
+        if (!stateText.contentEquals(status.getText())) status.setText(stateText);
         status.setTextColor((stateText.startsWith("Build failed") || stateText.equals("Build cancelled.")) ? WARN : MUTED);
+        renderBuildTelemetry(activeBuild);
 
-        boolean hasLog = !busy && Files.isRegularFile(target.root.resolve("build.log"));
-        reportButton.setVisibility(hasLog || ready ? View.VISIBLE : View.GONE);
-        logButton.setVisibility(hasLog ? View.VISIBLE : View.GONE);
-        exportLogButton.setVisibility(hasLog ? View.VISIBLE : View.GONE);
+        boolean hasLog = Files.isRegularFile(target.root.resolve("build.log"));
+        reportButton.setVisibility((!busy && hasLog) || ready ? View.VISIBLE : View.GONE);
+        logButton.setVisibility(hasLog && !queuedBuild ? View.VISIBLE : View.GONE);
+        exportLogButton.setVisibility(!busy && hasLog ? View.VISIBLE : View.GONE);
+    }
+
+    private void renderBuildTelemetry(boolean activeBuild) {
+        buildTelemetry.setVisibility(activeBuild ? View.VISIBLE : View.GONE);
+        if (!activeBuild) return;
+        long now = SystemClock.elapsedRealtime();
+        String elapsed = android.text.format.DateUtils.formatElapsedTime((now - AndroidBuildService.startedAt) / 1000);
+        String step = android.text.format.DateUtils.formatElapsedTime((now - AndroidBuildService.stageStartedAt) / 1000);
+        String telemetry = "Elapsed " + elapsed + " · Current step " + step;
+        if (!telemetry.contentEquals(buildTelemetry.getText())) buildTelemetry.setText(telemetry);
     }
 
     private boolean hasPendingBuild() {

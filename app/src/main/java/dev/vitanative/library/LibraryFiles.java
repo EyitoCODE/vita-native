@@ -513,10 +513,10 @@ final class LibraryFiles {
                     for (int count; (count = contents.read(buffer)) != -1; ) {
                         totals[1] += count;
                         if (totals[1] > limit) throw new IOException("The selected folder is larger than expected.");
+                        progress.accept(totals[1]);
                         sink.write(buffer, 0, count);
                     }
                 }
-                progress.accept(totals[1]);
             }
         }
     }

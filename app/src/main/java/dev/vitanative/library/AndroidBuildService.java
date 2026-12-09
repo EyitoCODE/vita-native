@@ -1,6 +1,7 @@
 package dev.vitanative.library;
 
 import android.app.Notification;
+import android.app.ActivityManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -13,15 +14,21 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 
 import java.io.BufferedReader;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -47,15 +54,30 @@ public final class AndroidBuildService extends Service {
     static volatile String state = "";
     static volatile int progress = -1;
     static volatile boolean cancelled;
+    static volatile long startedAt;
+    static volatile long stageStartedAt;
     private static volatile String activeTitle = "";
     private static final Map<String, Job> queue = new LinkedHashMap<>();
     private static final Map<String, String> results = new LinkedHashMap<>();
     private static AndroidBuildService instance;
-    private static volatile Process activeProcess;
+    private static Process activeProcess;
+    private static int activeGroup;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable advance = this::startNext;
     private NotificationManager notifications;
     private String notificationTitle = "Building game";
+    private Stage stage;
+    private long lastCopyUpdate;
+
+    private enum Stage {
+        FIRMWARE("Prepare firmware and tools"), GAME("Copy and check game files"),
+        EXECUTABLES("Prepare game executables"), ANALYZE("Analyze game code"),
+        TRANSLATE("Translate game code"), COMPILE("Compile native files"),
+        LINK("Link native module"), INSTALL("Install native build");
+
+        final String label;
+        Stage(String label) { this.label = label; }
+    }
 
     private record Job(HostedBuild target, Uri game, Uri firmware, Uri license) {}
 
@@ -67,8 +89,7 @@ public final class AndroidBuildService extends Service {
     static void requestCancel(String id) {
         if (building(id)) {
             cancelled = true;
-            Process process = activeProcess;
-            if (process != null) process.destroyForcibly();
+            stopProcess();
         } else if (queue.remove(id) != null) {
             results.put(id, "Build cancelled.");
             if (instance != null) instance.startNext();
@@ -132,6 +153,10 @@ public final class AndroidBuildService extends Service {
         running = true;
         cancelled = false;
         progress = -1;
+        startedAt = SystemClock.elapsedRealtime();
+        stageStartedAt = startedAt;
+        stage = null;
+        lastCopyUpdate = 0;
         state = "Preparing the build…";
         notificationTitle = "Building " + target.gameName;
         notifications.notify(NOTIFICATION, notification(state));
@@ -151,7 +176,6 @@ public final class AndroidBuildService extends Service {
                     state = "Build failed. " + (failure.getMessage() == null ? "See the build log." : failure.getMessage());
                 }
             } finally {
-                activeProcess = null;
                 if (wakeLock.isHeld()) wakeLock.release();
                 main.post(() -> {
                     results.put(target.titleId, state);
@@ -185,6 +209,7 @@ public final class AndroidBuildService extends Service {
 
     @Override public void onDestroy() {
         main.removeCallbacks(advance);
+        if (running) requestCancel(activeTitle);
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -195,17 +220,36 @@ public final class AndroidBuildService extends Service {
                         .putExtra("title_id", title), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL).setContentTitle(notificationTitle)
                 .setContentText(message).setContentIntent(open).setSmallIcon(android.R.drawable.stat_sys_download)
+                .setStyle(new Notification.BigTextStyle().bigText(message))
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
 
-    private void update(String message, int stepProgress) {
-        state = message;
+    private void update(Stage next, String detail, int stepProgress) {
+        if (stage != next) {
+            stage = next;
+            stageStartedAt = SystemClock.elapsedRealtime();
+        }
+        state = "Step " + (next.ordinal() + 1) + " of " + Stage.values().length + " · " + next.label
+                + (detail.isEmpty() ? "" : "\n" + detail);
         progress = stepProgress;
-        notifications.notify(NOTIFICATION, notification(message));
+        notifications.notify(NOTIFICATION, notification(state));
     }
 
     private void checkCancelled() throws IOException {
         if (cancelled) throw new IOException("Build cancelled.");
+    }
+
+    private static synchronized void stopProcess() {
+        if (activeGroup > 1) {
+            try {
+                Os.kill(-activeGroup, OsConstants.SIGKILL);
+            } catch (ErrnoException error) {
+                if (error.errno != OsConstants.ESRCH) {
+                    android.util.Log.w("VitaNativeBuild", "Could not stop the build process group", error);
+                }
+            }
+        }
+        if (activeProcess != null && activeProcess.isAlive()) activeProcess.destroyForcibly();
     }
 
     private void build(HostedBuild target, Uri game, Uri firmware, Uri license) throws Exception {
@@ -227,22 +271,27 @@ public final class AndroidBuildService extends Service {
         try {
             Path tools = Files.createDirectory(work.resolve("tools"));
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
-            update("Checking firmware…", 50);
-            boolean toolsReady = importFirmware(firmware, firmwareDir, tools, work, log, bin);
+            update(Stage.FIRMWARE, "Verifying the selected firmware", -1);
             checkCancelled();
+            boolean toolsReady = importFirmware(firmware, firmwareDir, tools, work, log, bin);
+            if (!toolsReady) {
+                update(Stage.FIRMWARE, "Unpacking the Android build tools", -1);
+                unpackTools(tools);
+            }
             Path app0 = imported ? target.fs.resolve("app0") : Files.createDirectory(work.resolve("app0"));
+            update(Stage.GAME, imported ? "Using the existing game copy" : "Copying the selected game", -1);
+            checkCancelled();
             if (!imported) {
-                update("Importing game files…", 150);
                 LibraryFiles sources = new LibraryFiles(this);
                 if (android.provider.DocumentsContract.isTreeUri(game)) {
                     byte[] sfo = sources.folderMetadata(game);
                     if (!target.titleId.equals(LibraryFiles.readSfoTitleId(sfo))) {
                         throw new IOException("The selected folder is for a different title. Choose " + target.titleId + ".");
                     }
-                    sources.copyTree(game, app0, target.dataLimit(), size -> cancellationCheckpoint());
+                    sources.copyTree(game, app0, target.dataLimit(), this::copiedBytes);
                 } else {
                     VitaDump.extract(sources.input(game), app0, target.titleId,
-                            target.experimental() ? null : target.dataId(), target.dataLimit(), size -> cancellationCheckpoint());
+                            target.experimental() ? null : target.dataId(), target.dataLimit(), this::copiedBytes);
                     if (target.experimental()) {
                         Path metadata = app0.resolve("sce_sys/param.sfo");
                         try (var input = Files.newInputStream(metadata)) {
@@ -257,10 +306,7 @@ public final class AndroidBuildService extends Service {
             if (!imported && Files.isDirectory(app0.resolve("sce_pfs"))) {
                 throw new IOException("Choose a dump with decrypted game data. This folder still uses PFS encryption.");
             }
-            if (!toolsReady) {
-                update("Preparing build tools…", 250);
-                unpackTools(tools);
-            }
+            update(Stage.EXECUTABLES, "Checking decrypted executables and available licenses", -1);
             checkCancelled();
             Path eboot = app0.resolve("eboot.bin.elf");
             if (!imported && supportsGameLicense(this)) {
@@ -281,8 +327,7 @@ public final class AndroidBuildService extends Service {
                         Files.write(licenseFile, bytes);
                     }
                 }
-                update("Preparing game executables…", 300);
-                run(tools, work, log, "prepare_game.sh", 0, bin.resolve("libvita_python.so"), tools,
+                run(tools, work, log, "prepare_game.sh", bin.resolve("libvita_python.so"), tools,
                         app0, new java.io.File(target.titleId).toPath(), licenseFile);
                 Files.deleteIfExists(licenseFile);
             }
@@ -293,26 +338,31 @@ public final class AndroidBuildService extends Service {
                 }
             }
             Path generation = work.resolve("generated");
-            update("Analyzing and translating game code…", 350);
+            update(Stage.ANALYZE, "Preparing the game profile and discovering functions", -1);
             String expectedHash = target.expectedEbootSha256.isEmpty() ? "any" : target.expectedEbootSha256;
             var generatorArgs = new java.util.ArrayList<>(java.util.List.of(bin.resolve("libvita_python.so"),
                     tools.resolve("nativ"), tools.resolve("packs"), new java.io.File(target.titleId).toPath(),
                     new java.io.File(expectedHash).toPath(), eboot, firmwareDir, generation));
             if (target.experimental()) generatorArgs.add(app0);
-            run(tools, work, log, "generate_guest.sh", 0, generatorArgs.toArray(new Path[0]));
+            run(tools, work, log, "generate_guest.sh", generatorArgs.toArray(new Path[0]));
             checkCancelled();
             Path sources = generation.resolve("library/decrypted/" + target.titleId + "/recomp");
             for (String file : GUEST_FILES) Files.copy(tools.resolve(file), sources.resolve(file));
             Path module = Files.createDirectory(work.resolve("modules"));
-            long sourceCount;
-            try (var files = Files.list(sources)) {
-                sourceCount = files.filter(file -> file.getFileName().toString().endsWith(".c")).count();
+            Path compiler = work.resolve("compile_guest.py");
+            try (var input = getAssets().open("build/compile_guest.py")) {
+                Files.copy(input, compiler);
             }
-            update("Compiling game code…", 450);
-            run(tools, work, log, "compile_guest.sh", sourceCount, bin.resolve("libvita_zig.so"), tools.resolve("kit"), sources,
-                    bin.resolve("libmain.so"), new java.io.File(target.moduleName).toPath(), module);
+            var memory = new ActivityManager.MemoryInfo();
+            getSystemService(ActivityManager.class).getMemoryInfo(memory);
+            int cpus = Runtime.getRuntime().availableProcessors();
+            update(Stage.COMPILE, "Preparing the native compiler", -1);
+            run(tools, work, log, "compile_guest.py", bin.resolve("libvita_python.so"), compiler,
+                    bin.resolve("libvita_zig.so"), tools.resolve("kit"), sources, bin.resolve("libmain.so"),
+                    Paths.get(target.moduleName), module, Paths.get(Integer.toString(cpus)),
+                    Paths.get(Long.toString(memory.availMem)));
             checkCancelled();
-            update("Finalizing build…", 980);
+            update(Stage.INSTALL, "Verifying and installing the title’s build", -1);
             if (target.experimental()) {
                 try (var images = Files.newDirectoryStream(sources, "*.img")) {
                     for (Path image : images) Files.copy(image, module.resolve(image.getFileName()));
@@ -348,48 +398,111 @@ public final class AndroidBuildService extends Service {
         }
     }
 
-    private void cancellationCheckpoint() {
-        if (cancelled) throw new java.util.concurrent.CancellationException();
+    private void copiedBytes(long bytes) {
+        try {
+            checkCancelled();
+        } catch (IOException error) {
+            throw new UncheckedIOException(error);
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastCopyUpdate >= 1000) {
+            lastCopyUpdate = now;
+            update(Stage.GAME, android.text.format.Formatter.formatShortFileSize(this, bytes) + " copied", -1);
+        }
     }
 
-    private void run(Path tools, Path work, Path log, String script, long sourceCount, Path... arguments)
+    private void run(Path tools, Path work, Path log, String script, Path... arguments)
             throws IOException, InterruptedException {
         var words = new java.util.ArrayList<String>();
-        words.add("/system/bin/sh");
-        words.add(tools.resolve(script).toString());
-        for (Path argument : arguments) words.add(argument.toString());
+        // Register the isolated process group before letting it spawn workers,
+        // so Cancel build stops the compiler and every child it started.
+        words.addAll(java.util.List.of("/system/bin/setsid", "/system/bin/sh", "-c",
+                "printf 'VITA_GROUP %s\\n' \"$$\"; IFS= read -r permit && [ \"$permit\" = start ] && exec \"$@\"",
+                "vita-build"));
+        int firstArgument = 0;
+        if (script.endsWith(".py")) {
+            words.add(arguments[0].toString());
+            words.addAll(java.util.List.of("-B", "-u"));
+            firstArgument = 1;
+        } else {
+            words.add("/system/bin/sh");
+            words.add(tools.resolve(script).toString());
+        }
+        for (int i = firstArgument; i < arguments.length; i++) words.add(arguments[i].toString());
         ProcessBuilder command = new ProcessBuilder(words).directory(work.toFile()).redirectErrorStream(true);
         command.environment().put("PYTHONHOME", tools.resolve("python").toString());
         command.environment().put("PYTHONPATH", tools.resolve("bindings").toString());
+        command.environment().put("PYTHONUNBUFFERED", "1");
         command.environment().put("LD_LIBRARY_PATH", tools.resolve("python/lib").toString());
         command.environment().put("ZIG_LIB_DIR", tools.resolve("zig-lib").toString());
         command.environment().put("ZIG_GLOBAL_CACHE_DIR", work.resolve("zig-cache").toString());
         command.environment().put("ZIG_LOCAL_CACHE_DIR", work.resolve("zig-local").toString());
         command.environment().put("TMPDIR", work.toString());
+        checkCancelled();
         Process process = command.start();
-        activeProcess = process;
+        synchronized (AndroidBuildService.class) {
+            activeProcess = process;
+            if (cancelled) stopProcess();
+        }
         String last = "";
         int compiled = 0;
+        int sourceCount = 0;
+        String workers = "";
+        boolean finished = false;
         try (var input = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
                 var output = Files.newBufferedWriter(log, StandardCharsets.UTF_8,
                         java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)) {
+            String group = input.readLine();
+            if (group == null || !group.matches("VITA_GROUP [1-9][0-9]{0,9}")) {
+                throw new IOException("Could not start an isolated Android build process.");
+            }
+            synchronized (AndroidBuildService.class) {
+                activeGroup = Integer.parseInt(group.substring("VITA_GROUP ".length()));
+                checkCancelled();
+            }
+            checkCancelled();
+            try (var permit = process.getOutputStream()) {
+                permit.write("start\n".getBytes(StandardCharsets.US_ASCII));
+            }
             for (String line; (line = input.readLine()) != null; ) {
                 output.write(line);
                 output.newLine();
                 output.flush();
                 if (!line.isBlank()) last = line;
-                if (sourceCount > 0 && line.startsWith("Compiled ")) {
-                    int pct = 450 + (int) ((500L * ++compiled) / sourceCount);
-                    update("Compiling game code… " + compiled + " / " + sourceCount, Math.min(pct, 950));
+                if (script.equals("generate_guest.sh") && line.matches("Analyzing PCS[A-I][0-9]{5}")) {
+                    update(Stage.ANALYZE, "Reading executable and firmware functions", -1);
+                } else if (script.equals("generate_guest.sh") && line.matches("Generating PCS[A-I][0-9]{5} native sources")) {
+                    update(Stage.TRANSLATE, "Generating native C and guest memory images", -1);
+                } else if (script.equals("compile_guest.py")) {
+                    if (line.matches("Compiling [0-9]+ native files")) {
+                        sourceCount = Integer.parseInt(line.split(" ")[1]);
+                        update(Stage.COMPILE, "0 of " + sourceCount + " files compiled", 0);
+                    } else if (line.startsWith("Compiler workers: ")) {
+                        workers = line.substring("Compiler workers: ".length());
+                        update(Stage.COMPILE, compiled + " of " + sourceCount + " files compiled · " + workers,
+                                sourceCount == 0 ? -1 : Math.min(1000, 1000 * compiled / sourceCount));
+                    } else if (sourceCount > 0 && line.startsWith("Compiled ")) {
+                        compiled++;
+                        update(Stage.COMPILE, compiled + " of " + sourceCount + " files compiled"
+                                + (workers.isEmpty() ? "" : " · Up to " + workers),
+                                Math.min(1000, 1000 * compiled / sourceCount));
+                    } else if (line.equals("Linking native module")) {
+                        update(Stage.LINK, "Combining the compiled files into the Android library", -1);
+                    }
                 }
             }
+            checkCancelled();
+            if (process.waitFor() != 0) {
+                throw new IOException(last.isEmpty() ? "The build tool stopped." : last);
+            }
+            finished = true;
         } finally {
-            if (cancelled || Thread.currentThread().isInterrupted()) process.destroyForcibly();
-            activeProcess = null;
-        }
-        checkCancelled();
-        if (process.waitFor() != 0) {
-            throw new IOException(last.isEmpty() ? "The build tool stopped." : last);
+            synchronized (AndroidBuildService.class) {
+                if (!finished) stopProcess();
+                activeGroup = 0;
+                activeProcess = null;
+            }
+            if (!finished) process.waitFor();
         }
     }
 
@@ -421,9 +534,10 @@ public final class AndroidBuildService extends Service {
                 Path pupFile = work.resolve("PSVUPDAT.PUP");
                 Path extracted = work.resolve("unpacked-firmware");
                 copyVerifiedPup(input, pupFile);
-                update("Extracting official PS Vita firmware…", 100);
+                update(Stage.FIRMWARE, "Unpacking the firmware tools", -1);
                 unpackTools(tools);
-                run(tools, work, log, "extract_firmware.sh", 0, bin.resolve("libvita_python.so"), tools,
+                update(Stage.FIRMWARE, "Extracting the official PS Vita 3.74 update", -1);
+                run(tools, work, log, "extract_firmware.sh", bin.resolve("libvita_python.so"), tools,
                         pupFile, folder, extracted);
                 HostedBuild.remove(extracted);
                 Files.delete(pupFile);
@@ -493,13 +607,19 @@ public final class AndroidBuildService extends Service {
 
     private void unpackTools(Path directory) throws IOException {
         try (var zip = new ZipInputStream(getAssets().open("builder.zip"))) {
+            byte[] buffer = new byte[128 * 1024];
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 checkCancelled();
                 Path target = directory.resolve(entry.getName()).normalize();
                 if (!target.startsWith(directory)) throw new IOException("Invalid build toolkit.");
                 if (entry.isDirectory()) continue;
                 Files.createDirectories(target.getParent());
-                Files.copy(zip, target);
+                try (var output = Files.newOutputStream(target, java.nio.file.StandardOpenOption.CREATE_NEW)) {
+                    for (int count; (count = zip.read(buffer)) != -1; ) {
+                        checkCancelled();
+                        output.write(buffer, 0, count);
+                    }
+                }
             }
         }
     }

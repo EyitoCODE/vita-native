@@ -35,7 +35,7 @@ def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=Non
             title_id = pack_file.parent.name
             copy(pack_file, f'packs/{title_id}/pack.toml')
         copy(kit, 'kit')
-        for name in ('generate_guest.sh', 'compile_guest.sh', 'guest_module.c', 'guest_module.h', 'guest_module.map',
+        for name in ('generate_guest.sh', 'guest_module.c', 'guest_module.h', 'guest_module.map',
                      'experimental_launch.py', 'prepare_game.py', 'prepare_game.sh'):
             copy(android / name, name)
         for name in ('__init__.py', 'sfo.py'):

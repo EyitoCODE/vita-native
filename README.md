@@ -76,6 +76,13 @@ Supply that directory as `--muramasa-builder` alongside `--muramasa-split`.
 This APK ships the runtime and build tools. Its game module and memory images
 are built from the player's files on Android.
 
+The build screen and background notification show the current step out of eight,
+from firmware preparation through installation. The screen also shows bytes
+copied, native files compiled, and elapsed time. Compilation fills available
+CPU slots as files finish, with RAM reserved for Android. Large game dispatchers
+use an indexed address table to avoid optimizing a single switch with thousands
+of cases.
+
 For a direct builder APK, run `tools/build_debug.py` with `--builder <toolkit>`,
 `--runtime <arm64-library-directory>`, `--profile <title-profile-directory>`,
 `--exporter <nativ-SP-checkout>`, and `--sdl <matching SDL source archive>`.
