@@ -126,6 +126,11 @@ you played and which features you tried. Maintainers
 can add an exact title ID and version to `FULLY_PLAYABLE` in `Game.java` after
 verification.
 
+For rendering and gameplay reports, open the in-game sidebar and select
+**Export session logs** to save the current and previous session logs as a ZIP.
+Include the affected scene, render scale, and a screenshot or short recording
+when sharing the report.
+
 For an existing standalone save, exit gameplay, install the hosted APK, and run the copy before first Play. Pick a new local backup directory under `build/` or another private location. The tool copies `fs/savedata0` and `settings.ini` when present, keeps the original on the RP6, and refuses to overwrite an existing hosted title directory. Keep the standalone package until you have loaded the copied save. This copies Project Nativ saves. PS Vita and Vita3K save compatibility still require validation.
 
 ```text

@@ -20,6 +20,9 @@
 - [x] Verify that hosted playtime is recorded per title and that a matching extracted DLC folder can be discovered and installed on the RP6.
 - [x] Import a real Muramasa DLC folder and verify a copied Vita3K save imports intact on the RP6.
 - [ ] Validate Gravity Rush (`PCSA00011` and `PCSF00024`) through gameplay on the RP6. The US copy is available in the registered Vita3K folder.
+- [x] Reload the US Gravity Rush Episode 1 checkpoint on the RP6 and verify that opening dialogue and the 3D scene render with the Qualcomm system driver at 30 fps.
+- [x] Compare the reference port's duplicate-viewport fix with Project Nativ. The existing sample-space mapping passes the 360×204 viewport to 720×408 attachment case. The checked RP6 captures include ordinary passes and downscaled 4× passes. [Reference port rendering notes](https://github.com/notquite28/gravity-rush-recomp/blob/588c01e/PROGRESS.md#what-changed)
+- [ ] Capture the reported graphical artifact at the affected scene. Compare the system driver and Turnip at the same render scale and frame rate.
 - [x] Queue Rayman Legends while Gravity Rush is compiling on the RP6 and cancel the queued job independently.
 - [ ] Build and play through a Rayman Legends test with its experimental profile.
 - [ ] Compare saves, input, graphics, and audio for matching game regions and versions with the reference PS Vita.

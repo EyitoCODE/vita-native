@@ -315,6 +315,53 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
             try { saveSession.close(); }
             catch (java.io.IOException error) { Log.w(TAG, "Could not close the save session", error); }
         }''')
+    java = replace(java, 'import android.content.res.AssetManager;',
+                   'import android.content.Intent;\nimport android.content.res.AssetManager;')
+    java = replace(java, '"Capture frame", "Exit to library"', '"Capture frame", "Export session logs", "Exit to library"')
+    java = replace(java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
+                   '                else if (action == 4) exportSessionLogs();\n'
+                   '                else if (action == 5) new android.app.AlertDialog.Builder(this)')
+    java = java.rstrip()[:-1] + '''
+    private static final int EXPORT_SESSION_LOGS = 201;
+
+    private void exportSessionLogs() {
+        File data = new File(getFilesDir(), "games/" + hostedTitle());
+        if (!DiagnosticsExport.hasLogs(data)) {
+            Toast.makeText(this, "No session logs available.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/zip")
+                .putExtra(Intent.EXTRA_TITLE, "vita-native-" + hostedTitle() + "-session-logs.zip");
+        try {
+            startActivityForResult(picker, EXPORT_SESSION_LOGS);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            Toast.makeText(this, "Android's file picker is unavailable.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent intent) {
+        super.onActivityResult(request, result, intent);
+        if (request != EXPORT_SESSION_LOGS || result != RESULT_OK || intent == null || intent.getData() == null) return;
+        File data = new File(getFilesDir(), "games/" + hostedTitle());
+        new Thread(() -> {
+            String message;
+            try {
+                DiagnosticsExport.save(getApplicationContext(), data, intent.getData(), false);
+                message = "Session logs exported.";
+            } catch (Exception error) {
+                Log.w(TAG, "Could not export session logs", error);
+                message = "Could not export session logs.";
+            }
+            final String status = message;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) Toast.makeText(this, status, Toast.LENGTH_LONG).show();
+            });
+        }, "vita-native-session-export").start();
+    }
+}
+'''
     # A game restored from the launcher or frontend may have no library task underneath it.
     java = replace(java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");
