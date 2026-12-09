@@ -104,14 +104,14 @@ public final class AndroidBuildActivity extends Activity {
         buildScroll.addView(page);
         setContentView(buildScroll);
 
-        TextView title = text(page, "Build " + target.gameName, 24, FG, true);
+        TextView title = text(page, getString(R.string.build_title, target.gameName), 24, FG, true);
         title.setAccessibilityHeading(true);
         String subtitle = (target.gameVersion.isEmpty() ? "" : target.gameVersion + " · ")
                 + target.titleId + (target.experimental() ? " · Experimental build" : " · On-device native module build");
         text(page, subtitle, 14, MUTED, false).setPadding(0, dp(4), 0, dp(12));
 
         LinearLayout checksCard = card(page);
-        text(checksCard, "Before you build", 16, FG, true);
+        text(checksCard, getString(R.string.build_before), 16, FG, true);
         storageCheck = text(checksCard, "", 14, MUTED, false);
         storageCheck.setPadding(0, dp(6), 0, 0);
         buildFolderSpace = text(checksCard, "", 14, MUTED, false);
@@ -119,21 +119,21 @@ public final class AndroidBuildActivity extends Activity {
         batteryCheck = text(checksCard, "", 14, MUTED, false);
         batteryCheck.setPadding(0, dp(4), 0, 0);
         TextView note = text(checksCard,
-                "Building runs in the background and can take several minutes. Keep at least 2.0 GB free and do not force-close the app.",
+                getString(R.string.build_background),
                 13, MUTED, false);
         note.setPadding(0, dp(6), 0, 0);
 
         LinearLayout gameCard = card(page);
-        text(gameCard, "Setup 1 of 3 · Game files", 16, FG, true);
-        text(gameCard, "Choose the matching decrypted " + target.gameName + " ZIP or extracted Vita3K game folder.",
+        text(gameCard, getString(R.string.build_setup_game), 16, FG, true);
+        text(gameCard, getString(R.string.build_decrypted_input, target.gameName),
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
-        gameButton = button(gameCard, "Choose game ZIP", false, () -> pick(GAME));
-        gameFolderButton = button(gameCard, "Choose game folder", false,
+        gameButton = button(gameCard, getString(R.string.build_game_zip), false, () -> pick(GAME));
+        gameFolderButton = button(gameCard, getString(R.string.build_game_folder), false,
                 () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), GAME_FOLDER));
         ((LinearLayout.LayoutParams) gameFolderButton.getLayoutParams()).topMargin = dp(8);
         LibraryFiles.Vita3kSource vita3k = new LibraryFiles(this).vita3kSource();
         if (AndroidBuildService.supportsGameLicense(this)) {
-            Button licenseButton = button(gameCard, "Choose game license", false, () -> pick(GAME_LICENSE));
+            Button licenseButton = button(gameCard, getString(R.string.build_game_license), false, () -> pick(GAME_LICENSE));
             licenseButton.setTag("game-license");
             text(gameCard, vita3k != null && vita3k.licenses() != null
                             ? "Vita Native uses the matching base-game license from your linked folder when available."
@@ -144,16 +144,16 @@ public final class AndroidBuildActivity extends Activity {
         supportsPup = AndroidBuildService.supportsPup(this);
         if (supportsPup && saved == null && vita3k != null) firmware = vita3k.firmware();
         LinearLayout firmwareCard = card(page);
-        text(firmwareCard, "Setup 2 of 3 · Firmware", 16, FG, true);
+        text(firmwareCard, getString(R.string.build_setup_firmware), 16, FG, true);
         text(firmwareCard, supportsPup ? "Choose the official PS Vita 3.74 update (PSVUPDAT.PUP) or a decrypted firmware ZIP."
                 : "Include decrypted libc.suprx.elf, libfios2.suprx.elf, libgxm_es4.suprx.elf, and libgpu_es4.suprx.elf.",
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
         firmwareButton = button(firmwareCard, firmwareAction(), false, () -> pick(FIRMWARE));
-        Button downloadFirmware = button(firmwareCard, "Download official firmware", false, this::openFirmwarePage);
+        Button downloadFirmware = button(firmwareCard, getString(R.string.build_download_firmware), false, this::openFirmwarePage);
         ((LinearLayout.LayoutParams) downloadFirmware.getLayoutParams()).topMargin = dp(8);
 
         buildCard = card(page);
-        text(buildCard, "Setup 3 of 3 · Build native module", 16, FG, true);
+        text(buildCard, getString(R.string.build_setup_native), 16, FG, true);
         status = text(buildCard, "", 14, MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(0, dp(4), 0, dp(8));
@@ -170,9 +170,9 @@ public final class AndroidBuildActivity extends Activity {
         buildCard.addView(progressBar, barParams);
         progressBar.setVisibility(View.GONE);
 
-        buildButton = button(buildCard, "Build on this device", true, this::confirmBuild);
+        buildButton = button(buildCard, getString(R.string.build_on_device), true, this::confirmBuild);
 
-        cancelButton = button(buildCard, "Cancel build", false, () -> {
+        cancelButton = button(buildCard, getString(R.string.build_cancel), false, () -> {
             AndroidBuildService.requestCancel(target.titleId);
             renderState();
         });
@@ -181,14 +181,14 @@ public final class AndroidBuildActivity extends Activity {
         cancelButton.setLayoutParams(cancelMargin);
         cancelButton.setVisibility(View.GONE);
 
-        logButton = button(buildCard, "View build log", false, this::showBuildLog);
+        logButton = button(buildCard, getString(R.string.build_log), false, this::showBuildLog);
         LinearLayout.LayoutParams logMargin = (LinearLayout.LayoutParams) logButton.getLayoutParams();
         logMargin.topMargin = dp(8);
         logButton.setLayoutParams(logMargin);
         logButton.setVisibility(View.GONE);
-        exportLogButton = button(buildCard, "Export build log", false, this::pickLogDestination);
+        exportLogButton = button(buildCard, getString(R.string.build_export_log), false, this::pickLogDestination);
         exportLogButton.setVisibility(View.GONE);
-        reportButton = button(buildCard, "Report compatibility", false,
+        reportButton = button(buildCard, getString(R.string.report_compatibility), false,
                 () -> CompatibilityReport.open(this, target.titleId, target.gameName, target.gameVersion));
         reportButton.setVisibility(View.GONE);
 
@@ -238,7 +238,7 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private String firmwareAction() {
-        return supportsPup ? "Choose firmware ZIP or PUP" : "Choose firmware ZIP";
+        return supportsPup ? getString(R.string.build_firmware_pup) : getString(R.string.build_firmware_zip);
     }
 
     private void openFirmwarePage() {
@@ -247,9 +247,9 @@ public final class AndroidBuildActivity extends Activity {
                 + (supportsPup ? "Select the downloaded PSVUPDAT.PUP in Vita Native."
                 : "Prepare the decrypted firmware ZIP from that download, then select it in Vita Native.");
         new AlertDialog.Builder(this)
-                .setTitle("Download official firmware")
+                .setTitle(getString(R.string.build_download_firmware))
                 .setMessage(message)
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Open PlayStation Support", (dialog, which) -> {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -319,8 +319,8 @@ public final class AndroidBuildActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Start on-device build?")
                 .setMessage(message.toString())
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Start build", (dialog, which) -> startBuild())
+                .setNegativeButton(getString(R.string.cancel), null)
+                .setPositiveButton(getString(R.string.start_build), (dialog, which) -> startBuild())
                 .show();
     }
 
@@ -433,19 +433,19 @@ public final class AndroidBuildActivity extends Activity {
         }
 
         boolean folderSelected = game != null && android.provider.DocumentsContract.isTreeUri(game);
-        gameButton.setText(hasData ? "Game data ready" : game == null || folderSelected ? "Choose game ZIP" : "Game ZIP selected");
-        gameFolderButton.setText(folderSelected ? "Game folder selected" : "Choose game folder");
-        firmwareButton.setText(firmware == null ? firmwareAction() : "Firmware selected");
+        gameButton.setText(hasData ? getString(R.string.build_game_ready) : game == null || folderSelected ? getString(R.string.build_game_zip) : getString(R.string.build_game_zip_selected));
+        gameFolderButton.setText(folderSelected ? getString(R.string.build_game_folder_selected) : getString(R.string.build_game_folder));
+        firmwareButton.setText(firmware == null ? firmwareAction() : getString(R.string.build_firmware_selected));
         Button licenseButton = getWindow().getDecorView().findViewWithTag("game-license");
         if (licenseButton != null) {
-            licenseButton.setText(license == null ? "Choose game license" : "Game license selected");
+            licenseButton.setText(license == null ? getString(R.string.build_game_license) : getString(R.string.build_license_selected));
             licenseButton.setEnabled(!ready && !busy);
         }
         gameButton.setEnabled(!ready && !busy && !hasData);
         gameFolderButton.setEnabled(!ready && !busy && !hasData);
         firmwareButton.setEnabled(!ready && !busy);
-        buildButton.setText(ready ? "Back to library" : queuedBuild ? "Queued" : busy ? "Building…"
-                : AndroidBuildService.pendingCount() > 0 ? "Queue build" : "Build on this device");
+        buildButton.setText(ready ? getString(R.string.build_return) : queuedBuild ? getString(R.string.build_queued) : busy ? getString(R.string.build_running)
+                : AndroidBuildService.pendingCount() > 0 ? getString(R.string.build_queue) : getString(R.string.build_on_device));
         buildButton.setEnabled(ready || (!busy && target.canBuild() && (hasData || game != null) && firmware != null));
 
         if (busy) {
@@ -457,17 +457,17 @@ public final class AndroidBuildActivity extends Activity {
             cancelButton.setVisibility(View.VISIBLE);
             boolean cancelling = activeBuild && AndroidBuildService.cancelled;
             cancelButton.setEnabled(!cancelling);
-            cancelButton.setText(cancelling ? "Cancelling…" : "Cancel build");
+            cancelButton.setText(cancelling ? getString(R.string.build_cancelling) : getString(R.string.build_cancel));
         } else {
             progressBar.setVisibility(View.GONE);
             cancelButton.setVisibility(View.GONE);
         }
         showingProgress = busy;
 
-        String stateText = ready ? "Build complete."
-                : starting ? "Preparing the build…"
+        String stateText = ready ? getString(R.string.build_complete)
+                : starting ? getString(R.string.build_preparing)
                 : !startError.isEmpty() ? startError
-                : serviceState.isEmpty() ? "Select your game files and firmware above, then start the build."
+                : serviceState.isEmpty() ? getString(R.string.build_choose_inputs)
                 : serviceState;
         if (!stateText.contentEquals(status.getText())) status.setText(stateText);
         status.setTextColor((stateText.startsWith("Build failed") || stateText.equals("Build cancelled.")) ? WARN : MUTED);
@@ -485,7 +485,7 @@ public final class AndroidBuildActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         String elapsed = android.text.format.DateUtils.formatElapsedTime((now - AndroidBuildService.startedAt) / 1000);
         String step = android.text.format.DateUtils.formatElapsedTime((now - AndroidBuildService.stageStartedAt) / 1000);
-        String telemetry = "Elapsed " + elapsed + " · Current step " + step;
+        String telemetry = getString(R.string.build_elapsed, elapsed, step);
         if (!telemetry.contentEquals(buildTelemetry.getText())) buildTelemetry.setText(telemetry);
     }
 

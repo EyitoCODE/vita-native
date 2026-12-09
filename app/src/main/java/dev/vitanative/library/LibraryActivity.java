@@ -92,7 +92,7 @@ public final class LibraryActivity extends Activity {
 
     private enum SetupStep { SOURCE, VITA3K, VITA3K_PLUS, FOLDERS }
 
-    private static final String[] FILTERS = {"All", "Built", "Unbuilt"};
+    private static final int[] FILTERS = {R.string.all_games, R.string.built_games, R.string.unbuilt_games};
     private int filter;
     private Tab active = Tab.LIBRARY;
     private Section section = Section.LIBRARY;
@@ -270,29 +270,29 @@ public final class LibraryActivity extends Activity {
         page.setPadding(padding, padding, padding, padding);
         page.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(page);
-        heading(page, "Set up Vita Native", 26, TEXT).setAccessibilityHeading(true);
+        heading(page, getString(R.string.setup_title), 26, TEXT).setAccessibilityHeading(true);
         switch (setupStep) {
             case SOURCE -> {
-                heading(page, "Do you use Vita3K or Vita3K Plus?", 18, TEXT);
-                action(page, "I use Vita3K", true, () -> openSetup(SetupStep.VITA3K));
-                action(page, "I use Vita3K Plus", false, () -> openSetup(SetupStep.VITA3K_PLUS));
-                action(page, "Set up folders manually", false, () -> openSetup(SetupStep.FOLDERS));
-                action(page, "Set up later", false, this::finishSetup);
+                heading(page, getString(R.string.setup_source), 18, TEXT);
+                action(page, getString(R.string.setup_use_vita3k), true, () -> openSetup(SetupStep.VITA3K));
+                action(page, getString(R.string.setup_use_vita3k_plus), false, () -> openSetup(SetupStep.VITA3K_PLUS));
+                action(page, getString(R.string.setup_manual), false, () -> openSetup(SetupStep.FOLDERS));
+                action(page, getString(R.string.setup_later), false, this::finishSetup);
             }
             case VITA3K, VITA3K_PLUS -> {
                 String app = setupStep == SetupStep.VITA3K ? "Vita3K" : "Vita3K Plus";
-                heading(page, "Choose your " + app + " storage folder", 18, TEXT);
-                heading(page, "Select the folder that contains ux0, or select ux0 itself. If Android hides the app’s folder, use the emulator’s storage folder in shared storage or on your SD card.", 15, SUBTLE);
-                heading(page, "Vita Native copies linked saves into empty save locations during setup.", 15, SUBTLE);
-                action(page, "Choose " + app + " folder", true, this::pickVita3kSource);
-                action(page, "Set up folders manually", false, () -> openSetup(SetupStep.FOLDERS));
-                action(page, "Back", false, () -> openSetup(SetupStep.SOURCE));
+                heading(page, getString(R.string.setup_choose_storage, app), 18, TEXT);
+                heading(page, getString(R.string.setup_storage_help), 15, SUBTLE);
+                heading(page, getString(R.string.setup_save_help), 15, SUBTLE);
+                action(page, getString(R.string.setup_choose_link, app), true, this::pickVita3kSource);
+                action(page, getString(R.string.setup_manual), false, () -> openSetup(SetupStep.FOLDERS));
+                action(page, getString(R.string.back), false, () -> openSetup(SetupStep.SOURCE));
             }
             case FOLDERS -> {
                 LibraryFiles files = new LibraryFiles(this);
                 LibraryFiles.Vita3kSource source = files.vita3kSource();
                 if (source != null) {
-                    heading(page, source.app() + " folder linked", 19, TEXT);
+                    heading(page, getString(R.string.setup_linked, source.app()), 19, TEXT);
                     heading(page, LibraryFiles.path(source.root()), 15, SUBTLE);
                     java.util.ArrayList<String> found = new java.util.ArrayList<>();
                     if (source.games() != null) found.add("games");
@@ -300,37 +300,37 @@ public final class LibraryActivity extends Activity {
                     if (source.licenses() != null) found.add("licenses");
                     if (source.users() != null) found.add("save locations");
                     if (source.firmware() != null) found.add("firmware");
-                    heading(page, found.isEmpty() ? "No game data folders found yet." : "Available from this folder: "
+                    heading(page, found.isEmpty() ? getString(R.string.setup_no_game_folders) : "Available from this folder: "
                             + String.join(", ", found) + ".", 15, SUBTLE);
                     if (!setupSaveSummary.isEmpty()) {
                         heading(page, setupSaveSummary, 15, TEXT)
                                 .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                     }
                     if (source.users() != null) {
-                        action(page, "Import " + source.app() + " saves", false,
+                        action(page, getString(R.string.setup_import_linked_saves, source.app()), false,
                                 () -> chooseSetupSaveUser(files, source));
                     }
-                    action(page, "Change Vita3K folder", false, () -> openSetup(SetupStep.SOURCE));
-                    action(page, "Disconnect Vita3K folder", false, () -> {
+                    action(page, getString(R.string.setup_change_folder), false, () -> openSetup(SetupStep.SOURCE));
+                    action(page, getString(R.string.setup_disconnect_folder), false, () -> {
                         if (saving) return;
                         files.setVita3kSource(null);
                         setupSaveSummary = "";
                         showSetup();
                     });
                 } else {
-                    heading(page, "Choose where your games and optional files are stored.", 15, SUBTLE);
-                    action(page, "Link a Vita3K folder", false, () -> openSetup(SetupStep.SOURCE));
+                    heading(page, getString(R.string.setup_choose_folders), 15, SUBTLE);
+                    action(page, getString(R.string.setup_link_folder), false, () -> openSetup(SetupStep.SOURCE));
                 }
                 for (LibraryFiles.Kind kind : LibraryFiles.Kind.values()) {
                     Uri folder = files.primary(kind);
                     String description = folder == null ? switch (kind) {
-                        case GAME -> "Vita game folders and PKGs";
-                        case DLC -> "Optional add-ons";
-                        case BUILD -> "Native build storage";
+                        case GAME -> getString(R.string.setup_game_folders);
+                        case DLC -> getString(R.string.setup_addons);
+                        case BUILD -> getString(R.string.setup_build_storage);
                     } : LibraryFiles.path(folder);
                     settingRow(page, kind.label, description, () -> librarySettings.chooseRoot(kind, true));
                 }
-                action(page, "Open library", true, this::finishSetup);
+                action(page, getString(R.string.setup_open_library), true, this::finishSetup);
             }
         }
         status = heading(page, "", 15, TEXT);
@@ -442,7 +442,7 @@ public final class LibraryActivity extends Activity {
             page.addView(tabs);
             for (int i = 0; i < FILTERS.length; i++) {
                 int index = i;
-                Button item = button(FILTERS[i], i == filter);
+                Button item = button(getString(FILTERS[i]), i == filter);
                 item.setTag("filter." + i);
                 item.setSelected(i == filter);
                 if (i == filter) selectedTab = item;
@@ -480,16 +480,21 @@ public final class LibraryActivity extends Activity {
         Button back = button("←", false);
         back.setTextSize(27);
         back.setPadding(0, 0, 0, 0);
-        back.setContentDescription("Back");
+        back.setContentDescription(getString(R.string.back));
         back.setTag("back");
         back.setOnClickListener(view -> onBackPressed());
         LinearLayout.LayoutParams backSlot = new LinearLayout.LayoutParams(dp(48), dp(48));
         backSlot.rightMargin = dp(12);
         toolbar.addView(back, backSlot);
-        String label = active.label;
+        String label = getString(switch (active) {
+            case LIBRARY -> R.string.library;
+            case BUILDS -> R.string.builds;
+            case STORAGE -> R.string.storage;
+            case SETTINGS -> R.string.settings;
+        });
         if (active == Tab.SETTINGS) {
-            label = editingGame == null ? "Settings / " + section.label
-                    : gameSettingsOverview ? "Game settings" : editingGame.name() + " / " + gameSectionLabel(section);
+            label = editingGame == null ? getString(R.string.settings_category, sectionLabel(section))
+                    : gameSettingsOverview ? getString(R.string.game_settings) : editingGame.name() + " / " + gameSectionLabel(section);
         }
         TextView toolbarTitle = heading(toolbar, label, 22, TEXT);
         toolbarTitle.setAccessibilityHeading(true);
@@ -497,7 +502,7 @@ public final class LibraryActivity extends Activity {
         Button settings = button("⚙", active == Tab.SETTINGS);
         settings.setTextSize(27);
         settings.setPadding(0, 0, 0, 0);
-        settings.setContentDescription("Settings");
+        settings.setContentDescription(getString(R.string.settings));
         settings.setTag("settings");
         settings.setOnClickListener(view -> switchTab(Tab.SETTINGS, false));
         toolbar.addView(settings, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -570,7 +575,7 @@ public final class LibraryActivity extends Activity {
         List<LibraryFiles.Entry> visible = libraryEntries.stream()
                 .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
         if (visible.isEmpty()) {
-            heading(page, "No games in this filter", 22, SUBTLE);
+            heading(page, getString(R.string.empty_filter), 22, SUBTLE);
             return;
         }
         if (!matchesFilter(selected)) selected = visible.get(0).game();
@@ -654,8 +659,8 @@ public final class LibraryActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END);
         footer.addView(actions, new LinearLayout.LayoutParams(wide ? -2 : -1, -2));
-        gameSettingsButton = action(actions, "Game settings", false, this::openGameSettings);
-        playButton = action(actions, "Play", true, () -> primaryGameAction(selected));
+        gameSettingsButton = action(actions, getString(R.string.game_settings), false, this::openGameSettings);
+        playButton = action(actions, getString(R.string.play), true, () -> primaryGameAction(selected));
         View.OnKeyListener returnToCard = (view, key, event) -> {
             if (key != KeyEvent.KEYCODE_DPAD_UP || event.getAction() != KeyEvent.ACTION_DOWN) return false;
             View card = root.findViewWithTag("game." + selected.titleId());
@@ -680,7 +685,7 @@ public final class LibraryActivity extends Activity {
         } else if (hasBuildPath(selected) && !installed(selected)) {
             heading(page, "Build and install your native APK on the PC using Project Nativ.", 15, SUBTLE);
         }
-        buildPlay = action(page, "Play", true, () -> primaryGameAction(selected));
+        buildPlay = action(page, getString(R.string.play), true, () -> primaryGameAction(selected));
         action(page, "View build guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
     }
 
@@ -757,7 +762,7 @@ public final class LibraryActivity extends Activity {
         heading(gameCard, game.name(), spacious ? 22 : 20, TEXT).setAccessibilityHeading(true);
         heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()), spacious ? 14 : 13, SUBTLE);
         heading(gameCard, gameStatus(game), spacious ? 14 : 13, SUBTLE);
-        action(gameCard, "Play", true, () -> play(game)).setEnabled(installed(game));
+        action(gameCard, getString(R.string.play), true, () -> play(game)).setEnabled(installed(game));
 
         LinearLayout areas = new LinearLayout(this);
         areas.setOrientation(LinearLayout.VERTICAL);
@@ -800,14 +805,24 @@ public final class LibraryActivity extends Activity {
                 row.addView(tile, slot);
             }
         }
-        action(areas, "Report compatibility", false,
+        action(areas, getString(R.string.report_compatibility), false,
                 () -> CompatibilityReport.open(this, game.titleId(), game.name(), game.version()));
     }
 
     private String gameSectionLabel(Section entry) {
         return switch (entry) {
-            case CONSOLE -> "Game options";
-            case SCREENS -> "Display";
+            case CONSOLE -> getString(R.string.game_options);
+            case SCREENS -> getString(R.string.display);
+            default -> sectionLabel(entry);
+        };
+    }
+
+    private String sectionLabel(Section entry) {
+        return switch (entry) {
+            case LIBRARY -> getString(R.string.library);
+            case GRAPHICS -> getString(R.string.graphics);
+            case CONTROLS -> getString(R.string.controls);
+            case SAVES -> getString(R.string.saves);
             default -> entry.label;
         };
     }
@@ -857,17 +872,17 @@ public final class LibraryActivity extends Activity {
         }
         HostedSaves saves = hostedSaves(game);
         heading(page, "Quit the game before managing saves.", 14, SUBTLE);
-        settingRow(page, "Back up saves", "Keep a local copy and optionally export a ZIP",
+        settingRow(page, getString(R.string.back_up_saves), "Keep a local copy and optionally export a ZIP",
                 () -> runSaveTask(saves::backup, name -> {
                     new AlertDialog.Builder(this).setTitle("Backup created")
                             .setMessage("Export a ZIP to transfer this save to another device.")
-                            .setNegativeButton("Done", null)
+                            .setNegativeButton(getString(R.string.done), null)
                             .setPositiveButton("Export ZIP", (dialog, which) -> openSavePicker(game, name))
                             .show();
                 }));
-        settingRow(page, "Restore saves", "Choose a local backup",
+        settingRow(page, getString(R.string.restore_saves), "Choose a local backup",
                 () -> runSaveTask(saves::backups, names -> chooseSaveBackup(game, saves, names)));
-        settingRow(page, "Import saves", "Choose a compatible save ZIP from Android storage",
+        settingRow(page, getString(R.string.import_saves), "Choose a compatible save ZIP from Android storage",
                 () -> openSavePicker(game, null));
         LibraryFiles files = new LibraryFiles(this);
         LibraryFiles.Vita3kSource vita3k = files.vita3kSource();
@@ -875,7 +890,7 @@ public final class LibraryActivity extends Activity {
             settingRow(page, "Import " + vita3k.app() + " save", "Copy a save for this title from the linked folder",
                     () -> chooseVita3kSave(game, files, vita3k.app()));
         }
-        settingRow(page, "Delete save data", "Back up and remove the current save",
+        settingRow(page, getString(R.string.delete_save_data), "Back up and remove the current save",
                 () -> confirmSaveChange("Delete save data?", game, "Delete", () -> runSaveTask(() -> {
                     saves.delete();
                     return "Save data deleted. A backup is available under Restore saves.";
@@ -897,7 +912,7 @@ public final class LibraryActivity extends Activity {
                                     return "Save imported from " + app + ".";
                                 }, this::saveResult)));
             }
-            picker.setNegativeButton("Cancel", null).show();
+            picker.setNegativeButton(getString(R.string.cancel), null).show();
         });
     }
 
@@ -911,7 +926,7 @@ public final class LibraryActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("Import DLC")
                         .setItems(new String[]{"Choose ZIP", "Choose add-on folder"},
                                 (dialog, which) -> chooseDlc(game, which == 1))
-                        .setNegativeButton("Cancel", null).show());
+                        .setNegativeButton(getString(R.string.cancel), null).show());
         HostedBuild target = hostedBuildFor(game);
         VitaAddons addons = new VitaAddons(this, target);
         try {
@@ -920,7 +935,7 @@ public final class LibraryActivity extends Activity {
             for (String name : names) {
                 settingRow(page, name, "Manage add-on", () -> new AlertDialog.Builder(this)
                         .setTitle("Remove this add-on?").setMessage(name)
-                        .setNegativeButton("Cancel", null).setPositiveButton("Remove", (dialog, which) ->
+                        .setNegativeButton(getString(R.string.cancel), null).setPositiveButton("Remove", (dialog, which) ->
                                 runFileTask("DLC operation failed", () -> {
                                     addons.remove(name);
                                     return "DLC removed.";
@@ -990,8 +1005,8 @@ public final class LibraryActivity extends Activity {
     }
 
     private void chooseSaveBackup(Game game, HostedSaves saves, List<String> names) {
-        AlertDialog.Builder picker = new AlertDialog.Builder(this).setTitle("Restore saves")
-                .setNegativeButton("Cancel", null);
+        AlertDialog.Builder picker = new AlertDialog.Builder(this).setTitle(getString(R.string.restore_saves))
+                .setNegativeButton(getString(R.string.cancel), null);
         if (names.isEmpty()) picker.setMessage("No local backups yet. Use Import saves to restore a ZIP.");
         else picker.setItems(names.stream().map(name -> {
             String[] parts = name.split("_", 5);
@@ -1008,7 +1023,7 @@ public final class LibraryActivity extends Activity {
     private void confirmSaveChange(String title, Game game, String action, Runnable change) {
         new AlertDialog.Builder(this).setTitle(title)
                 .setMessage(game.name() + "\n\nVita Native backs up any current save before making this change.")
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton(action, (dialog, which) -> change.run()).show();
     }
 
@@ -1239,7 +1254,7 @@ public final class LibraryActivity extends Activity {
             description += " This also resets the shared charging and overnight build preferences.";
         }
         new AlertDialog.Builder(this).setTitle(all ? "Reset all settings?" : "Reset " + section.label + " settings?")
-                .setMessage(description).setNegativeButton("Cancel", null)
+                .setMessage(description).setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Reset", (dialog, which) -> {
                     SharedPreferences.Editor changes = preferences.edit();
                     String prefix = game == null ? "" : "game." + game.titleId() + ".";
@@ -1321,8 +1336,8 @@ public final class LibraryActivity extends Activity {
             case APP -> {
                 if (settingsPage == 0) {
                     settingChoice(page, "Startup page", STARTUP, new String[]{"Library", "Last main tab"}, null);
-                    action(page, "Edit setup", false, () -> openSetup(SetupStep.FOLDERS));
-                    action(page, "Restart setup guide", false, () -> {
+                    action(page, getString(R.string.edit_setup), false, () -> openSetup(SetupStep.FOLDERS));
+                    action(page, getString(R.string.restart_setup), false, () -> {
                         new LibraryFiles(this).restartSetup();
                         openSetup(SetupStep.SOURCE);
                     });
@@ -1390,7 +1405,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private Button settingsTab(Section entry) {
-        Button tab = button(entry.label, entry == section);
+        Button tab = button(sectionLabel(entry), entry == section);
         tab.setPadding(dp(2), 0, dp(2), 0);
         tab.setSelected(entry == section);
         if (entry == section) sectionButton = tab;
@@ -1474,7 +1489,7 @@ public final class LibraryActivity extends Activity {
                         preferences.edit().putString(key(game, "driver_uri"), index == 0 ? "" : available.get(index - 1).uri()).apply();
                         dialog.dismiss();
                         showPage(false);
-                    }).setNegativeButton("Cancel", null).show();
+                    }).setNegativeButton(getString(R.string.cancel), null).show();
         });
         heading(page, "Driver changes apply on the next game start. Incompatible drivers fall back to the system driver.", 15, SUBTLE);
         action(page, "Import GPU driver ZIP", false, () -> {
@@ -1573,7 +1588,7 @@ public final class LibraryActivity extends Activity {
     private void confirmRemoveProfile(UserProfiles.Profile profile) {
         new AlertDialog.Builder(this).setTitle("Remove " + profile.name() + "?")
                 .setMessage("This deletes the profile's Vita Native preferences. Game saves stay in their original folders.")
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Remove profile", (dialog, which) -> {
                     profiles.remove(profile);
                     String folder = profile.vita3kFolder();
@@ -1606,14 +1621,14 @@ public final class LibraryActivity extends Activity {
             profiles.switchTo(available.get(index));
             dialog.dismiss();
             applyProfile();
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton(getString(R.string.cancel), null).show();
     }
 
     private void pickVita3kUser() {
         new AlertDialog.Builder(this).setTitle("Import Vita3K user")
                 .setMessage("Choose the Vita3K user folder that contains savedata, such as ux0/user/00. "
                         + "If Android hides your Vita3K folder, use a copy in shared storage.")
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Choose folder", (dialog, which) -> {
                     Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
@@ -1654,7 +1669,7 @@ public final class LibraryActivity extends Activity {
         if (vita3kFolder != null) nameField.setText("Vita3K user");
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(vita3kFolder == null ? "Add local profile" : "Import Vita3K user")
-                .setView(nameField).setNegativeButton("Cancel", null)
+                .setView(nameField).setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Create profile", null).create();
         dialog.setOnDismissListener(ignored -> pendingVita3kUser = null);
         dialog.show();
@@ -1734,7 +1749,7 @@ public final class LibraryActivity extends Activity {
                         refreshSettings(false);
                         View target = getWindow().getDecorView().findViewWithTag("preference." + preference);
                         if (controller && target != null) target.requestFocusFromTouch();
-                    }).setNegativeButton("Cancel", null).show();
+                    }).setNegativeButton(getString(R.string.cancel), null).show();
         }).setTag("preference." + preference);
     }
 
@@ -1859,15 +1874,15 @@ public final class LibraryActivity extends Activity {
             return hostedSetup(game) != null ? "Hosted by Vita Native" : "Ready to play";
         }
         if (AndroidBuildService.building(game.titleId())) return "Building";
-        if (AndroidBuildService.queued(game.titleId())) return "Queued";
+        if (AndroidBuildService.queued(game.titleId())) return getString(R.string.build_queued);
         if (hostedBuildFor(game).experimental()) return "Experimental · Needs a build";
         return hasBuildPath(game) ? "Needs a build" : "Not supported yet";
     }
 
     private String primaryLabel(Game game) {
-        if (installed(game)) return "Play";
-        if (AndroidBuildService.building(game.titleId()) || AndroidBuildService.queued(game.titleId())) return "View build";
-        return hasBuildPath(game) ? "Build" : "Unavailable";
+        if (installed(game)) return getString(R.string.play);
+        if (AndroidBuildService.building(game.titleId()) || AndroidBuildService.queued(game.titleId())) return getString(R.string.view_build);
+        return hasBuildPath(game) ? getString(R.string.build) : getString(R.string.unavailable);
     }
 
     // The same tile action opens an installed game or passes a discovered source URI to the build screen.
@@ -1932,7 +1947,7 @@ public final class LibraryActivity extends Activity {
     private void play(Game game) {
         if (installed(game) && effectiveChoice(game, "launch") == 1) {
             new AlertDialog.Builder(this).setTitle("Open " + game.name() + "?")
-                    .setNegativeButton("Cancel", null)
+                    .setNegativeButton(getString(R.string.cancel), null)
                     .setPositiveButton("Open", (dialog, which) -> openBuild(game)).show();
             return;
         }
@@ -1992,7 +2007,7 @@ public final class LibraryActivity extends Activity {
                 } catch (IOException | SecurityException error) {
                     new AlertDialog.Builder(this).setTitle("GPU driver unavailable")
                             .setMessage("Reconnect the storage containing the driver ZIP, or start with the system driver.")
-                            .setNegativeButton("Cancel", null)
+                            .setNegativeButton(getString(R.string.cancel), null)
                             .setPositiveButton("Use system driver", (dialog, which) -> launchBuild(game, applyGraphics, true, standalone)).show();
                     return;
                 }

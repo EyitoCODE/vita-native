@@ -186,12 +186,13 @@ PREPARE_DRIVER = r'''
             String failure = null;
             String id = null;
             try {
-                android.content.SharedPreferences cache = getSharedPreferences("vita-native-drivers", MODE_PRIVATE);
+                android.content.SharedPreferences cache = getSharedPreferences("vita-native-verified-drivers", MODE_PRIVATE);
                 String revision = options.getString("driver_revision", "");
-                String cacheKey = revision.isEmpty() ? uri : uri + "#" + revision;
+                if (revision.isEmpty()) throw new java.io.IOException("Reimport the driver before using it.");
+                String cacheKey = uri + "#" + revision;
                 DriverStore.Driver driver = drivers.find(cache.getString(cacheKey, null));
                 if (driver == null) {
-                    driver = drivers.install(Uri.parse(uri));
+                    driver = drivers.install(Uri.parse(uri), revision);
                     cache.edit().putString(cacheKey, driver.id).apply();
                 }
                 id = driver.id;
@@ -240,6 +241,21 @@ def main():
     subprocess.run([sys.executable, str(Path(__file__).with_name("enable_nativ_graphics.py")),
                     str(args.exporter)], check=True)
     android = args.exporter / "runtime/platform/android"
+    driver_store = android / "DriverStore.java"
+    driver_source = driver_store.read_text(encoding="utf-8")
+    if "Driver install(Uri uri, String revision)" not in driver_source:
+        driver_source = replace_once(driver_source, "    Driver install(Uri uri) throws Exception {", """    Driver install(Uri uri) throws Exception {
+        return install(uri, null);
+    }
+
+    Driver install(Uri uri, String revision) throws Exception {""")
+        driver_source = replace_once(driver_source, "                DriverPackage.copy(input, archive, DriverPackage.MAX_PACKAGE);", """                java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                DriverPackage.copy(new java.security.DigestInputStream(input, digest), archive, DriverPackage.MAX_PACKAGE);
+                String actual = android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP);
+                if (revision != null && !revision.equals(actual)) {
+                    throw new IOException("The GPU driver ZIP changed. Reimport it before using it.");
+                }""")
+        driver_store.write_text(driver_source, encoding="utf-8")
     setup = android / "SetupActivity.java"
     activity = android / "NativActivity.java"
     pipeline = args.exporter / "pipeline/apk.py"

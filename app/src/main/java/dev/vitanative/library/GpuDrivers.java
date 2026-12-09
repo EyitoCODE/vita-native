@@ -46,7 +46,8 @@ final class GpuDrivers {
         InputStream source = context.getContentResolver().openInputStream(uri);
         if (source == null) throw new IOException("The driver ZIP could not be opened.");
         java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-        try (ZipInputStream zip = new ZipInputStream(new java.security.DigestInputStream(source, digest))) {
+        try (var archive = new java.security.DigestInputStream(source, digest);
+                ZipInputStream zip = new ZipInputStream(archive)) {
             long total = 0;
             JSONObject json = null;
             java.util.Map<String, byte[]> libraries = new java.util.HashMap<>();
@@ -71,6 +72,14 @@ final class GpuDrivers {
                 }
                 if (meta) json = new JSONObject(new String(metadata.toByteArray(), StandardCharsets.UTF_8));
                 if (libraryEntry) libraries.put(path, header.toByteArray());
+            }
+            // ZipInputStream stops at the central directory. Include the rest of
+            // the file so the runtime can verify the exact bytes it installs.
+            byte[] remaining = new byte[8192];
+            long trailer = 0;
+            for (int count; (count = archive.read(remaining)) != -1;) {
+                trailer += count;
+                if (trailer > 16L * 1024 * 1024) throw new IOException("Driver archive trailer is too large.");
             }
             if (json == null) throw new IOException("Choose a driver ZIP containing meta.json.");
             String name = json.getString("name").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();

@@ -101,9 +101,12 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         unsigned = tmp / "unsigned.apk"
         compiled = tmp / "resources.zip"
         run(aapt, "compile", "--dir", APP / "res", "-o", compiled)
-        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-A", assets, "-o", unsigned, compiled)
+        generated = tmp / "generated"
+        generated.mkdir()
+        run(aapt, "link", "-I", android, "--manifest", manifest_path, "-A", assets,
+            "--java", generated, "--custom-package", PRODUCTION_ID, "-o", unsigned, compiled)
         run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
-            "-d", classes, *sources)
+            "-d", classes, *sources, *sorted(generated.rglob("*.java")))
         run(java, "-cp", d8, "com.android.tools.r8.D8", "--lib", android,
             "--min-api", min_sdk, "--output", dex, *sorted(classes.rglob("*.class")))
         with zipfile.ZipFile(unsigned, "a") as archive:

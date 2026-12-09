@@ -28,6 +28,8 @@ That build includes the library, setup, and support for compatible standalone po
 2. **Choose a game.** Use **All**, **Built**, or **Unbuilt** to find it. Select **Play** for a ready native build. In a builder-enabled APK, choose **Build**, select the matching decrypted game folder or ZIP and the firmware listed on screen, then select **Build on this device**.
 3. **Manage settings and saves.** Open **Game settings** for graphics, game options, controls, display, saves, and DLC where supported. In a compatible native build, press Android Back or swipe in from the left edge for the game sidebar and **Quick settings**.
 
+Vita Native follows Android's language settings by default. Setup, the library, and the build screen have English and German text, with English fallback where a translation is unavailable. Game language and in-game menu language have separate overrides.
+
 To change your folders later, use **Settings → App → Startup → Edit setup**. **Restart setup guide** returns to the initial choices.
 
 | Setup guide | Per-game settings |
