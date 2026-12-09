@@ -10,7 +10,7 @@ Vita Native is an experimental PS Vita game library and native build launcher fo
 
 ## Build and use the app
 
-The first public APK is in preparation. You can build and install a debug APK from source today.
+Check [GitHub Releases](https://github.com/EyitoCODE/vita-native/releases) for signed prerelease APKs. You can also build and install a debug APK from source.
 
 - **Android Studio** — Open the repository, use JDK 17 and Android SDK Platform 35, then run the `app` configuration on your device.
 - **Command line** — With JDK 17, Android SDK Platform 35, and Android build-tools installed, replace the example paths and run the commands below. Enable USB debugging on the connected device for the install. [Android Debug Bridge](https://developer.android.com/tools/adb#move)
@@ -54,3 +54,7 @@ RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rus
 - [nativ-SP](https://github.com/Luufen/nativ-SP)
 - [Peanuts Native](https://github.com/igawa6/peanuts-native)
 - [Vita3K](https://github.com/Vita3K/Vita3K)
+
+## License
+
+Vita Native's source code is licensed under [GPL-2.0-or-later](LICENSE). Third-party components retain their own licenses. [Dependency sources](docs/third-party.md)
