@@ -3,6 +3,7 @@ package dev.vitanative.library;
 import java.util.List;
 import java.util.Locale;
 
+/** Maps the device language to a region on Sony's firmware support site. */
 final class FirmwareLinks {
     private static final String DEFAULT = "en-us";
     private static final List<String> STOREFRONTS = List.of(

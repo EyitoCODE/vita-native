@@ -28,9 +28,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
 
+/** Indexes Android document-provider trees and app-private installs. External sources remain references until copied by an importer. */
 final class LibraryFiles {
     enum Kind {
-        GAME("Game folder"), DLC("DLC folder"), BUILD("Build folder"), FRONTEND("Frontend folder");
+        GAME("Game folder"), DLC("DLC folder"), BUILD("Build folder");
         final String label;
         Kind(String label) { this.label = label; }
     }
@@ -120,6 +121,7 @@ final class LibraryFiles {
 
     static String path(Uri tree) { return DocumentsContract.getDocumentId(treeDocument(tree)); }
 
+    // Older installs with registered sources already completed the equivalent of setup.
     boolean needsSetup() {
         if (storage.contains("setup_complete")) return !storage.getBoolean("setup_complete", false);
         boolean firstRun = folders().isEmpty() && entries("imports").isEmpty() && vita3kSource() == null;
@@ -155,6 +157,7 @@ final class LibraryFiles {
 
     private static String string(Uri uri) { return uri == null ? null : uri.toString(); }
 
+    // Keep the tree URI for its persisted grant and derive child document URIs for the recognized Vita folders.
     Vita3kSource inspectVita3k(Uri tree, String app) throws IOException {
         if (!isTreeSelection(tree)) throw new IOException("Choose the Vita3K storage folder.");
         Uri root = treeDocument(tree);
@@ -238,6 +241,7 @@ final class LibraryFiles {
         return users;
     }
 
+    // Setup seeds missing title saves only. HostedSaves makes the absence check while holding the same lock as the game.
     SaveImport importVita3kSaves(Vita3kSaveUser user) throws IOException {
         int copied = 0;
         int existing = 0;
@@ -264,7 +268,7 @@ final class LibraryFiles {
         Vita3kSource vita3k = vita3kSource();
         if (vita3k != null && vita3k.games() != null) sources.add(new Folder(Kind.GAME, vita3k.games()));
         for (Folder folder : sources) {
-            if (folder.kind() == Kind.FRONTEND || folder.kind() == Kind.DLC) continue;
+            if (folder.kind() == Kind.DLC) continue;
             try {
                 unavailable += scanFolder(folder.kind(), treeDocument(folder.uri()), 2, found);
             } catch (IOException | RuntimeException error) {
@@ -399,6 +403,7 @@ final class LibraryFiles {
     }
     record Catalog(List<Entry> entries, int unavailable) {}
 
+    // Merge known titles, discovered sources, and installed experimental builds using title ID as the catalog key.
     Catalog catalog() {
         Scan scan = scan();
         Map<String, Entry> games = new LinkedHashMap<>();
@@ -718,6 +723,7 @@ final class LibraryFiles {
         if (!DocumentsContract.deleteDocument(resolver, match.copy().uri())) throw new IOException("Could not remove the copy.");
     }
 
+    // Read back and verify the copy before asking the document provider to remove the source.
     boolean move(Item item, Uri destination) throws IOException {
         if (!managedFile(item) || !writable(item) || protectedPath(treeDocument(destination))) {
             throw new IOException("Choose a writable PKG or APK outside save folders.");

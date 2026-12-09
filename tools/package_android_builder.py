@@ -7,6 +7,7 @@ import zipfile
 
 
 def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None, firmware_crypto=None):
+    """Package tool inputs and write APK markers for the capabilities they provide."""
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(zig / 'zig', output / 'libvita_zig.so')
     shutil.copyfile(runner, output / 'libvita_python.so')

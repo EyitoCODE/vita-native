@@ -1,0 +1,58 @@
+# Building Vita Native
+
+This guide covers local builds. For the launcher, device requirements, and first-run steps, see the [README](../README.md#build-and-use-the-app). For the RP6 dev app, production signing, and public release process, see [Releasing Vita Native](releasing.md).
+
+## Build on the handheld
+
+The builder-enabled APK needs a compatible shared Android runtime, local title metadata, and a tool bundle. Assemble it on a computer before building games on Android.
+
+1. Use matching Project Nativ and nativ-SP sources and Android tools. The original prototype used nativ-SP commit `93bf3631a779ec239e2b83d6b92bc3b54a9053b6` and the SDL3 3.4.16 source archive. Run `tools/integrate_runtime.py` on the local exporter and then `tools/split_android_runtime.py` to enable a separately loaded guest. Build the runtime with `TARGET=android-arm64` and `VITANATIVE_SPLIT_DIR` pointing to your output directory. The builder needs `libmain.so`, `libSDL3.so`, and the Vulkan and driver helper libraries from the matching Android toolchain.
+2. Use `tools/package_android_builder.py` to assemble the ARM64 Zig toolchain, the Android CPython runner and libraries, Capstone, the selected Project Nativ sources and pack files, and the local Android compiler kit. Run it with `--help` for the required input paths. The toolkit is built from local dependencies.
+3. Prepare a title-profile directory with `title.json`, `launch.txt`, `stamp.txt`, and `data.txt`. The JSON specifies `title_id`, `label`, `features`, and an optional `module` basename. Use the matching export's `data.txt` with its data ID and size limit, then add an `eboot_sha256` line containing the SHA-256 digest of the decrypted executable. For a named guest library, set `VITANATIVE_GUEST_NAME` when producing the split runtime so the name matches the profile.
+4. Replace the example paths below to build and install the APK.
+
+```sh
+python tools/build_debug.py --jdk "/path/to/jdk" --platform "/path/to/android-35" \
+  --build-tools "/path/to/build-tools" --builder "/path/to/toolkit" \
+  --runtime "/path/to/shared-runtime" --profile "/path/to/title-profile" \
+  --exporter "/path/to/nativ-SP" --sdl "/path/to/SDL3-3.4.16.tar.gz"
+adb install -r build/vita-native-builder-debug.apk
+```
+
+For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-rp6-dev.apk`. For existing installations, Android needs a matching signing key for in-place updates. [Android app signing](https://developer.android.com/studio/publish/app-signing#considerations)
+
+### Inputs and output
+
+- Supply a matching decrypted game ZIP or an extracted game folder, such as Vita3K's `ux0/app/<TITLE_ID>`. An experimental build uses a generated profile for the discovered title. Recompilation depends on the executable and available modules.
+- Follow the build screen's firmware instructions. A decrypted firmware ZIP includes `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`, and `libgpu_es4.suprx.elf`. A private developer toolkit can optionally read the official 3.74 PUP and a matching local game license. That variant uses the `--firmware-crypto` option and the helper under `tools/android`.
+- Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.
+- To start a queued build only while charging or overnight, use **Settings → Library → Builds**. To diagnose a failure, export the build log from the build screen.
+
+## Standalone native ports
+
+Install a compatible Project Nativ Android export alongside the plain Vita Native launcher. Play uses the title ID to find the native port. Launch capabilities, including per-game graphics settings, depend on the export.
+
+Run `tools/integrate_runtime.py` on a compatible exporter before assembling a new export if you need the Vita Native settings bridge, custom driver selection, touch controls, or game sidebar. Rebuild the native runtime when changing the in-game overlay. Older exports can expose a different set of options.
+
+## Legacy hosted Muramasa development
+
+The legacy private workflow accepts a matching integrated Muramasa Rebirth US 1.00 export made with Project Nativ's `export-apk PCSE00240` command and the `--abi arm64 --data apart` options.
+
+```sh
+python tools/build_debug.py --jdk "/path/to/jdk" --platform "/path/to/android-35" \
+  --build-tools "/path/to/build-tools" --muramasa "/path/to/private-export.apk" \
+  --exporter "/path/to/nativ-SP" --sdl "/path/to/SDL3-3.4.16.tar.gz"
+adb install -r build/vita-native-muramasa-debug.apk
+```
+
+Add `--muramasa-split` for the corresponding split runtime directory and `--muramasa-builder` if supplying a toolkit for that legacy build. The [standalone save migration](../tools/legacy/migrate_standalone_save.py) applies to the original standalone US package and an unused hosted debug install. Exit gameplay and choose a new private backup directory before running it.
+
+```sh
+python tools/legacy/migrate_standalone_save.py --backup build/muramasa-rp6-backup
+```
+
+## Save transfers and diagnostics
+
+For a hosted save, exit gameplay and open **Game settings → Saves**. Use **Back up saves → Export ZIP** on the source device, then **Import saves** on the destination. Save replacement makes a local backup. Keep saves and backups outside the public repository.
+
+A compatible game's session menu can export the current and previous logs via **Export session logs**. Review any log for local paths and identifiers before posting. Raw frame captures contain game data and stay local.

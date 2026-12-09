@@ -8,6 +8,7 @@ import android.os.storage.StorageVolume;
 import android.provider.DocumentsContract;
 import android.text.format.Formatter;
 
+/** Reports capacity for an Android storage-provider volume. The compiler uses app-private internal space. */
 final class BuildFolderSpace {
     private BuildFolderSpace() {}
 

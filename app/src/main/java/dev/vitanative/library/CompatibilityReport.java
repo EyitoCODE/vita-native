@@ -9,6 +9,7 @@ import android.os.Build;
 import android.widget.EditText;
 import android.widget.Toast;
 
+/** Builds a user-reviewed compatibility draft from title metadata and optional notes. */
 final class CompatibilityReport {
     private CompatibilityReport() {}
 

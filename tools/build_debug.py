@@ -1,4 +1,4 @@
-"""Build a local debug APK using Android SDK tools and JDK 17."""
+"""Build Vita Native APKs using Android SDK tools and JDK 17."""
 
 import argparse
 import os
@@ -9,13 +9,15 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-import host_muramasa
+import hosted_android
 
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 APP = ROOT / "app" / "src" / "main"
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
+PRODUCTION_ID = "dev.vitanative.library"
+RP6_DEV_ID = "dev.vitanative.releaseaudit"
 
 
 def run(*arguments):
@@ -23,7 +25,16 @@ def run(*arguments):
 
 
 def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None, builder=None,
-          profile=None, application_id="dev.vitanative.library", keystore=None):
+          profile=None, application_id=PRODUCTION_ID, keystore=None, *, rp6_dev=False, release_unsigned=False):
+    if rp6_dev:
+        if application_id != PRODUCTION_ID or release_unsigned:
+            raise ValueError("The RP6 dev variant has a dedicated application ID")
+        application_id = RP6_DEV_ID
+    if release_unsigned:
+        if application_id != PRODUCTION_ID or muramasa is not None or keystore is not None:
+            raise ValueError("Use the production ID and sign the release APK separately. Legacy game exports are local builds.")
+        if builder and any((builder / name).exists() for name in ("firmware-pup.txt", "game-license.txt")):
+            raise ValueError("Use a toolkit built without the optional firmware and license extraction support")
     suffix = ".exe" if os.name == "nt" else ""
     java = jdk / "bin" / ("java" + suffix)
     javac = jdk / "bin" / ("javac" + suffix)
@@ -39,12 +50,13 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
 
     BUILD.mkdir(exist_ok=True)
     key = keystore or BUILD / "debug.keystore"
-    if keystore and not key.is_file():
-        raise FileNotFoundError(key)
-    if not key.exists():
-        run(keytool, "-genkeypair", "-keystore", key, "-storepass", "android",
-            "-keypass", "android", "-alias", "androiddebugkey", "-dname", "CN=Android Debug",
-            "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000")
+    if not release_unsigned:
+        if keystore and not key.is_file():
+            raise FileNotFoundError(key)
+        if not key.exists():
+            run(keytool, "-genkeypair", "-keystore", key, "-storepass", "android",
+                "-keypass", "android", "-alias", "androiddebugkey", "-dname", "CN=Android Debug",
+                "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000")
 
     with tempfile.TemporaryDirectory(prefix="apk-", dir=BUILD) as staging:
         tmp = Path(staging)
@@ -58,22 +70,27 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         sources = sorted((APP / "java").rglob("*.java"))
         assets = APP / "assets"
         native = None
+        # The plain launcher uses only app resources. Hosted builds add generated activities and native assets.
         if muramasa or profile:
             if profile:
-                assets, native, features, title, label, module = host_muramasa.stage_builder(tmp, split, builder, profile)
+                assets, native, features, title, label, module = hosted_android.stage_builder(tmp, split, builder, profile)
             else:
-                assets, native, features = host_muramasa.stage_export(muramasa, aapt, tmp, split, builder)
-                title, label, module = host_muramasa.TITLE, "Muramasa Rebirth", host_muramasa.GUEST_LIB
-            hosted_sources, schema = host_muramasa.stage_java(exporter, sdl, tmp, split=split is not None,
+                from legacy import muramasa_export
+
+                assets, native, features = muramasa_export.stage_export(muramasa, aapt, tmp, split, builder)
+                title, label, module = muramasa_export.TITLE, muramasa_export.LABEL, muramasa_export.GUEST_LIB
+            hosted_sources, schema = hosted_android.stage_java(exporter, sdl, tmp, split=split is not None,
                                                               title=title, module=module)
             sources.extend(hosted_sources)
             shutil.copytree(APP / "assets", assets, dirs_exist_ok=True)
             shutil.copyfile(schema, assets / "nativ/runtime-options.json")
-            host_muramasa.add_activities(manifest.getroot(), features, builder is not None, title, label)
-        if application_id != "dev.vitanative.library":
+            hosted_android.add_activities(manifest.getroot(), features, title=title, label=label,
+                                          builder=builder is not None, debuggable=not release_unsigned)
+        # Test installs isolate Android app data while retaining the compiled Java class names.
+        if application_id != PRODUCTION_ID:
             ns = f"{{{ANDROID_NS}}}"
             application = manifest.find("application")
-            application.set(ns + "label", "Vita Native Test")
+            application.set(ns + "label", "Vita Native Dev" if rp6_dev else "Vita Native Test")
             for component in application:
                 name = component.attrib.get(ns + "name", "")
                 if name.startswith("."):
@@ -97,11 +114,16 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
                     archive.write(item, f"lib/arm64-v8a/{item.name}", compress_type=zipfile.ZIP_STORED)
         aligned = tmp / "aligned.apk"
         run(zipalign, "-P", "16", "4", unsigned, aligned)
+        if release_unsigned:
+            output = BUILD / "vita-native-release-unsigned.apk"
+            aligned.replace(output)
+            return output
         signed = tmp / "launcher.apk"
         run(java, "-jar", signer, "sign", "--ks", key, "--ks-pass", "pass:android",
             "--key-pass", "pass:android", "--out", signed, aligned)
         run(java, "-jar", signer, "verify", signed)
-        output_name = ("vita-native-builder-debug.apk" if profile else
+        output_name = ("vita-native-rp6-dev.apk" if rp6_dev else
+                       "vita-native-builder-debug.apk" if profile else
                        "vita-native-muramasa-debug.apk" if muramasa else "vita-native-debug.apk")
         output = BUILD / output_name
         signed.replace(output)
@@ -121,9 +143,16 @@ if __name__ == "__main__":
     parser.add_argument("--builder", type=Path, help="ARM64 tools package for direct assembly without a game APK")
     parser.add_argument("--profile", type=Path, help="Hosted title metadata directory for --builder")
     parser.add_argument("--runtime", type=Path, help="ARM64 split runtime and driver libraries for --builder")
-    parser.add_argument("--application-id", default="dev.vitanative.library", help="Use a separate package for device tests")
+    parser.add_argument("--application-id", help="Use a separate package for device tests")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--rp6-dev", action="store_true", help="Update the isolated RP6 dev package")
+    variant.add_argument("--release-unsigned", action="store_true", help="Build an aligned production APK for separate signing")
     parser.add_argument("--keystore", type=Path, help="Existing Android debug keystore for an in-place update")
     args = parser.parse_args()
+    if args.application_id and (args.rp6_dev or args.release_unsigned):
+        parser.error("--application-id is only available for custom debug installs")
+    if args.release_unsigned and (args.keystore or args.muramasa):
+        parser.error("--release-unsigned uses separate signing and does not accept a legacy game export")
     if args.builder:
         if any((args.muramasa, args.muramasa_split, args.muramasa_builder)) or not all(
                 (args.profile, args.runtime, args.exporter, args.sdl)):
@@ -141,5 +170,6 @@ if __name__ == "__main__":
                 *(path.resolve() if path else None for path in inputs),
                 split=(args.runtime or args.muramasa_split).resolve() if args.runtime or args.muramasa_split else None,
                 builder=(args.builder or args.muramasa_builder).resolve() if args.builder or args.muramasa_builder else None,
-                profile=args.profile.resolve() if args.profile else None, application_id=args.application_id,
-                keystore=args.keystore.resolve() if args.keystore else None))
+                profile=args.profile.resolve() if args.profile else None, application_id=args.application_id or PRODUCTION_ID,
+                keystore=args.keystore.resolve() if args.keystore else None,
+                rp6_dev=args.rp6_dev, release_unsigned=args.release_unsigned))

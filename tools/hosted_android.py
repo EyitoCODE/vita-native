@@ -1,4 +1,4 @@
-"""Stage the local Muramasa Rebirth US 1.00 export for the private hosted APK."""
+"""Stage the shared Android runtime, title metadata, and hosted activities."""
 
 from pathlib import Path, PurePosixPath
 import re
@@ -7,17 +7,14 @@ import subprocess
 import sys
 import tarfile
 import xml.etree.ElementTree as ET
-import zipfile
 
 
 NS = '{http://schemas.android.com/apk/res/android}'
 SETUP = 'org.projectnativ.app.SetupActivity'
 GAME = 'org.projectnativ.app.NativActivity'
-TITLE = 'PCSE00240'
 JAVA = ('SetupActivity.java', 'NativActivity.java', 'DriverStore.java', 'DriverPackage.java',
         'DiagnosticsExport.java')
 LIBS = ('libSDL3.so', 'libmain.so', 'libnativ_vulkan.so', 'libmain_hook.so', 'libhook_impl.so')
-GUEST_LIB = 'libvitanative_muramasa.so'
 BUILDER_MARKERS = ('firmware-pup.txt', 'game-license.txt', 'experimental-builder.txt')
 
 
@@ -27,56 +24,8 @@ def replace(source, old, new):
     return source.replace(old, new)
 
 
-def stage_export(export, aapt, staging, split=None, builder=None):
-    manifest = subprocess.check_output([str(aapt), 'dump', 'xmltree', str(export), '--file',
-                                        'AndroidManifest.xml'], text=True, encoding='utf-8')
-    for marker in ('package="local.nativ.pcse00240"', 'versionName(0x0101021c)="1.00"',
-                   'dev.vitanative.graphics.v1', 'dev.vitanative.runtime.v2', 'dev.vitanative.settings.v3'):
-        if marker not in manifest:
-            raise ValueError(f'Expected an integrated Muramasa US 1.00 export ({marker})')
-    match = re.search(r'="dev\.vitanative\.features"[^\n]*\n[^\n]*:value\([^\n]*?="([\w,]+)"', manifest)
-    if not match:
-        raise ValueError('The Muramasa export has no runtime capability metadata')
-
-    assets = staging / 'host-assets'
-    native = staging / 'arm64'
-    native.mkdir()
-    with zipfile.ZipFile(export) as archive:
-        data = archive.read('assets/nativ/data.txt').decode('utf-8')
-        required = ('data.txt', 'stamp.txt', 'launch.txt', 'game.img')
-        if not data.startswith('mode apart\n') or any('assets/nativ/' + name not in archive.namelist()
-                                                       for name in required):
-            raise ValueError('Export Muramasa with --abi arm64 --data apart')
-        for item in archive.infolist():
-            path = PurePosixPath(item.filename)
-            if len(path.parts) == 3 and path.parts[:2] in (('assets', 'nativ'), ('assets', 'licenses')):
-                if not item.is_dir() and re.fullmatch(r'[\w.-]+', path.name) and path.name not in (
-                        '.', '..', 'runtime-options.json'):
-                    if builder and path.parts[1] == 'nativ' and path.suffix == '.img':
-                        continue
-                    target = assets / path.parts[1] / path.name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with archive.open(item) as source, target.open('wb') as output:
-                        shutil.copyfileobj(source, output)
-        for name in LIBS:
-            if split and name == 'libmain.so':
-                continue
-            with archive.open(f'lib/arm64-v8a/{name}') as source, (native / name).open('wb') as output:
-                shutil.copyfileobj(source, output)
-    if split:
-        for name in ('libmain.so',) if builder else ('libmain.so', GUEST_LIB):
-            shutil.copyfile(split / name, native / name)
-    if builder:
-        for name in ('libvita_python.so', 'libvita_zig.so'):
-            shutil.copyfile(builder / name, native / name)
-        shutil.copyfile(builder / 'builder.zip', assets / 'builder.zip')
-        for name in BUILDER_MARKERS:
-            if (builder / name).is_file():
-                shutil.copyfile(builder / name, assets / name)
-    return assets, native, match.group(1)
-
-
 def stage_builder(staging, runtime, toolkit, profile):
+    """Assemble a shared runtime and tool bundle without copying any compiled game module."""
     import json
     info = json.loads((profile / 'title.json').read_text(encoding='utf-8'))
     title = info['title_id']
@@ -116,7 +65,7 @@ def stage_builder(staging, runtime, toolkit, profile):
     return assets, native, features, title, label, module
 
 
-def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LIB):
+def stage_java(exporter, sdl, staging, *, title, module, split=False):
     # Integrate a temporary copy. The source checkout and the standalone export stay usable.
     source = staging / 'exporter'
     android = source / 'runtime/platform/android'
@@ -363,7 +312,7 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
     }
 }
 '''
-    # A game restored from the launcher or frontend may have no library task underneath it.
+    # A restored game task may have no library task underneath it.
     java = replace(java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");
                             if (library != null) startActivity(library);
@@ -390,10 +339,11 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
     return sorted(android.glob('*.java')) + sorted(sdl_java.glob('*.java')), android / 'runtime-options.json'
 
 
-def add_activities(manifest, features, builder=False, title=TITLE, label='Muramasa Rebirth'):
+def add_activities(manifest, features, *, title, label, builder=False, debuggable=True):
+    """Register hosted game components and the optional on-device build service."""
     ET.SubElement(manifest, 'uses-permission', {NS + 'name': 'android.permission.VIBRATE'})
     app = manifest.find('application')
-    app.set(NS + 'debuggable', 'true')  # The private build supports copying a legacy save with run-as.
+    app.set(NS + 'debuggable', 'true' if debuggable else 'false')
     app.set(NS + 'extractNativeLibs', 'true')  # AdrenoTools needs a filesystem path for its hooks.
     common = {'exported': 'false', 'process': ':game', 'screenOrientation': 'sensorLandscape',
               'theme': '@style/VitaNativeFullscreen',

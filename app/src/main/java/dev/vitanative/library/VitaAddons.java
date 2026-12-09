@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.ZipInputStream;
 
+/** Stages decrypted add-on data before moving it into a hosted game's add-on directory. */
 final class VitaAddons {
     private static final Pattern NAME = Pattern.compile("[A-Z0-9_]{1,16}");
     private static final long MAX_BYTES = 2L * 1024 * 1024 * 1024;

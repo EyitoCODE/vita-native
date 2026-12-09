@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
+/** Inspects and remembers user-selected driver ZIPs. The native setup activity installs the package when a game opens. */
 final class GpuDrivers {
     record Driver(String uri, String label, String revision) {}
     private final Context context;
@@ -40,6 +41,7 @@ final class GpuDrivers {
 
     String revision(String uri) { return store.getString("revision." + uri, ""); }
 
+    // Check metadata and the ELF header without loading native code during library import.
     Driver inspect(Uri uri) throws Exception {
         InputStream source = context.getContentResolver().openInputStream(uri);
         if (source == null) throw new IOException("The driver ZIP could not be opened.");

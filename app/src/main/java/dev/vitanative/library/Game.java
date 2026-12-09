@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/** Catalog identity for one title ID and version. A different regional title ID has its own build and saves. */
 record Game(String titleId, String name, String version) {
     static final List<Game> SUPPORTED = List.of(
             new Game("PCSE00240", "Muramasa Rebirth", "1.00"),
@@ -18,10 +19,6 @@ record Game(String titleId, String name, String version) {
 
     String nativePackage() {
         return "local.nativ." + titleId.toLowerCase(java.util.Locale.ROOT);
-    }
-
-    String shortcutFileName() {
-        return name + ".psvita";
     }
 
     static Game find(String titleId) {

@@ -15,6 +15,7 @@ def write(nativ, title, destination):
     images = [f'{game.BASE}.img', *(f'{name}.img' for name in game.ALL)]
     if any(not (out / name).is_file() for name in images) or images[0] != 'game.img':
         raise ValueError('The generated runtime images are incomplete.')
+    # The hosted game expands these paths against the installed title's module directory.
     env = [
         ('RECOMP_TITLE', title), ('RECOMP_GAME_VERSION', game.VERSION),
         ('RECOMP_LOG', '0'), ('RECOMP_MODULES', ','.join(f'$FILES/{name}.img' for name in game.MODS)),

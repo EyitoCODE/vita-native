@@ -31,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+/** Collects build inputs and displays service state. The activity can be recreated while the service keeps working. */
 public final class AndroidBuildActivity extends Activity {
     private static final int GAME = 1;
     private static final int FIRMWARE = 2;
@@ -323,6 +324,7 @@ public final class AndroidBuildActivity extends Activity {
                 .show();
     }
 
+    // Pass the selected URIs to the foreground service. The build screen only observes and cancels the job.
     private void startBuild() {
         if (hasPendingBuild() || firmware == null || (game == null && !target.hasData())) return;
         Intent intent = new Intent(this, AndroidBuildService.class)

@@ -10,13 +10,10 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.pm.ShortcutInfo;
-import android.content.pm.ShortcutManager;
 import android.database.Cursor;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.Icon;
 import android.graphics.drawable.StateListDrawable;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
@@ -40,15 +37,13 @@ import android.widget.TextView;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+/** Renders setup, the catalog, and profile settings. File imports and native execution are delegated to their owners. */
 public final class LibraryActivity extends Activity {
     private static final String PLAY = "dev.vitanative.library.PLAY";
     private static final String RETURN_TO_LIBRARY = "dev.vitanative.library.RETURN_TO_LIBRARY";
     private static final String TITLE_ID = "title_id";
-    private static final int EXPORT = 1;
-    private static final int EXPORT_FOLDER = 2;
     private static final int IMPORT_USER = 3;
     private static final int IMPORT_DRIVER = 4;
     private static final int IMPORT_SAVE = 20;
@@ -64,7 +59,6 @@ public final class LibraryActivity extends Activity {
     private static final int ACCENT = BrandColors.ACCENT;
     private static final int BACKGROUND = BrandColors.BACKGROUND;
     private static final String PROJECT = "https://github.com/EyitoCODE/vita-native";
-    private static final String[] SHORTCUT_CHOICES = {"Ask each time", "Export .psvita", "Pin Android shortcut"};
     private static final String[] LAUNCH_CHOICES = {"Open immediately", "Confirm before opening"};
     private static final String[] DISPLAY_CHOICES = {"Android default", "Prefer a secondary display"};
     private static final String NATIVE_GRAPHICS = "dev.vitanative.graphics.v1";
@@ -116,11 +110,9 @@ public final class LibraryActivity extends Activity {
     private boolean scanAgain;
     private int unavailableLocations;
     private Game selected = Game.SUPPORTED.get(0);
-    private Game exporting;
     private Game editingGame;
     private boolean gameSettingsFromLibrary;
     private boolean gameSettingsOverview;
-    private String folderScope;
     private String driverScope;
     private String savePickerTitle;
     private String savePickerBackup;
@@ -160,11 +152,13 @@ public final class LibraryActivity extends Activity {
             settingsPage = state.getInt("settings_page");
             Game restored = Game.restore(state.getString("selected"), state.getString("selected_name"), state.getString("selected_version"));
             if (restored != null) selected = restored;
-            exporting = Game.restore(state.getString("exporting"), state.getString("export_name"), state.getString("export_version"));
             editingGame = Game.restore(state.getString("editing_game"), state.getString("editing_name"), state.getString("editing_version"));
+            if (editingGame != null && section == Section.LIBRARY) {
+                section = Section.CONSOLE;
+                settingsPage = 0;
+            }
             gameSettingsFromLibrary = state.getBoolean("game_settings_from_library");
             gameSettingsOverview = state.getBoolean("game_settings_overview");
-            folderScope = state.getString("folder_scope");
             driverScope = state.getString("driver_scope");
             savePickerTitle = state.getString("save_picker_title");
             savePickerBackup = state.getString("save_picker_backup");
@@ -183,6 +177,7 @@ public final class LibraryActivity extends Activity {
         if (setupStep == null) handleLaunch(getIntent());
     }
 
+    // Only the UI thread publishes a catalog. If a folder changes during a scan, run another pass after it completes.
     private void refreshLibrary() {
         if (scanning) {
             scanAgain = true;
@@ -241,11 +236,6 @@ public final class LibraryActivity extends Activity {
         state.putInt("filter", filter);
         state.putString("section", section.name());
         state.putInt("settings_page", settingsPage);
-        if (exporting != null) {
-            state.putString("exporting", exporting.titleId());
-            state.putString("export_name", exporting.name());
-            state.putString("export_version", exporting.version());
-        }
         if (editingGame != null) {
             state.putString("editing_game", editingGame.titleId());
             state.putString("editing_name", editingGame.name());
@@ -253,7 +243,6 @@ public final class LibraryActivity extends Activity {
         }
         state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
         state.putBoolean("game_settings_overview", gameSettingsOverview);
-        if (folderScope != null) state.putString("folder_scope", folderScope);
         if (driverScope != null) state.putString("driver_scope", driverScope);
         state.putString("save_picker_title", savePickerTitle);
         state.putString("save_picker_backup", savePickerBackup);
@@ -271,6 +260,7 @@ public final class LibraryActivity extends Activity {
         showSetup();
     }
 
+    // The setup state survives activity recreation so Android can return a folder picker result to the same step.
     private void showSetup() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -337,7 +327,6 @@ public final class LibraryActivity extends Activity {
                         case GAME -> "Vita game folders and PKGs";
                         case DLC -> "Optional add-ons";
                         case BUILD -> "Native build storage";
-                        case FRONTEND -> "Optional frontend shortcuts";
                     } : LibraryFiles.path(folder);
                     settingRow(page, kind.label, description, () -> librarySettings.chooseRoot(kind, true));
                 }
@@ -409,6 +398,7 @@ public final class LibraryActivity extends Activity {
         });
     }
 
+    // Completing setup unlocks the library and gives a pending title launch a chance to continue.
     private void finishSetup() {
         if (saving) return;
         new LibraryFiles(this).finishSetup();
@@ -696,8 +686,6 @@ public final class LibraryActivity extends Activity {
 
     private void buildStorage(LinearLayout page) {
         availableSpace = heading(page, "", 22, TEXT);
-        heading(page, "Shortcut exports go to the folder you choose. Native game data stays with the installed game.", 15, SUBTLE);
-        action(page, "Export " + selected.name() + " .psvita", true, () -> pickExport(selected));
         if (installed(selected)) {
             String label = hostedSetup(selected) != null ? "Manage Vita Native storage" : "Manage installed game storage";
             action(page, label, false, () -> openSystem(
@@ -775,9 +763,9 @@ public final class LibraryActivity extends Activity {
         areas.setOrientation(LinearLayout.VERTICAL);
         layout.addView(areas, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
         Section[] sections = {Section.GRAPHICS, Section.CONSOLE, Section.CONTROLS, Section.SCREENS,
-                Section.LIBRARY, Section.SAVES, Section.DLC};
-        String[] descriptions = {"Image, performance and GPU driver", "Timing, language and audio",
-                "Touch, sticks and button mapping", "Screen, picture fit and HUD", "Launch and export",
+                Section.SAVES, Section.DLC};
+        String[] descriptions = {"Image, performance and GPU driver", "Launch, timing, language and audio",
+                "Touch, sticks and button mapping", "Screen, picture fit and HUD",
                 "Back up, restore and transfer saves", "Manage installed add-ons"};
         int columns = wide ? 2 : 1;
         int count = hostedSetup(game) == null ? sections.length - 1 : sections.length;
@@ -798,7 +786,6 @@ public final class LibraryActivity extends Activity {
                     boolean controller = !view.isInTouchMode();
                     showPage(false);
                     String focus = switch (destination) {
-                        case LIBRARY -> "action.Preferences";
                         case SAVES -> "action.Back up saves";
                         case DLC -> "action.Import DLC";
                         default -> "settings-page-" + settingsPage;
@@ -821,7 +808,6 @@ public final class LibraryActivity extends Activity {
         return switch (entry) {
             case CONSOLE -> "Game options";
             case SCREENS -> "Display";
-            case LIBRARY -> "Shortcuts";
             default -> entry.label;
         };
     }
@@ -1121,7 +1107,7 @@ public final class LibraryActivity extends Activity {
             return;
         }
         if (section == Section.LIBRARY) {
-            buildLibrarySettings(page, game);
+            buildLibrarySettings(page);
             return;
         }
         String[] sections = switch (section) {
@@ -1219,7 +1205,7 @@ public final class LibraryActivity extends Activity {
     private List<String> sectionPreferenceKeys() {
         java.util.ArrayList<String> keys = new java.util.ArrayList<>(runtimeSettings.keys(section.name()));
         String[] additional = switch (section) {
-            case LIBRARY -> new String[]{"shortcut", "launch", "export_folder"};
+            case CONSOLE -> new String[]{"launch"};
             case GRAPHICS -> new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "driver_uri"};
             case CONTROLS -> new String[]{SHOULDER_NAV, "touch_controls"};
             case SCREENS -> new String[]{"game_display"};
@@ -1234,7 +1220,7 @@ public final class LibraryActivity extends Activity {
         String scope = game == null ? profiles.active().name() + " profile" : game.name();
         heading(page, "Reset settings", 23, TEXT);
         heading(page, "Choose which preferences to restore for " + scope + ".", 15, SUBTLE);
-        boolean configurable = !sectionPreferenceKeys().isEmpty();
+        boolean configurable = !sectionPreferenceKeys().isEmpty() || game == null && section == Section.LIBRARY;
         Button resetSection = action(page, "Reset " + section.label + " settings", false,
                 () -> confirmSettingsReset(game, false));
         resetSection.setEnabled(configurable);
@@ -1292,10 +1278,11 @@ public final class LibraryActivity extends Activity {
     private void buildGroupedSettings(LinearLayout page, Game game) {
         Game target = game == null ? selected : game;
         switch (section) {
-            case LIBRARY -> buildLibrarySettings(page, game);
+            case LIBRARY -> buildLibrarySettings(page);
             case CONSOLE -> {
                 if (settingsPage == 0) {
                     heading(page, "Native Vita runtime", 23, TEXT);
+                    settingChoice(page, "Launch behavior", "launch", LAUNCH_CHOICES, game);
                     heading(page, "Graphics defaults are applied by Vita Native when a compatible game starts.", 15, SUBTLE);
                     heading(page, "Game, audio, display and control options are configured here and applied when a game starts.", 15, SUBTLE);
                 } else if (settingsPage == 1) {
@@ -1351,7 +1338,6 @@ public final class LibraryActivity extends Activity {
                     break;
                 }
                 action(page, "Build and setup guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
-                action(page, "Frontend shortcut guide", false, () -> openWeb(PROJECT + "#shortcuts"));
             }
             case DEVELOPER -> {
                 if (settingsPage == 1) {
@@ -1424,31 +1410,10 @@ public final class LibraryActivity extends Activity {
         if (focusSection && sectionButton != null) sectionButton.requestFocusFromTouch();
     }
 
-    private void buildLibrarySettings(LinearLayout page, Game game) {
-        if (game == null) librarySettings.show(page, () -> buildShortcutSettings(page, null), () -> buildResetSettings(page, null));
-        else {
-            LinearLayout tabs = new LinearLayout(this);
-            page.addView(tabs);
-            action(tabs, "Preferences", settingsPage == 0, () -> { settingsPage = 0; showPage(false); });
-            action(tabs, "Reset", settingsPage == 1, () -> { settingsPage = 1; showPage(false); });
-            if (settingsPage == 1) buildResetSettings(page, game);
-            else buildShortcutSettings(page, game);
-        }
-    }
-
-    private void buildShortcutSettings(LinearLayout page, Game game) {
-        settingChoice(page, "Preferred shortcut", "shortcut", SHORTCUT_CHOICES, game);
-        settingChoice(page, "Launch behavior", "launch", LAUNCH_CHOICES, game);
-        exportFolderSetting(page, game);
-        if (game != null) {
-            action(page, "Create shortcut", false, () -> createShortcut(game));
-            return;
-        }
-        boolean supported = getSystemService(ShortcutManager.class).isRequestPinShortcutSupported();
-        heading(page, supported ? "Your Android home app accepts pinned shortcuts."
-                : "Your Android home app does not accept pinned shortcuts.", 15, SUBTLE);
-        action(page, "Android home app settings", false, () -> openSystem(new Intent(Settings.ACTION_HOME_SETTINGS)));
-        action(page, selected.name() + " settings", false, this::openGameSettings).setEnabled(installed(selected));
+    private void buildLibrarySettings(LinearLayout page) {
+        librarySettings.show(page,
+                () -> action(page, selected.name() + " settings", false, this::openGameSettings).setEnabled(installed(selected)),
+                () -> buildResetSettings(page, null));
     }
 
     private void nativeSetupAction(LinearLayout page, Game game) {
@@ -1773,38 +1738,6 @@ public final class LibraryActivity extends Activity {
         }).setTag("preference." + preference);
     }
 
-    private String exportFolder(Game game) {
-        Uri frontend = librarySettings.frontend();
-        String fallback = frontend == null ? "" : LibraryFiles.treeDocument(frontend).toString();
-        return preferences.getString(key(game, "export_folder"), preferences.getString("export_folder", fallback));
-    }
-
-    private void exportFolderSetting(LinearLayout page, Game game) {
-        String preference = key(game, "export_folder");
-        String folder = exportFolder(game);
-        String label = folder.isEmpty() ? "Android file picker" : DocumentsContract.getDocumentId(Uri.parse(folder));
-        String current = RuntimeSettings.settingValue(label, false, game != null && !preferences.contains(preference));
-        settingRow(page, "Shortcut export folder", current, () -> {
-            String[] choices = game == null ? new String[]{"Choose a folder", "Use Android file picker"}
-                    : new String[]{"Use global default", "Choose a folder", "Use Android file picker"};
-            new AlertDialog.Builder(this).setTitle("Shortcut export folder").setItems(choices, (dialog, index) -> {
-                if (game != null && index == 0) preferences.edit().remove(preference).apply();
-                else if (index == choices.length - 1) preferences.edit().putString(preference, "").apply();
-                else {
-                    folderScope = preference;
-                    try {
-                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), EXPORT_FOLDER);
-                    } catch (ActivityNotFoundException error) {
-                        folderScope = null;
-                        status.setText("No Android folder picker is available.");
-                    }
-                    return;
-                }
-                showPage(false);
-            }).setNegativeButton("Cancel", null).show();
-        });
-    }
-
     private void refreshPage() {
         if (active == Tab.LIBRARY && title != null) updateSelection(selected);
         if (active == Tab.BUILDS) {
@@ -1826,18 +1759,6 @@ public final class LibraryActivity extends Activity {
 
     private Display[] secondaryDisplays() {
         return getSystemService(DisplayManager.class).getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
-    }
-
-    private void createShortcut(Game game) {
-        switch (effectiveChoice(game, "shortcut")) {
-            case 1 -> pickExport(game);
-            case 2 -> pin(game);
-            default -> new AlertDialog.Builder(this).setTitle("Create shortcut")
-                    .setItems(new String[]{"Export .psvita", "Pin Android shortcut"}, (dialog, index) -> {
-                        if (index == 0) pickExport(game);
-                        else pin(game);
-                    }).setNegativeButton("Cancel", null).show();
-        }
     }
 
     private void openWeb(String url) {
@@ -1879,6 +1800,7 @@ public final class LibraryActivity extends Activity {
         return getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null;
     }
 
+    // A packaged title can enter hosted setup before its data is present. Experimental titles need a complete local build.
     private Intent hostedSetup(Game game) {
         Intent setup = new Intent().setClassName(getPackageName(), "org.projectnativ.app.SetupActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("hosted_title", game.titleId());
@@ -1948,6 +1870,7 @@ public final class LibraryActivity extends Activity {
         return hasBuildPath(game) ? "Build" : "Unavailable";
     }
 
+    // The same tile action opens an installed game or passes a discovered source URI to the build screen.
     private void primaryGameAction(Game game) {
         if (installed(game)) play(game);
         else if (hostedBuildFor(game).canBuild()) {
@@ -1979,6 +1902,7 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    // Consume title intents after resolving them so a later catalog refresh cannot launch the same game again.
     private void handleLaunch(Intent intent) {
         if (intent == null) return;
         if (RETURN_TO_LIBRARY.equals(intent.getAction())) {
@@ -1990,11 +1914,11 @@ public final class LibraryActivity extends Activity {
         String id = intent.getStringExtra(TITLE_ID);
         Game requested = libraryGame(id);
         boolean alreadyInstalled = requested != null && installed(requested);
-        // A cold build shortcut needs the catalog's title metadata and linked game folder.
+        // An external launch for an unbuilt title needs the catalog's linked game folder.
         if (requested != null && !catalogLoaded && !alreadyInstalled) return;
         setIntent(new Intent(Intent.ACTION_MAIN));
         if (requested == null || !alreadyInstalled && !hasBuildPath(requested)) {
-            launchError("This shortcut has no supported native build installed.");
+            launchError("This game has no supported native build.");
             return;
         }
         selected = requested;
@@ -2099,53 +2023,6 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    private void pin(Game game) {
-        if (!installed(game)) {
-            status.setText("Install the native build before pinning an Android shortcut.");
-            return;
-        }
-        ShortcutManager manager = getSystemService(ShortcutManager.class);
-        if (!manager.isRequestPinShortcutSupported()) {
-            status.setText("The current Android home launcher does not support pinned shortcuts.");
-            return;
-        }
-        Intent launch = new Intent(PLAY, null, this, LibraryActivity.class)
-                .putExtra(TITLE_ID, game.titleId());
-        ShortcutInfo shortcut = new ShortcutInfo.Builder(this, game.titleId())
-                .setShortLabel(game.name()).setIntent(launch)
-                .setIcon(Icon.createWithResource(this, android.R.drawable.ic_media_play)).build();
-        try {
-            status.setText(manager.requestPinShortcut(shortcut, null)
-                    ? "Confirm the shortcut in your Android launcher."
-                    : "The Android launcher did not accept the shortcut request.");
-        } catch (IllegalStateException error) {
-            status.setText("Open Vita Native in the foreground and try again.");
-        }
-    }
-
-    private void pickExport(Game game) {
-        new AlertDialog.Builder(this).setTitle("Export PlayStation Vita shortcut")
-                .setMessage("Save the file in your frontend’s ROMs/psvita folder. Select the Vita Native launch command in the frontend to open the native build.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Choose destination", (dialog, which) -> {
-                    exporting = game;
-                    Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("application/octet-stream")
-                            .putExtra(Intent.EXTRA_TITLE, exporting.shortcutFileName());
-                    String folder = exportFolder(exporting);
-                    if (!folder.isEmpty()) {
-                        create.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(folder));
-                    }
-                    try {
-                        startActivityForResult(create, EXPORT);
-                    } catch (ActivityNotFoundException error) {
-                        exporting = null;
-                        status.setText("No Android file picker is available.");
-                    }
-                }).show();
-    }
-
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == IMPORT_VITA3K) {
@@ -2205,29 +2082,6 @@ public final class LibraryActivity extends Activity {
             }
             return;
         }
-        if (request == EXPORT_FOLDER) {
-            String preference = folderScope;
-            folderScope = null;
-            if (result == RESULT_OK && data != null && data.getData() != null && preference != null) {
-                Uri tree = data.getData();
-                Uri folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
-                preferences.edit().putString(preference, folder.toString()).apply();
-                showPage(false);
-            }
-            return;
-        }
-        if (request != EXPORT) return;
-        Game game = exporting;
-        exporting = null;
-        if (result != RESULT_OK || data == null || data.getData() == null || game == null) return;
-        try (OutputStream output = getContentResolver().openOutputStream(data.getData(), "wt")) {
-            if (output == null) throw new IOException("Document is unavailable");
-            output.write((game.titleId() + "\n").getBytes(StandardCharsets.UTF_8));
-        } catch (IOException | SecurityException error) {
-            status.setText("Could not write the shortcut file.");
-            return;
-        }
-        status.setText("PlayStation Vita shortcut saved.");
     }
 
     private TextView heading(LinearLayout parent, String value, int size, int color) {

@@ -79,6 +79,7 @@ def apply_compact_quick_menu(path):
 
 
 def apply_quick_style(path):
+    """Update the Android panel on fresh and previously themed exporter checkouts."""
     source = path.read_text(encoding="utf-8")
     if "tab_ids, quick);" in source:
         return

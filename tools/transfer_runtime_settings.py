@@ -77,6 +77,7 @@ def main():
     root = parser.parse_args().exporter
     android = root / "runtime/platform/android"
     schema = Path(__file__).resolve().parents[1] / "app/src/main/assets/runtime-options.json"
+    # Package the same schema for the launcher and the receiving native activity.
     shutil.copyfile(schema, android / "runtime-options.json")
     activity = android / "NativActivity.java"
     text = activity.read_text()

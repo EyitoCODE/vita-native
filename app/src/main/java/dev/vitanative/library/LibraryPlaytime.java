@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+/** Combines per-title hosted sessions with standalone activity events when Android Usage Access is granted. */
 final class LibraryPlaytime {
     static boolean hasAccess(Context context) {
         return context.getSystemService(AppOpsManager.class).unsafeCheckOpNoThrow(

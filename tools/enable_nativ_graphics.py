@@ -42,6 +42,7 @@ APPLY_GRAPHICS = """    private void applyVitaNativeGraphics() throws android.sy
 
 
 def patched(path, edits):
+    """Match the upstream code before rewriting it so incompatible exporter changes are visible."""
     source = path.read_text(encoding="utf-8")
     if PROTOCOL in source:
         return None

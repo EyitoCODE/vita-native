@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+/** Reads the runtime option schema and resolves profile defaults and per-title overrides for launch. */
 final class RuntimeSettings {
     private final List<JSONObject> definitions = new ArrayList<>();
 
@@ -75,6 +76,7 @@ final class RuntimeSettings {
         return (game == null ? "" : "game." + game.titleId() + ".") + "runtime." + name;
     }
 
+    // Migrate older keys within the active profile before rendering or serializing options.
     static void migrate(SharedPreferences preferences) {
         SharedPreferences.Editor changes = preferences.edit();
         for (java.util.Map.Entry<String, ?> entry : preferences.getAll().entrySet()) {
@@ -200,6 +202,7 @@ final class RuntimeSettings {
         });
     }
 
+    // Send effective values in the launch intent. The separate game process validates them against its own schema.
     String serialize(SharedPreferences preferences, Game game) {
         JSONObject settings = new JSONObject();
         try {

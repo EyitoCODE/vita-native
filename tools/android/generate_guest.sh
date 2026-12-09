@@ -45,6 +45,7 @@ if [ -n "$app0" ]; then
     packs="$work/experimental-packs"
     mkdir -p "$packs"
 fi
+# Point upstream tools at the staged layout so the selected source and installed game stay separate.
 ATIV_DUMP="$library" ATIV_PACKS="$packs" TMPDIR="$work/tmp"
 export ATIV_DUMP ATIV_PACKS TMPDIR
 

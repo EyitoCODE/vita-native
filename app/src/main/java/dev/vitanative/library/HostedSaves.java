@@ -162,6 +162,7 @@ public final class HostedSaves {
         }
     }
 
+    // Convert Vita3K slot metadata to the slot-file layout expected by the hosted runtime.
     private static void convertVita3kSlots(Path stage) throws IOException {
         // The formats store the same SceAppUtilSaveDataSlotParam with different filenames.
         try (var files = Files.newDirectoryStream(stage, "SlotParam_*.bin")) {
@@ -240,6 +241,7 @@ public final class HostedSaves {
         }
     }
 
+    // Snapshot before replacement. Keep the previous directory in recovery until the staged save is in place.
     private void install(Path stage, String reason) throws IOException {
         snapshot(reason);
         if (Files.exists(saves)) move(saves, recovery);
@@ -252,6 +254,7 @@ public final class HostedSaves {
         deleteTree(recovery);
     }
 
+    // Resolve the source layout before extracting into staging. Use its title marker or wrapper to identify the save.
     private void unpack(Path archive, Path stage) throws IOException {
         try (ZipFile zip = new ZipFile(archive.toFile())) {
             if (zip.size() > MAX_FILES + 3) throw new IOException("The backup has too many files.");

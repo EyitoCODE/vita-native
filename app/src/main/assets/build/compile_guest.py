@@ -17,6 +17,7 @@ CASE = re.compile(r"\tcase (0x[0-9a-f]+)u: return (fn_[0-9a-f]+);")
 
 
 def compact_lookup(original, output):
+    # Accept only the known generated switch shape before replacing it with a sorted address lookup.
     source = original.read_text(encoding="utf-8")
     match = LOOKUP.search(source)
     if not match:
@@ -86,6 +87,7 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory):
     inputs = [(path, max(256 * MIB, 192 * MIB + path.stat().st_size * 60)) for path in sources]
     pending = sorted(inputs, key=lambda item: item[1], reverse=True)
     running = {}
+    # Reserve estimated job costs as well as checking current free memory before starting concurrent jobs.
     budget = max(0, (available_memory() or initial_memory) - MEMORY_RESERVE)
     peak = 0
     objects = []
@@ -151,6 +153,7 @@ def build(zig, kit, source, runtime, guest, destination, cpu_count, memory):
                         "--version-script=" + str(source / "guest_module.map"), "-o", work / guest,
                         api / "crtbegin_so.o", *objects, runtime, kit / "clang/builtins.a",
                         api / "libm.so", api / "libdl.so", api / "libc.so", api / "crtend_so.o"], check=True)
+        # The service only sees a finished library once the linker has returned successfully.
         os.replace(work / guest, destination / guest)
         print(f"Built {guest}", flush=True)
 

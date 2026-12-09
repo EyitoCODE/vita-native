@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
+/** Stores the selected profile and per-profile preferences. Hosted saves are stored separately by title. */
 final class UserProfiles {
     private static final String DEFAULT = "default";
     private static final String NAME = "name.";
@@ -73,6 +74,7 @@ final class UserProfiles {
         return context.getSharedPreferences(settingsFile(active().id()), Context.MODE_PRIVATE);
     }
 
+    // The Default profile still uses the original preference file so existing installs retain their settings.
     private String settingsFile(String id) {
         return DEFAULT.equals(id) ? "library" : "profile." + id;
     }

@@ -1,5 +1,6 @@
 package dev.vitanative.library;
 
+/** Shared colors for programmatically built Android views. Keep these aligned with the XML and native themes. */
 final class BrandColors {
     static final int BACKGROUND = 0xFF0A193B;
     static final int DEEP = 0xFF060E23;

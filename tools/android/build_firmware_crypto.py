@@ -13,6 +13,7 @@ def build(source, compiler, output):
     shutil.copyfile(source / 'LICENSE.rst', output / 'pycryptodome-license.txt')
     for name in ('Cipher', 'Random', 'Util'):
         shutil.copytree(source / 'lib/Crypto' / name, package / name, dirs_exist_ok=True)
+    # Build just the native modules referenced by the optional firmware tooling.
     modules = {
         'Cipher/_raw_aes': 'AES.c', 'Cipher/_raw_ecb': 'raw_ecb.c',
         'Cipher/_raw_cbc': 'raw_cbc.c', 'Cipher/_raw_ctr': 'raw_ctr.c',

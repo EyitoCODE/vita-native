@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 
+# This Java is inserted into the exporter activity in both standalone and hosted builds.
 SIDEBAR = r'''
     private int vitaEdge;
     private float vitaEdgeX, vitaEdgeY;

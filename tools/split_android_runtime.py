@@ -4,10 +4,11 @@ import argparse
 from pathlib import Path
 import shutil
 
-from host_muramasa import replace
+from hosted_android import replace
 
 
 def integrate(checkout):
+    """Move generated guest objects into a separate module linked against libmain.so."""
     root = checkout / 'runtime'
     build = root / 'build.py'
     main = root / 'core' / 'main.c'

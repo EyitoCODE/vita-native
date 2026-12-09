@@ -16,6 +16,7 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.stream.Collectors;
 
+/** Describes the files and metadata required to launch a title through the shared Android runtime. */
 public final class HostedBuild {
     static final String TITLE = "PCSE00240";
     static final String MODULE = "libvitanative_muramasa.so";
@@ -125,6 +126,7 @@ public final class HostedBuild {
         }
     }
 
+    // The import stamp identifies a packaged profile's expected data or ties experimental data to the title ID.
     boolean hasData() {
         if (!Files.isRegularFile(fs.resolve("app0/eboot.bin"))) return false;
         try {
@@ -141,6 +143,7 @@ public final class HostedBuild {
         return hasData() && (!hasBuilder || completeModule(modules));
     }
 
+    // Packaged profiles have a fixed image set. An experimental build also provides its own launch description.
     boolean completeModule(Path dir) {
         if (!Files.isRegularFile(dir.resolve(moduleName))) return false;
         if (experimental) {

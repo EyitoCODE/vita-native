@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.zip.ZipInputStream;
 
+/** Owns the foreground build queue and stages each title's private files before publishing the result. */
 public final class AndroidBuildService extends Service {
     private static final String CHANNEL = "game_build";
     private static final int NOTIFICATION = 40;
@@ -129,6 +130,7 @@ public final class AndroidBuildService extends Service {
         return START_NOT_STICKY;
     }
 
+    // Queue transitions run on the service's main thread. A single worker owns the active title and hands completion back here.
     private void startNext() {
         if (running) return;
         main.removeCallbacks(advance);
@@ -187,6 +189,7 @@ public final class AndroidBuildService extends Service {
         }, "vita-android-build").start();
     }
 
+    // The schedule gates the start of a job and supports windows that cross midnight.
     private String waitReason() {
         var preferences = getSharedPreferences("build_preferences", MODE_PRIVATE);
         if (preferences.getBoolean("charging", false)) {
@@ -252,6 +255,7 @@ public final class AndroidBuildService extends Service {
         if (activeProcess != null && activeProcess.isAlive()) activeProcess.destroyForcibly();
     }
 
+    // Use a work directory under the title root so staged artifacts can be moved into place on the same filesystem.
     private void build(HostedBuild target, Uri game, Uri firmware, Uri license) throws Exception {
         if (!target.canBuild() || firmware == null) throw new IOException("Choose the firmware file.");
         if (target.ready()) return;
@@ -371,6 +375,7 @@ public final class AndroidBuildService extends Service {
             } else {
                 for (String image : HostedBuild.IMAGES) Files.copy(sources.resolve(image), module.resolve(image));
             }
+            // The loader needs both the compiled guest and its generated memory images.
             if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
             Files.createDirectories(target.fs);
             if (!imported) {
@@ -452,6 +457,7 @@ public final class AndroidBuildService extends Service {
         try (var input = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
                 var output = Files.newBufferedWriter(log, StandardCharsets.UTF_8,
                         java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)) {
+            // Wait for the isolated process group before allowing it to spawn tools, so cancellation can reach its compiler workers.
             String group = input.readLine();
             if (group == null || !group.matches("VITA_GROUP [1-9][0-9]{0,9}")) {
                 throw new IOException("Could not start an isolated Android build process.");

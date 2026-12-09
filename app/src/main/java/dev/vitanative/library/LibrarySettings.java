@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+/** Owns the storage picker and library maintenance screens, including the device-wide build schedule. */
 final class LibrarySettings {
     private static final String[] TABS = {"Folders", "Builds", "Space", "Playtime", "Reset"};
     private static final int ROOT = 30, IMPORT_FILE = 31, IMPORT_FOLDER = 32, MOVE = 33;
@@ -70,7 +71,9 @@ final class LibrarySettings {
         if (saved != null) {
             tab = saved.getInt("library_tab");
             String kind = saved.getString("library_picking");
-            picking = kind == null ? null : LibraryFiles.Kind.valueOf(kind);
+            // Ignore picker state for folder kinds removed in newer versions.
+            picking = java.util.Arrays.stream(LibraryFiles.Kind.values())
+                    .filter(candidate -> candidate.name().equals(kind)).findFirst().orElse(null);
             primary = saved.getBoolean("library_primary");
             moving = saved.getParcelable("library_moving", Uri.class);
         }
@@ -83,7 +86,6 @@ final class LibrarySettings {
         state.putParcelable("library_moving", moving);
     }
 
-    Uri frontend() { return files.primary(LibraryFiles.Kind.FRONTEND); }
 
     void show(LinearLayout parent, Runnable existingSettings, Runnable reset) {
         LinearLayout tabs = new LinearLayout(activity);
@@ -147,7 +149,6 @@ final class LibrarySettings {
             case GAME -> "Find Vita PKGs and extracted game folders.";
             case DLC -> "Find decrypted Vita DLC ZIPs and folders.";
             case BUILD -> "Find exported native APKs.";
-            case FRONTEND -> "Start shortcut exports in your frontend’s Vita folder.";
         };
     }
 
@@ -365,6 +366,7 @@ final class LibrarySettings {
         }
     }
 
+    // Persist the provider's actual grant flags. Scanning needs read access, and moving a file also needs write access.
     boolean result(int request, int result, Intent intent) {
         if (request < ROOT || request > MOVE) return false;
         if (result != Activity.RESULT_OK || intent == null || intent.getData() == null) return true;
@@ -419,6 +421,7 @@ final class LibrarySettings {
         return true;
     }
 
+    // Serialize storage operations off the UI thread and send results back only while the owning activity is alive.
     private <T> void run(String progress, Callable<T> work, Consumer<T> done) {
         if (busy) return;
         busy = true;

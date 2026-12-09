@@ -7,6 +7,7 @@ pup=$3
 output=$4
 unpacked=$5
 export PYTHONPATH="$PYTHONPATH:$tools/nativ/decrypt"
+# The builder validates the staged firmware file before invoking this optional extractor.
 "$python" -B -m vitadecrypt.pup "$pup" "$unpacked"
 for name in libc libfios2; do
     cp "$unpacked/vs0/sys/external/$name.suprx.elf" "$output/"
