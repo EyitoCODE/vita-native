@@ -10,14 +10,18 @@
 - [x] Scope DLC, save import, hosted playtime, and native module selection to each title. Package a title profile and split runtime directly with `build_debug.py --builder`.
 - [x] Export build logs. Queue builds by title and apply charger and overnight preferences in the background service.
 - [x] Provide a separate Android package ID for test installs and a signing key option for in-place updates.
+- [x] Generate experimental build profiles from registered Vita3K game folders. Accept matching local licenses for encrypted executables.
+- [x] Provide compatibility report drafts and a maintainer-reviewed Fully playable filter.
 
 ## Compatibility and device testing
 
 - [x] Build and launch Muramasa Rebirth US 1.00 (`PCSE00240`) on the RP6 from an extracted game folder and Sony's official 3.74 update. Verify Back opens the hosted sidebar.
 - [x] Verify the RP6 shows the selected build folder's free space and that a queued build can wait for the overnight window and be cancelled.
 - [x] Verify that hosted playtime is recorded per title and that a matching extracted DLC folder can be discovered and installed on the RP6.
-- [ ] Validate Gravity Rush (`PCSF00024`) on the RP6. The local Project Nativ checkout includes a pack. A matching decrypted dump is required to assemble its title-specific runtime and exercise the build. Keep this title marked unsupported until validation.
-- [ ] Package a second validated runtime in the same APK and exercise two different titles in the build queue. The current builder APK packages one hosted runtime.
+- [x] Import a real Muramasa DLC folder and verify a copied Vita3K save imports intact on the RP6.
+- [ ] Validate Gravity Rush (`PCSA00011` and `PCSF00024`) through gameplay on the RP6. The US copy is available in the registered Vita3K folder.
+- [x] Queue Rayman Legends while Gravity Rush is compiling on the RP6 and cancel the queued job independently.
+- [ ] Build and play through a Rayman Legends test with its experimental profile.
 - [ ] Compare saves, input, graphics, and audio for matching game regions and versions with the reference PS Vita.
 - [ ] Use the original Mac signing key for an in-place RP6 update. The installed build and the Windows debug APK use different signing certificates.
 

@@ -42,10 +42,12 @@ final class LibraryFiles {
     record Duplicate(Item keep, Item copy) {}
     record Scan(List<Item> items, int inaccessible) {}
     private record Child(Uri uri, String name, long size, boolean directory) {}
+    private final Context context;
     private final ContentResolver resolver;
     private final SharedPreferences storage;
 
     LibraryFiles(Context context) {
+        this.context = context.getApplicationContext();
         resolver = context.getContentResolver();
         storage = context.getSharedPreferences("library_files", Context.MODE_PRIVATE);
     }
@@ -238,7 +240,9 @@ final class LibraryFiles {
         return "";
     }
 
-    record Entry(Game game, android.graphics.drawable.Drawable artwork) {}
+    record Entry(Game game, android.graphics.drawable.Drawable artwork, Uri source) {
+        Entry(Game game, android.graphics.drawable.Drawable artwork) { this(game, artwork, null); }
+    }
     record Catalog(List<Entry> entries, int unavailable) {}
 
     Catalog catalog() {
@@ -294,11 +298,35 @@ final class LibraryFiles {
             }
             int score = (item.directory() ? 4 : 0) + (artwork != null ? 2 : 0) + (!name.equals(item.titleId()) ? 1 : 0);
             if (score > scores.getOrDefault(item.titleId(), -1)) {
-                games.put(item.titleId(), new Entry(new Game(item.titleId(), name, version), artwork));
+                games.put(item.titleId(), new Entry(new Game(item.titleId(), name, version), artwork,
+                        item.directory() ? item.uri() : null));
                 scores.put(item.titleId(), score);
             }
         }
+        includeInstalledExperiments(games);
         return new Catalog(new ArrayList<>(games.values()), scan.inaccessible());
+    }
+
+    private void includeInstalledExperiments(Map<String, Entry> games) {
+        if (!HostedBuild.experimentalEnabled(context)) return;
+        var titles = new java.io.File(context.getFilesDir(), "games").listFiles(java.io.File::isDirectory);
+        if (titles == null) return;
+        for (var titleDirectory : titles) {
+            String id = titleDirectory.getName();
+            if (!HostedBuild.canLaunchExperimental(context, id)) continue;
+            var metadata = new java.io.File(titleDirectory, "fs/app0/sce_sys/param.sfo");
+            try (var input = new java.io.FileInputStream(metadata)) {
+                byte[] sfo = input.readNBytes(128 * 1024);
+                if (!id.equals(readSfoTitleId(sfo))) continue;
+                String title = readSfoString(sfo, "TITLE").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
+                Game local = Game.restore(id, title, readSfoString(sfo, "APP_VER"));
+                Entry external = games.get(id);
+                games.put(id, new Entry(local, external == null ? null : external.artwork(),
+                        external == null ? null : external.source()));
+            } catch (IOException ignored) {
+                // Keep the catalog entry if the installed metadata became unavailable.
+            }
+        }
     }
 
     private List<Child> children(Uri directory) throws IOException {

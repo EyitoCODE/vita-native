@@ -35,6 +35,7 @@ public final class AndroidBuildActivity extends Activity {
     private static final int FIRMWARE = 2;
     private static final int EXPORT_LOG = 3;
     private static final int GAME_FOLDER = 4;
+    private static final int GAME_LICENSE = 5;
     private static final int PROGRESS_MAX = 1000;
     private static final long REQUIRED_SPACE_BYTES = 2L * 1024 * 1024 * 1024;
     private static final int LOW_BATTERY_PERCENT = 20;
@@ -57,6 +58,7 @@ public final class AndroidBuildActivity extends Activity {
     private HostedBuild target;
     private Uri game;
     private Uri firmware;
+    private Uri license;
     private boolean supportsPup;
     private TextView storageCheck;
     private TextView batteryCheck;
@@ -68,6 +70,7 @@ public final class AndroidBuildActivity extends Activity {
     private Button cancelButton;
     private Button logButton;
     private Button exportLogButton;
+    private Button reportButton;
     private TextView buildFolderSpace;
     private TextView status;
     private boolean starting;
@@ -77,10 +80,13 @@ public final class AndroidBuildActivity extends Activity {
         super.onCreate(saved);
         String titleId = getIntent() != null ? getIntent().getStringExtra("title_id") : null;
         if (titleId == null && saved != null) titleId = saved.getString("title_id");
-        target = new HostedBuild(this, titleId);
+        target = new HostedBuild(this, titleId, getIntent().getStringExtra("game_name"),
+                getIntent().getStringExtra("game_version"));
+        game = getIntent().getParcelableExtra("game_source", Uri.class);
         if (saved != null) {
             game = saved.getParcelable("game", Uri.class);
             firmware = saved.getParcelable("firmware", Uri.class);
+            license = saved.getParcelable("license", Uri.class);
         }
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -95,7 +101,7 @@ public final class AndroidBuildActivity extends Activity {
         TextView title = text(page, "Build " + target.gameName, 24, FG, true);
         title.setAccessibilityHeading(true);
         String subtitle = (target.gameVersion.isEmpty() ? "" : target.gameVersion + " · ")
-                + target.titleId + " · On-device native module build";
+                + target.titleId + (target.experimental() ? " · Experimental build" : " · On-device native module build");
         text(page, subtitle, 14, MUTED, false).setPadding(0, dp(4), 0, dp(12));
 
         LinearLayout checksCard = card(page);
@@ -119,6 +125,12 @@ public final class AndroidBuildActivity extends Activity {
         gameFolderButton = button(gameCard, "Choose game folder", false,
                 () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), GAME_FOLDER));
         ((LinearLayout.LayoutParams) gameFolderButton.getLayoutParams()).topMargin = dp(8);
+        if (AndroidBuildService.supportsGameLicense(this)) {
+            Button licenseButton = button(gameCard, "Choose game license", false, () -> pick(GAME_LICENSE));
+            licenseButton.setTag("game-license");
+            text(gameCard, "Needed for encrypted executables. Use the matching .rif or work.bin from your dump.",
+                    13, MUTED, false);
+        }
 
         supportsPup = AndroidBuildService.supportsPup(this);
         LinearLayout firmwareCard = card(page);
@@ -164,6 +176,9 @@ public final class AndroidBuildActivity extends Activity {
         logButton.setVisibility(View.GONE);
         exportLogButton = button(buildCard, "Export build log", false, this::pickLogDestination);
         exportLogButton.setVisibility(View.GONE);
+        reportButton = button(buildCard, "Report compatibility", false,
+                () -> CompatibilityReport.open(this, target.titleId, target.gameName, target.gameVersion));
+        reportButton.setVisibility(View.GONE);
 
         renderState();
     }
@@ -184,14 +199,28 @@ public final class AndroidBuildActivity extends Activity {
         state.putString("title_id", target.titleId);
         state.putParcelable("game", game);
         state.putParcelable("firmware", firmware);
+        state.putParcelable("license", license);
         super.onSaveInstanceState(state);
     }
 
     private void pick(int request) {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        if (request != FIRMWARE || !supportsPup) {
+        if (request != GAME_LICENSE && (request != FIRMWARE || !supportsPup)) {
             picker.putExtra(Intent.EXTRA_MIME_TYPES,
                     new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        }
+        if (request == GAME_LICENSE && game != null && android.provider.DocumentsContract.isTreeUri(game)
+                && "com.android.externalstorage.documents".equals(game.getAuthority())) {
+            String id = LibraryFiles.isTreeSelection(game)
+                    ? android.provider.DocumentsContract.getTreeDocumentId(game)
+                    : android.provider.DocumentsContract.getDocumentId(game);
+            String suffix = "/app/" + target.titleId;
+            if (id.endsWith(suffix)) {
+                String root = id.substring(0, id.length() - suffix.length());
+                picker.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                        android.provider.DocumentsContract.buildDocumentUri(game.getAuthority(),
+                                root + "/license/" + target.titleId));
+            }
         }
         startActivityForResult(picker, request);
     }
@@ -231,7 +260,7 @@ public final class AndroidBuildActivity extends Activity {
             exportLog(data.getData());
             return;
         }
-        if (request != GAME && request != GAME_FOLDER && request != FIRMWARE) return;
+        if (request != GAME && request != GAME_FOLDER && request != FIRMWARE && request != GAME_LICENSE) return;
         try {
             getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (SecurityException temporaryGrant) {
@@ -239,6 +268,7 @@ public final class AndroidBuildActivity extends Activity {
         }
         if (request == GAME || request == GAME_FOLDER) game = data.getData();
         else if (request == FIRMWARE) firmware = data.getData();
+        else if (request == GAME_LICENSE) license = data.getData();
         startError = "";
         renderState();
     }
@@ -286,8 +316,11 @@ public final class AndroidBuildActivity extends Activity {
         if (hasPendingBuild() || firmware == null || (game == null && !target.hasData())) return;
         Intent intent = new Intent(this, AndroidBuildService.class)
                 .putExtra("title_id", target.titleId)
+                .putExtra("game_name", target.gameName)
+                .putExtra("game_version", target.gameVersion)
                 .putExtra("game", game)
-                .putExtra("firmware", firmware);
+                .putExtra("firmware", firmware)
+                .putExtra("license", license);
         try {
             startError = "";
             starting = true;
@@ -386,10 +419,15 @@ public final class AndroidBuildActivity extends Activity {
             batteryCheck.setVisibility(View.GONE);
         }
 
-        boolean folderSelected = game != null && LibraryFiles.isTreeSelection(game);
+        boolean folderSelected = game != null && android.provider.DocumentsContract.isTreeUri(game);
         gameButton.setText(hasData ? "Game data ready" : game == null || folderSelected ? "Choose game ZIP" : "Game ZIP selected");
         gameFolderButton.setText(folderSelected ? "Game folder selected" : "Choose game folder");
         firmwareButton.setText(firmware == null ? firmwareAction() : "Firmware selected");
+        Button licenseButton = getWindow().getDecorView().findViewWithTag("game-license");
+        if (licenseButton != null) {
+            licenseButton.setText(license == null ? "Choose game license" : "Game license selected");
+            licenseButton.setEnabled(!ready && !busy);
+        }
         gameButton.setEnabled(!ready && !busy && !hasData);
         gameFolderButton.setEnabled(!ready && !busy && !hasData);
         firmwareButton.setEnabled(!ready && !busy);
@@ -420,6 +458,7 @@ public final class AndroidBuildActivity extends Activity {
         status.setTextColor((stateText.startsWith("Build failed") || stateText.equals("Build cancelled.")) ? WARN : MUTED);
 
         boolean hasLog = !busy && Files.isRegularFile(target.root.resolve("build.log"));
+        reportButton.setVisibility(hasLog || ready ? View.VISIBLE : View.GONE);
         logButton.setVisibility(hasLog ? View.VISIBLE : View.GONE);
         exportLogButton.setVisibility(hasLog ? View.VISIBLE : View.GONE);
     }

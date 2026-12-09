@@ -18,6 +18,7 @@ JAVA = ('SetupActivity.java', 'NativActivity.java', 'DriverStore.java', 'DriverP
         'DiagnosticsExport.java')
 LIBS = ('libSDL3.so', 'libmain.so', 'libnativ_vulkan.so', 'libmain_hook.so', 'libhook_impl.so')
 GUEST_LIB = 'libvitanative_muramasa.so'
+BUILDER_MARKERS = ('firmware-pup.txt', 'game-license.txt', 'experimental-builder.txt')
 
 
 def replace(source, old, new):
@@ -69,8 +70,9 @@ def stage_export(export, aapt, staging, split=None, builder=None):
         for name in ('libvita_python.so', 'libvita_zig.so'):
             shutil.copyfile(builder / name, native / name)
         shutil.copyfile(builder / 'builder.zip', assets / 'builder.zip')
-        if (builder / 'firmware-pup.txt').is_file():
-            shutil.copyfile(builder / 'firmware-pup.txt', assets / 'firmware-pup.txt')
+        for name in BUILDER_MARKERS:
+            if (builder / name).is_file():
+                shutil.copyfile(builder / name, assets / name)
     return assets, native, match.group(1)
 
 
@@ -108,8 +110,9 @@ def stage_builder(staging, runtime, toolkit, profile):
     for name in ('libvita_python.so', 'libvita_zig.so'):
         shutil.copyfile(toolkit / name, native / name)
     shutil.copyfile(toolkit / 'builder.zip', assets / 'builder.zip')
-    if (toolkit / 'firmware-pup.txt').is_file():
-        shutil.copyfile(toolkit / 'firmware-pup.txt', assets / 'firmware-pup.txt')
+    for name in BUILDER_MARKERS:
+        if (toolkit / name).is_file():
+            shutil.copyfile(toolkit / name, assets / name)
     return assets, native, features, title, label, module
 
 
@@ -130,6 +133,22 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
     java = replace(setup.read_text(encoding='utf-8'),
                    '        File ext = getExternalFilesDir(null);\n        fs = new File(ext != null ? ext : getFilesDir(), "fs");',
                    f'        fs = new File(getFilesDir(), "games/{title}/fs");')
+    if split:
+        java = replace(java, f'        fs = new File(getFilesDir(), "games/{title}/fs");', f'''        String titleId = getIntent().getStringExtra("experimental_title");
+        if (dev.vitanative.library.HostedBuild.canLaunchExperimental(this, titleId)) {{
+            fs = new File(getFilesDir(), "games/" + titleId + "/fs");
+            setTitle(getIntent().getStringExtra("game_name"));
+        }} else {{
+            fs = new File(getFilesDir(), "games/{title}/fs");
+        }}''')
+        java = replace(java, '    private boolean installed() {', '''    private boolean installed() {
+        if (dev.vitanative.library.HostedBuild.canLaunchExperimental(this,
+                getIntent().getStringExtra("experimental_title"))) return true;''')
+        java = replace(java, '        Intent game = new Intent(this, NativActivity.class);', f'''        Intent game = new Intent(this, NativActivity.class);
+        game.putExtra("experimental_title", getIntent().getStringExtra("experimental_title"));
+        game.putExtra("game_name", getIntent().getStringExtra("game_name"));
+        game.putExtra("hosted_title", getIntent().getStringExtra("experimental_title") == null
+                ? "{title}" : getIntent().getStringExtra("experimental_title"));''')
     java = replace(java, '        playButton.setOnClickListener(v -> play());', '''        playButton.setOnClickListener(v -> {
             if (getIntent().hasExtra("dev.vitanative.graphics.v1")) vitaNativeStart();
             else play();
@@ -221,6 +240,22 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
                    f'        File data = new File(getFilesDir(), "games/{title}");\n'
                    '        File files = new File(data, "nativ");')
     if split:
+        java = replace(java, f'        File data = new File(getFilesDir(), "games/{title}");', '''        if (dev.vitanative.library.HostedBuild.canLaunchExperimental(this,
+                getIntent().getStringExtra("experimental_title"))) {
+            File data = new File(getFilesDir(), "games/" + hostedTitle());
+            File images = new File(data, "modules");
+            String moduleName = "libvitanative_" + hostedTitle().toLowerCase(java.util.Locale.ROOT) + ".so";
+            android.system.Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);
+            Os.setenv("VITANATIVE_GAME_MODULE", new File(images, moduleName).getAbsolutePath(), true);
+            String label = getIntent().getStringExtra("game_name");
+            if (label != null) {
+                setTitle(label);
+                Os.setenv("RECOMP_GAME_NAME", label, true);
+            }
+            readLaunch(new java.io.FileInputStream(new File(images, "launch.txt")), images, data);
+            return;
+        }
+''' + f'        File data = new File(getFilesDir(), "games/{title}");')
         java = replace(java, '        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);',
                        f'''        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);
         File moduleDir = new File(data, "modules");
@@ -234,14 +269,25 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
         File imageDir = built ? moduleDir : files;''')
         java = replace(java, '.replace("$FILES", files.getAbsolutePath())',
                        '.replace("$FILES", imageDir.getAbsolutePath())')
+        java = replace(java, '        for (String l : read(am.open("nativ/launch.txt")).split("\\n")) {', '''
+        readLaunch(am.open("nativ/launch.txt"), imageDir, data);
+    }
+
+    private void readLaunch(InputStream launch, File imageDir, File data) throws Exception {
+        for (String l : read(launch).split("\\n")) {''')
     java = replace(java, '    @Override\n    protected void onDestroy() {', f'''    private java.nio.channels.FileChannel saveSession;
     private dev.vitanative.library.HostedPlaytime playtime;
+
+    private String hostedTitle() {{
+        String requested = getIntent().getStringExtra("experimental_title");
+        return dev.vitanative.library.HostedBuild.canLaunchExperimental(this, requested) ? requested : "{title}";
+    }}
 
     @Override
     public void onResume() {{
         super.onResume();
         if (saveSession != null) {{
-            if (playtime == null) playtime = new dev.vitanative.library.HostedPlaytime(this, "{title}");
+            if (playtime == null) playtime = new dev.vitanative.library.HostedPlaytime(this, hostedTitle());
             playtime.resume();
         }}
     }}
@@ -255,7 +301,7 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
     @Override
     public void loadLibraries() {{
         try {{
-            saveSession = new dev.vitanative.library.HostedSaves(getFilesDir(), "{title}").openSession();
+            saveSession = new dev.vitanative.library.HostedSaves(getFilesDir(), hostedTitle()).openSession();
         }} catch (java.io.IOException error) {{
             throw new IllegalStateException(error.getMessage(), error);
         }}

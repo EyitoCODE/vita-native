@@ -96,7 +96,7 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    private static final String[] FILTERS = {"All", "Ready", "Needs a build", "Not supported"};
+    private static final String[] FILTERS = {"All", "Built", "Buildable", "Fully playable", "Unavailable"};
     private int filter;
     private Tab active = Tab.LIBRARY;
     private Section section = Section.LIBRARY;
@@ -106,7 +106,7 @@ public final class LibraryActivity extends Activity {
     private SharedPreferences preferences;
     private LibrarySettings librarySettings;
     private RuntimeSettings runtimeSettings;
-    private HostedBuild hostedBuild;
+    private final java.util.Map<Game, HostedBuild> hostedBuilds = new java.util.HashMap<>();
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
     private boolean scanning;
@@ -136,12 +136,13 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        hostedBuild = new HostedBuild(this);
         runtimeSettings = new RuntimeSettings(this);
         profiles = new UserProfiles(this);
         preferences = profiles.settings();
         RuntimeSettings.migrate(preferences);
-        librarySettings = new LibrarySettings(this, state, () -> showPage(false), this::refreshLibrary, value -> status.setText(value));
+        librarySettings = new LibrarySettings(this, state, () -> showPage(false), this::refreshLibrary,
+                value -> status.setText(value), () -> libraryEntries.stream().map(LibraryFiles.Entry::game)
+                        .collect(java.util.stream.Collectors.toList()));
         if (effectiveChoice(null, STARTUP) == 1) {
             active = Tab.valueOf(preferences.getString("last_tab", Tab.LIBRARY.name()));
         }
@@ -362,7 +363,8 @@ public final class LibraryActivity extends Activity {
         return switch (filter) {
             case 1 -> installed(game);
             case 2 -> !installed(game) && hasBuildPath(game);
-            case 3 -> !installed(game) && !hasBuildPath(game);
+            case 3 -> game.verifiedPlayable();
+            case 4 -> !installed(game) && !hasBuildPath(game);
             default -> true;
         };
     }
@@ -402,7 +404,7 @@ public final class LibraryActivity extends Activity {
         List<LibraryFiles.Entry> visible = libraryEntries.stream()
                 .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
         if (visible.isEmpty()) {
-            heading(page, "No games in this filter", 22, SUBTLE);
+            heading(page, filter == 3 ? "No titles verified as fully playable yet" : "No games in this filter", 22, SUBTLE);
             return;
         }
         if (!matchesFilter(selected)) selected = visible.get(0).game();
@@ -635,6 +637,8 @@ public final class LibraryActivity extends Activity {
                 row.addView(tile, slot);
             }
         }
+        action(areas, "Report compatibility", false,
+                () -> CompatibilityReport.open(this, game.titleId(), game.name(), game.version()));
     }
 
     private String gameSectionLabel(Section entry) {
@@ -770,7 +774,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void handleDlcPicker(int result, Intent data) {
-        Game game = Game.find(dlcPickerTitle);
+        Game game = libraryGame(dlcPickerTitle);
         dlcPickerTitle = null;
         if (result != RESULT_OK || game == null || !installed(game) || hostedSetup(game) == null
                 || data == null || data.getData() == null) return;
@@ -843,7 +847,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void handleSavePicker(int request, int result, Intent data) {
-        Game game = Game.find(savePickerTitle);
+        Game game = libraryGame(savePickerTitle);
         String backup = savePickerBackup;
         savePickerTitle = null;
         savePickerBackup = null;
@@ -1601,7 +1605,7 @@ public final class LibraryActivity extends Activity {
         if (active == Tab.BUILDS) {
             buildState.setText(gameStatus(selected));
             buildPlay.setText(primaryLabel(selected));
-            buildPlay.setEnabled(installed(selected) || hostedSetup(selected) != null);
+            buildPlay.setEnabled(installed(selected) || hostedBuildFor(selected).canBuild() || hostedSetup(selected) != null);
         }
         if (active == Tab.STORAGE) {
             long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
@@ -1655,7 +1659,14 @@ public final class LibraryActivity extends Activity {
     }
 
     private HostedBuild hostedBuildFor(Game game) {
-        return HostedBuild.TITLE.equals(game.titleId()) ? hostedBuild : new HostedBuild(this, game.titleId());
+        return hostedBuilds.computeIfAbsent(game, item -> new HostedBuild(this, item.titleId(), item.name(), item.version()));
+    }
+
+    private Game libraryGame(String id) {
+        for (LibraryFiles.Entry entry : libraryEntries) {
+            if (entry.game().titleId().equals(id)) return entry.game();
+        }
+        return Game.restore(id, null, null);
     }
 
     private boolean installed(Game game) {
@@ -1664,22 +1675,26 @@ public final class LibraryActivity extends Activity {
     }
 
     private Intent hostedSetup(Game game) {
-        if (Game.find(game.titleId()) == null) return null;
         Intent setup = new Intent().setClassName(getPackageName(), "org.projectnativ.app.SetupActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("hosted_title", game.titleId());
         try {
             Bundle metadata = getPackageManager().getActivityInfo(setup.getComponent(),
                     PackageManager.GET_META_DATA).metaData;
             String title = metadata == null ? HostedBuild.TITLE
                     : metadata.getString("dev.vitanative.hosted_title", HostedBuild.TITLE);
-            return game.titleId().equals(title) ? setup : null;
+            if (game.titleId().equals(title)) return setup;
+            HostedBuild build = hostedBuildFor(game);
+            if (build.experimental() && build.ready()) {
+                return setup.putExtra("experimental_title", game.titleId()).putExtra("game_name", game.name());
+            }
+            return null;
         } catch (PackageManager.NameNotFoundException missing) {
             return null;
         }
     }
 
     private boolean hasBuildPath(Game game) {
-        return HostedBuild.TITLE.equals(game.titleId()) || hostedSetup(game) != null;
+        return HostedBuild.TITLE.equals(game.titleId()) || hostedBuildFor(game).canBuild() || hostedSetup(game) != null;
     }
 
     private Intent buildIntent(Game game) {
@@ -1691,11 +1706,18 @@ public final class LibraryActivity extends Activity {
         return hostedSetup(game) == null ? game.nativePackage() : getPackageName();
     }
 
-    private boolean resumeHostedGame() {
+    private boolean resumeHostedGame(Game requested) {
         for (ActivityManager.AppTask task : getSystemService(ActivityManager.class).getAppTasks()) {
             ActivityManager.RecentTaskInfo info = task.getTaskInfo();
             if (info != null && info.topActivity != null && getPackageName().equals(info.topActivity.getPackageName())
                     && "org.projectnativ.app.NativActivity".equals(info.topActivity.getClassName())) {
+                String running = info.baseIntent == null ? null : info.baseIntent.getStringExtra("hosted_title");
+                if (running == null && info.baseIntent != null) running = info.baseIntent.getStringExtra("experimental_title");
+                if (running == null) running = HostedBuild.TITLE;
+                if (!requested.titleId().equals(running)) {
+                    launchError("Exit the current game before opening " + requested.name() + ".");
+                    return true;
+                }
                 task.moveToFront();
                 return true;
             }
@@ -1704,9 +1726,14 @@ public final class LibraryActivity extends Activity {
     }
 
     private String gameStatus(Game game) {
-        if (installed(game)) return hostedSetup(game) != null ? "Hosted by Vita Native" : "Ready to play";
+        if (game.verifiedPlayable()) return "Fully playable";
+        if (installed(game)) {
+            if (hostedBuildFor(game).experimental()) return "Experimental build";
+            return hostedSetup(game) != null ? "Hosted by Vita Native" : "Ready to play";
+        }
         if (AndroidBuildService.building(game.titleId())) return "Building";
         if (AndroidBuildService.queued(game.titleId())) return "Queued";
+        if (hostedBuildFor(game).experimental()) return "Experimental · Needs a build";
         return hasBuildPath(game) ? "Needs a build" : "Not supported yet";
     }
 
@@ -1718,7 +1745,16 @@ public final class LibraryActivity extends Activity {
 
     private void primaryGameAction(Game game) {
         if (installed(game)) play(game);
-        else if (hostedSetup(game) != null && hostedBuildFor(game).canBuild()) startActivity(hostedBuildFor(game).intent());
+        else if (hostedBuildFor(game).canBuild()) {
+            Intent build = hostedBuildFor(game).intent();
+            for (LibraryFiles.Entry entry : libraryEntries) {
+                if (entry.game().titleId().equals(game.titleId()) && entry.source() != null) {
+                    build.putExtra("game_source", entry.source());
+                    break;
+                }
+            }
+            startActivity(build);
+        }
         else if (hostedSetup(game) != null) launchBuild(game, false);
         else if (hasBuildPath(game)) switchTab(Tab.BUILDS, false);
         else launchError(game.name() + " has no supported build in Vita Native.");
@@ -1747,7 +1783,7 @@ public final class LibraryActivity extends Activity {
         }
         if (!PLAY.equals(intent.getAction())) return;
         String id = intent.getStringExtra(TITLE_ID);
-        Game requested = Game.restore(id, null, null);
+        Game requested = libraryGame(id);
         setIntent(new Intent(Intent.ACTION_MAIN));
         if (requested == null || !hasBuildPath(requested) && !installed(requested)) {
             launchError("This shortcut has no supported native build installed.");
@@ -1835,7 +1871,7 @@ public final class LibraryActivity extends Activity {
             }
         }
         try {
-            if (hosted != null && resumeHostedGame()) return;
+            if (hosted != null && resumeHostedGame(game)) return;
             if (effectiveChoice(game, "game_display") == 1) {
                 ActivityManager manager = getSystemService(ActivityManager.class);
                 for (Display display : secondaryDisplays()) {

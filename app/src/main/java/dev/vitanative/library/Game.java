@@ -1,12 +1,20 @@
 package dev.vitanative.library;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 record Game(String titleId, String name, String version) {
     static final List<Game> SUPPORTED = List.of(
             new Game("PCSE00240", "Muramasa Rebirth", "1.00"),
             new Game("PCSF00024", "Gravity Rush", "1.00"),
             new Game("PCSA00011", "Gravity Rush", "1.00"));
+    // Add exact title IDs and versions here after maintainer validation.
+    private static final Map<String, Set<String>> FULLY_PLAYABLE = Map.of();
+
+    boolean verifiedPlayable() {
+        return FULLY_PLAYABLE.getOrDefault(titleId, Set.of()).contains(version);
+    }
 
     String nativePackage() {
         return "local.nativ." + titleId.toLowerCase(java.util.Locale.ROOT);
@@ -26,7 +34,9 @@ record Game(String titleId, String name, String version) {
     static Game restore(String titleId, String name, String version) {
         if (titleId == null || !titleId.matches("PCS[A-I][0-9]{5}")) return null;
         Game supported = find(titleId);
-        if (supported != null) return supported;
-        return new Game(titleId, name == null || name.isBlank() ? titleId : name, version == null ? "" : version);
+        String fallbackName = supported == null ? titleId : supported.name();
+        String fallbackVersion = supported == null ? "" : supported.version();
+        return new Game(titleId, name == null || name.isBlank() ? fallbackName : name,
+                version == null || version.isBlank() ? fallbackVersion : version);
     }
 }

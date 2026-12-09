@@ -25,6 +25,8 @@ public final class VitaDumpTest {
             VitaDump.extract(zip(List.of("nativ-data.txt", "title " + TITLE + "\nid " + EXPECTED + "\n",
                             "app0/sce_sys/param.sfo", "data", "app0/eboot.bin", "ABC")),
                     Files.createDirectory(temporary.resolve("export")), TITLE, EXPECTED, 7, size -> {});
+            VitaDump.extract(zip(data), Files.createDirectory(temporary.resolve("experimental")),
+                    "PCSA00011", null, 7, size -> {});
             reject(temporary, List.of("eboot.bin", "ABD", "sce_sys/param.sfo", "data"), 7);
             reject(temporary, List.of("eboot.bin", "ABC"), 7);
             reject(temporary, List.of("eboot.bin", "ABC", "sce_sys/param.sfo", "data"), 6);

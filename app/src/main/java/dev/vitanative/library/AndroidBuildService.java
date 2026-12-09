@@ -57,7 +57,7 @@ public final class AndroidBuildService extends Service {
     private NotificationManager notifications;
     private String notificationTitle = "Building game";
 
-    private record Job(HostedBuild target, Uri game, Uri firmware) {}
+    private record Job(HostedBuild target, Uri game, Uri firmware, Uri license) {}
 
     static boolean building(String id) { return id.equals(activeTitle); }
     static boolean queued(String id) { return queue.containsKey(id); }
@@ -89,7 +89,8 @@ public final class AndroidBuildService extends Service {
             return START_NOT_STICKY;
         }
         instance = this;
-        HostedBuild target = new HostedBuild(this, intent.getStringExtra("title_id"));
+        HostedBuild target = new HostedBuild(this, intent.getStringExtra("title_id"),
+                intent.getStringExtra("game_name"), intent.getStringExtra("game_version"));
         notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Game builds",
                 NotificationManager.IMPORTANCE_LOW));
@@ -97,7 +98,7 @@ public final class AndroidBuildService extends Service {
         if (!target.ready() && !building(target.titleId) && !queued(target.titleId)) {
             if (target.canBuild()) {
                 queue.put(target.titleId, new Job(target, intent.getParcelableExtra("game", Uri.class),
-                        intent.getParcelableExtra("firmware", Uri.class)));
+                        intent.getParcelableExtra("firmware", Uri.class), intent.getParcelableExtra("license", Uri.class)));
                 results.put(target.titleId, "Queued.");
             } else {
                 results.put(target.titleId, "Build failed. This title has no packaged build profile.");
@@ -139,7 +140,7 @@ public final class AndroidBuildService extends Service {
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VitaNative:GameBuild");
             wakeLock.acquire(45 * 60 * 1000L);
             try {
-                build(target, job.game(), job.firmware());
+                build(target, job.game(), job.firmware(), job.license());
                 progress = 1000;
                 state = "Build complete.";
             } catch (Exception | LinkageError failure) {
@@ -207,7 +208,7 @@ public final class AndroidBuildService extends Service {
         if (cancelled) throw new IOException("Build cancelled.");
     }
 
-    private void build(HostedBuild target, Uri game, Uri firmware) throws Exception {
+    private void build(HostedBuild target, Uri game, Uri firmware, Uri license) throws Exception {
         if (!target.canBuild() || firmware == null) throw new IOException("Choose the firmware file.");
         if (target.ready()) return;
         boolean imported = target.hasData();
@@ -233,7 +234,7 @@ public final class AndroidBuildService extends Service {
             if (!imported) {
                 update("Importing game files…", 150);
                 LibraryFiles sources = new LibraryFiles(this);
-                if (LibraryFiles.isTreeSelection(game)) {
+                if (android.provider.DocumentsContract.isTreeUri(game)) {
                     byte[] sfo = sources.folderMetadata(game);
                     if (!target.titleId.equals(LibraryFiles.readSfoTitleId(sfo))) {
                         throw new IOException("The selected folder is for a different title. Choose " + target.titleId + ".");
@@ -241,24 +242,55 @@ public final class AndroidBuildService extends Service {
                     sources.copyTree(game, app0, target.dataLimit(), size -> cancellationCheckpoint());
                 } else {
                     VitaDump.extract(sources.input(game), app0, target.titleId,
-                            target.dataId(), target.dataLimit(), size -> cancellationCheckpoint());
+                            target.experimental() ? null : target.dataId(), target.dataLimit(), size -> cancellationCheckpoint());
+                    if (target.experimental()) {
+                        Path metadata = app0.resolve("sce_sys/param.sfo");
+                        try (var input = Files.newInputStream(metadata)) {
+                            if (!target.titleId.equals(LibraryFiles.readSfoTitleId(input.readNBytes(128 * 1024)))) {
+                                throw new IOException("The selected archive is for a different title. Choose " + target.titleId + ".");
+                            }
+                        }
+                    }
                 }
             }
             checkCancelled();
-            Path eboot = app0.resolve("eboot.bin.elf");
-            if (!Files.isRegularFile(eboot)) eboot = app0.resolve("eboot.bin");
-            if (!Files.isRegularFile(eboot)) throw new IOException("The dump must include a decrypted executable.");
+            if (!imported && Files.isDirectory(app0.resolve("sce_pfs"))) {
+                throw new IOException("Choose a dump with decrypted game data. This folder still uses PFS encryption.");
+            }
             if (!toolsReady) {
                 update("Preparing build tools…", 250);
                 unpackTools(tools);
             }
             checkCancelled();
+            Path eboot = app0.resolve("eboot.bin.elf");
+            if (!imported && supportsGameLicense(this)) {
+                Path licenseFile = work.resolve("game-license");
+                if (license != null) {
+                    try (var input = open(license)) {
+                        byte[] bytes = input.readNBytes(8193);
+                        if (bytes.length > 8192) throw new IOException("The selected game license is too large.");
+                        Files.write(licenseFile, bytes);
+                    }
+                }
+                update("Preparing game executables…", 300);
+                run(tools, work, log, "prepare_game.sh", 0, bin.resolve("libvita_python.so"), tools,
+                        app0, new java.io.File(target.titleId).toPath(), licenseFile);
+                Files.deleteIfExists(licenseFile);
+            }
+            if (!Files.isRegularFile(eboot)) eboot = app0.resolve("eboot.bin");
+            try (var input = Files.newInputStream(eboot)) {
+                if (!java.util.Arrays.equals(input.readNBytes(4), new byte[]{0x7f, 'E', 'L', 'F'})) {
+                    throw new IOException("Choose a decrypted executable or use a toolkit that accepts your game’s local license.");
+                }
+            }
             Path generation = work.resolve("generated");
             update("Analyzing and translating game code…", 350);
             String expectedHash = target.expectedEbootSha256.isEmpty() ? "any" : target.expectedEbootSha256;
-            run(tools, work, log, "generate_guest.sh", 0, bin.resolve("libvita_python.so"), tools.resolve("nativ"),
-                    tools.resolve("packs"), new java.io.File(target.titleId).toPath(),
-                    new java.io.File(expectedHash).toPath(), eboot, firmwareDir, generation);
+            var generatorArgs = new java.util.ArrayList<>(java.util.List.of(bin.resolve("libvita_python.so"),
+                    tools.resolve("nativ"), tools.resolve("packs"), new java.io.File(target.titleId).toPath(),
+                    new java.io.File(expectedHash).toPath(), eboot, firmwareDir, generation));
+            if (target.experimental()) generatorArgs.add(app0);
+            run(tools, work, log, "generate_guest.sh", 0, generatorArgs.toArray(new Path[0]));
             checkCancelled();
             Path sources = generation.resolve("library/decrypted/" + target.titleId + "/recomp");
             for (String file : GUEST_FILES) Files.copy(tools.resolve(file), sources.resolve(file));
@@ -272,7 +304,14 @@ public final class AndroidBuildService extends Service {
                     bin.resolve("libmain.so"), new java.io.File(target.moduleName).toPath(), module);
             checkCancelled();
             update("Finalizing build…", 980);
-            for (String image : HostedBuild.IMAGES) Files.copy(sources.resolve(image), module.resolve(image));
+            if (target.experimental()) {
+                try (var images = Files.newDirectoryStream(sources, "*.img")) {
+                    for (Path image : images) Files.copy(image, module.resolve(image.getFileName()));
+                }
+                Files.copy(sources.resolve("launch.txt"), module.resolve("launch.txt"));
+            } else {
+                for (String image : HostedBuild.IMAGES) Files.copy(sources.resolve(image), module.resolve(image));
+            }
             if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
             Files.createDirectories(target.fs);
             if (!imported) {
@@ -346,7 +385,15 @@ public final class AndroidBuildService extends Service {
     }
 
     static boolean supportsPup(android.content.Context context) {
-        try (var marker = context.getAssets().open("firmware-pup.txt")) {
+        return hasMarker(context, "firmware-pup.txt");
+    }
+
+    static boolean supportsGameLicense(android.content.Context context) {
+        return hasMarker(context, "game-license.txt");
+    }
+
+    private static boolean hasMarker(android.content.Context context, String name) {
+        try (var marker = context.getAssets().open(name)) {
             return marker.read() != -1;
         } catch (IOException missing) {
             return false;

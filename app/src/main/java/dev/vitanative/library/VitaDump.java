@@ -75,7 +75,7 @@ public final class VitaDump {
                 progress.accept(written);
             }
         }
-        if (!files.containsKey("eboot.bin") || !dataId(stage, title, files).equals(expectedId)) {
+        if (!files.containsKey("eboot.bin") || expectedId != null && !dataId(stage, title, files).equals(expectedId)) {
             throw new IOException("This dump doesn't match the supported " + title + " build. "
                     + "Choose the complete decrypted game dump or its matching Project Nativ data ZIP.");
         }
@@ -83,7 +83,7 @@ public final class VitaDump {
 
     private static boolean validHeader(byte[] bytes, String title, String expectedId) {
         var lines = java.util.Arrays.asList(new String(bytes, StandardCharsets.UTF_8).split("\\R"));
-        return lines.contains("title " + title) && lines.contains("id " + expectedId);
+        return lines.contains("title " + title) && (expectedId == null || lines.contains("id " + expectedId));
     }
 
     private static String dataId(Path stage, String title, TreeMap<String, Long> files) throws IOException {

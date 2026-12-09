@@ -72,7 +72,8 @@ driver libraries. The profile contains `title.json` with `title_id`, `label`,
 `data.txt` with its data ID and size limit, and add `eboot_sha256` followed by
 the SHA-256 digest of the decrypted executable. For a second title, set
 `VITANATIVE_GUEST_NAME` when producing its split runtime so the native module
-and APK profile agree. The APK currently packages one hosted runtime.
+and APK profile agree. A builder APK packages a shared native host and keeps
+each locally compiled guest module in its own title directory.
 
 In Library, select **Build** for a title with a packaged profile. Choose the
 matching decrypted game ZIP or its extracted Vita3K `app/<TITLE_ID>` folder.
@@ -100,6 +101,30 @@ add-on folder containing `sce_sys/param.sfo`. Set **DLC folder** in Settings
 to discover matching add-ons in an existing Vita3K `addcont` tree. The runtime
 reads installed add-ons on the next start. Quit the game before importing or
 removing an add-on.
+
+#### Experimental builds and compatibility
+
+An APK with the on-device toolkit offers **Build** for Vita retail titles
+discovered in a registered game folder. The build screen preselects the
+discovered source folder. Project Nativ generates a profile for that copy from
+its executable and available modules. The resulting module and launch data
+live in Vita Native’s private storage under the title ID.
+
+Use a decrypted game folder or ZIP, and supply the game’s matching local
+`.rif` or `work.bin` if the executable is still inside an encrypted SELF
+container. For a Vita3K setup, look in `ux0/license/<TITLE_ID>` for the license
+whose content ID matches the base game. The APK needs the firmware crypto
+toolkit to read these licenses. For experimental games, the full 3.74 PUP can
+also supply additional system modules such as the video and font libraries.
+Availability of modules and runtime functions varies by title.
+
+**Built** shows local builds. **Fully playable** is the maintainer-reviewed
+list. Use **Report compatibility** from Game settings or the build screen to
+share the title ID, version, device and test result through Android. Testers
+with repository access can also open a GitHub issue draft. Include how far
+you played and which features you tried. Maintainers
+can add an exact title ID and version to `FULLY_PLAYABLE` in `Game.java` after
+verification.
 
 For an existing standalone save, exit gameplay, install the hosted APK, and run the copy before first Play. Pick a new local backup directory under `build/` or another private location. The tool copies `fs/savedata0` and `settings.ini` when present, keeps the original on the RP6, and refuses to overwrite an existing hosted title directory. Keep the standalone package until you have loaded the copied save. This copies Project Nativ saves. PS Vita and Vita3K save compatibility still require validation.
 

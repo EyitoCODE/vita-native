@@ -30,6 +30,7 @@ compile() {
 
 set --
 for input in "$source"/game.c "$source"/game_part*.c "$source"/mod_*.c "$source"/guest_module.c; do
+    [ -f "$input" ] || continue
     compile "$input" &
     set -- "$@" "$!"
     if [ "$#" -eq 3 ]; then

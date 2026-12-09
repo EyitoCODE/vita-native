@@ -35,19 +35,25 @@ def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=Non
             title_id = pack_file.parent.name
             copy(pack_file, f'packs/{title_id}/pack.toml')
         copy(kit, 'kit')
-        for name in ('generate_guest.sh', 'compile_guest.sh', 'guest_module.c', 'guest_module.h', 'guest_module.map'):
+        for name in ('generate_guest.sh', 'compile_guest.sh', 'guest_module.c', 'guest_module.h', 'guest_module.map',
+                     'experimental_launch.py', 'prepare_game.py', 'prepare_game.sh'):
             copy(android / name, name)
+        for name in ('__init__.py', 'sfo.py'):
+            copy(nativ / 'decrypt/vitadecrypt' / name, 'nativ/decrypt/vitadecrypt/' + name)
         if firmware_crypto:
             copy(firmware_crypto / 'Crypto', 'bindings/Crypto')
             copy(firmware_crypto / 'pycryptodome-license.txt', 'pycryptodome-license.txt')
-            for name in ('__init__.py', 'pup.py', 'fat16.py', 'keys.py', 'sce_self.py'):
+            for name in ('pup.py', 'fat16.py', 'keys.py', 'sce_self.py', 'rif.py'):
                 copy(nativ / 'decrypt/vitadecrypt' / name, 'nativ/decrypt/vitadecrypt/' + name)
             copy(android / 'extract_firmware.sh', 'extract_firmware.sh')
     marker = output / 'firmware-pup.txt'
+    (output / 'game-license.txt').unlink(missing_ok=True)
     if firmware_crypto:
         marker.write_text('3.74\n', encoding='ascii')
+        (output / 'game-license.txt').write_text('1\n', encoding='ascii')
     elif marker.exists():
         marker.unlink()
+    (output / 'experimental-builder.txt').write_text('1\n', encoding='ascii')
 
 
 if __name__ == '__main__':

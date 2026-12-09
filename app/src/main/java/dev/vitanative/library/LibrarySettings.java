@@ -50,6 +50,7 @@ final class LibrarySettings {
     private final Runnable redraw;
     private final Runnable libraryChanged;
     private final Consumer<String> status;
+    private final java.util.function.Supplier<List<Game>> games;
     private int tab;
     private LibraryFiles.Kind picking;
     private boolean primary;
@@ -58,11 +59,13 @@ final class LibrarySettings {
     private String message = "";
     private boolean busy;
 
-    LibrarySettings(Activity activity, Bundle saved, Runnable redraw, Runnable libraryChanged, Consumer<String> status) {
+    LibrarySettings(Activity activity, Bundle saved, Runnable redraw, Runnable libraryChanged, Consumer<String> status,
+                    java.util.function.Supplier<List<Game>> games) {
         this.activity = activity;
         this.redraw = redraw;
         this.libraryChanged = libraryChanged;
         this.status = status;
+        this.games = games;
         files = new LibraryFiles(activity);
         build = activity.getSharedPreferences("build_preferences", Activity.MODE_PRIVATE);
         if (saved != null) {
@@ -244,12 +247,14 @@ final class LibrarySettings {
             row(panel, "◷", "Include standalone games", "Allow Android usage access to count standalone game sessions.", "›",
                     () -> openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS));
         }
-        Map<Game, Long> totals = LibraryPlaytime.recent(activity);
+        List<Game> catalog = games.get();
+        Map<Game, Long> totals = LibraryPlaytime.recent(activity, catalog);
         long total = totals.values().stream().mapToLong(Long::longValue).sum();
         long played = totals.values().stream().filter(time -> time > 0).count();
         row(panel, "◷", "Played", LibraryPlaytime.format(total) + " across " + played
                 + (played == 1 ? " game" : " games") + " · last 7 days", "", null);
-        for (Game game : Game.SUPPORTED) {
+        for (Game game : catalog) {
+            if (!totals.containsKey(game)) continue;
             row(panel, "▣", game.name(), LibraryPlaytime.format(totals.getOrDefault(game, 0L)), "", null);
         }
     }

@@ -16,7 +16,7 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.stream.Collectors;
 
-final class HostedBuild {
+public final class HostedBuild {
     static final String TITLE = "PCSE00240";
     static final String MODULE = "libvitanative_muramasa.so";
     private static final String MURAMASA_EBOOT_SHA256 =
@@ -28,6 +28,7 @@ final class HostedBuild {
     final String gameVersion;
     final String moduleName;
     final String expectedEbootSha256;
+    private final boolean experimental;
     final Path root;
     final Path fs;
     final Path modules;
@@ -41,11 +42,15 @@ final class HostedBuild {
     }
 
     HostedBuild(Context context, String titleId) {
+        this(context, titleId, null, null);
+    }
+
+    HostedBuild(Context context, String titleId, String label, String version) {
         this.context = context;
-        this.titleId = (titleId == null || titleId.isBlank()) ? TITLE : titleId;
-        Game game = Game.find(this.titleId);
-        this.gameName = game != null ? game.name() : this.titleId;
-        this.gameVersion = game != null ? game.version() : "";
+        this.titleId = validTitle(titleId) ? titleId : TITLE;
+        Game known = Game.find(this.titleId);
+        this.gameName = label != null ? label : known == null ? this.titleId : known.name();
+        this.gameVersion = version != null ? version : known == null ? "" : known.version();
         root = context.getFilesDir().toPath().resolve("games").resolve(this.titleId);
         fs = root.resolve("fs");
         modules = root.resolve("modules");
@@ -66,6 +71,7 @@ final class HostedBuild {
         String module = defaultModule;
         String ebootHash = defaultEbootHash;
         Properties info = loadMetadata(context, this.titleId);
+        experimental = hasBuilder && info == null && experimentalEnabled(context);
         if (info != null) {
             id = info.getProperty("id", "");
             try {
@@ -99,18 +105,32 @@ final class HostedBuild {
     }
 
     Intent intent() {
-        return new Intent(context, AndroidBuildActivity.class).putExtra("title_id", titleId);
+        return new Intent(context, AndroidBuildActivity.class).putExtra("title_id", titleId)
+                .putExtra("game_name", gameName).putExtra("game_version", gameVersion);
     }
 
     boolean canBuild() {
-        return hasBuilder && !dataId.isEmpty() && dataLimit > 0;
+        return hasBuilder && (experimental || !dataId.isEmpty() && dataLimit > 0);
+    }
+
+    boolean experimental() { return experimental; }
+
+    static boolean validTitle(String id) { return id != null && id.matches("PCS[A-I][0-9]{5}"); }
+
+    static boolean experimentalEnabled(Context context) {
+        try (InputStream marker = context.getAssets().open("experimental-builder.txt")) {
+            return marker.read() != -1;
+        } catch (IOException absent) {
+            return false;
+        }
     }
 
     boolean hasData() {
-        if (dataId.isEmpty() || !Files.isRegularFile(fs.resolve("app0/eboot.bin"))) return false;
+        if (!Files.isRegularFile(fs.resolve("app0/eboot.bin"))) return false;
         try {
             try (var stamp = Files.newInputStream(fs.resolve("app0.id"))) {
-                return dataId.equals(new String(stamp.readNBytes(80), StandardCharsets.UTF_8).trim());
+                String id = new String(stamp.readNBytes(80), StandardCharsets.UTF_8).trim();
+                return experimental ? id.equals(titleId) : !dataId.isEmpty() && dataId.equals(id);
             }
         } catch (IOException ignored) {
             return false;
@@ -122,16 +142,26 @@ final class HostedBuild {
     }
 
     boolean completeModule(Path dir) {
-        return Files.isRegularFile(dir.resolve(moduleName))
-                && IMAGES.stream().allMatch(name -> Files.isRegularFile(dir.resolve(name)));
+        if (!Files.isRegularFile(dir.resolve(moduleName))) return false;
+        if (experimental) {
+            return Files.isRegularFile(dir.resolve("game.img")) && Files.isRegularFile(dir.resolve("launch.txt"));
+        }
+        return IMAGES.stream().allMatch(name -> Files.isRegularFile(dir.resolve(name)));
     }
 
     long dataLimit() {
-        return dataLimit;
+        return experimental ? Math.min(8L * 1024 * 1024 * 1024,
+                Math.max(0L, context.getFilesDir().getUsableSpace() - 2L * 1024 * 1024 * 1024)) : dataLimit;
     }
 
     String dataId() {
-        return dataId;
+        return experimental ? titleId : dataId;
+    }
+
+    public static boolean canLaunchExperimental(Context context, String titleId) {
+        if (!validTitle(titleId)) return false;
+        HostedBuild build = new HostedBuild(context, titleId);
+        return build.experimental() && build.ready();
     }
 
     static boolean complete(Path dir) {

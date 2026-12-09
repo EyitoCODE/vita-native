@@ -7,6 +7,7 @@ import android.content.Context;
 import android.os.Process;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -17,11 +18,11 @@ final class LibraryPlaytime {
                 == AppOpsManager.MODE_ALLOWED;
     }
 
-    static Map<Game, Long> recent(Context context) {
+    static Map<Game, Long> recent(Context context, List<Game> games) {
         Map<String, Game> packages = new HashMap<>();
-        for (Game game : Game.SUPPORTED) packages.put(game.nativePackage(), game);
+        for (Game game : games) packages.put(game.nativePackage(), game);
         Map<Game, Long> totals = new HashMap<>();
-        for (Game game : Game.SUPPORTED) {
+        for (Game game : games) {
             long hosted = HostedPlaytime.recent(context, game.titleId());
             if (hosted > 0) totals.put(game, hosted);
         }
