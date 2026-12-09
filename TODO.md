@@ -12,6 +12,7 @@
 - [x] Provide a separate Android package ID for test installs and a signing key option for in-place updates.
 - [x] Generate experimental build profiles from registered Vita3K game folders. Accept matching local licenses for encrypted executables.
 - [x] Provide compatibility report drafts and a maintainer-reviewed Fully playable filter.
+- [x] Guide first-time setup through a shared Vita3K or Vita3K Plus storage folder, with individual folder setup and controls to edit or restart the guide. Verified game discovery and a byte-for-byte Muramasa save import from the linked SD card in an isolated RP6 install.
 
 ## Compatibility and device testing
 

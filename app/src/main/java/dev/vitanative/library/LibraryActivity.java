@@ -55,6 +55,7 @@ public final class LibraryActivity extends Activity {
     private static final int IMPORT_SAVE = 20;
     private static final int EXPORT_SAVE = 21;
     private static final int IMPORT_DLC = 22;
+    private static final int IMPORT_VITA3K = 23;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int TEXT = Color.rgb(239, 242, 240);
@@ -96,6 +97,8 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    private enum SetupStep { SOURCE, VITA3K, VITA3K_PLUS, FOLDERS }
+
     private static final String[] FILTERS = {"All", "Built", "Buildable", "Fully playable", "Unavailable"};
     private int filter;
     private Tab active = Tab.LIBRARY;
@@ -123,6 +126,7 @@ public final class LibraryActivity extends Activity {
     private String savePickerBackup;
     private String dlcPickerTitle;
     private boolean saving;
+    private SetupStep setupStep;
     private Uri pendingVita3kUser;
     private TextView title;
     private TextView details;
@@ -164,12 +168,16 @@ public final class LibraryActivity extends Activity {
             savePickerBackup = state.getString("save_picker_backup");
             dlcPickerTitle = state.getString("dlc_picker_title");
             pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
+            String step = state.getString("setup_step");
+            if (step != null) setupStep = SetupStep.valueOf(step);
+        } else if (new LibraryFiles(this).needsSetup()) {
+            setupStep = SetupStep.SOURCE;
         }
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         showPage(false);
         if (pendingVita3kUser != null) addProfile(pendingVita3kUser);
-        handleLaunch(getIntent());
+        if (setupStep == null) handleLaunch(getIntent());
     }
 
     private void refreshLibrary() {
@@ -190,7 +198,7 @@ public final class LibraryActivity extends Activity {
                         && !libraryEntries.stream().map(LibraryFiles.Entry::game).collect(java.util.stream.Collectors.toList())
                                 .equals(previousEntries.stream().map(LibraryFiles.Entry::game)
                                         .collect(java.util.stream.Collectors.toList()))) showPage(false);
-                if (active == Tab.LIBRARY) {
+                if (setupStep == null && active == Tab.LIBRARY) {
                     Object focused = getCurrentFocus() == null ? null : getCurrentFocus().getTag();
                     showPage(false);
                     View target = focused == null ? null : getWindow().getDecorView().findViewWithTag(focused);
@@ -206,6 +214,7 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (setupStep != null) return;
         if (editingGame != null && !installed(editingGame)) showPage(false);
         else if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
                 && librarySettings.showingPlaytime()) showPage(false);
@@ -216,7 +225,7 @@ public final class LibraryActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleLaunch(intent);
+        if (setupStep == null) handleLaunch(intent);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -245,11 +254,130 @@ public final class LibraryActivity extends Activity {
         state.putString("save_picker_backup", savePickerBackup);
         state.putString("dlc_picker_title", dlcPickerTitle);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
+        if (setupStep != null) state.putString("setup_step", setupStep.name());
         librarySettings.save(state);
         super.onSaveInstanceState(state);
     }
 
+    private void openSetup(SetupStep step) {
+        if (saving) return;
+        setupStep = step;
+        showSetup();
+    }
+
+    private void showSetup() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BACKGROUND);
+        LinearLayout page = new LinearLayout(this);
+        int padding = dp(24);
+        page.setPadding(padding, padding, padding, padding);
+        page.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(page);
+        heading(page, "Set up Vita Native", 26, TEXT).setAccessibilityHeading(true);
+        switch (setupStep) {
+            case SOURCE -> {
+                heading(page, "Do you use Vita3K or Vita3K Plus?", 18, TEXT);
+                action(page, "I use Vita3K", true, () -> openSetup(SetupStep.VITA3K));
+                action(page, "I use Vita3K Plus", false, () -> openSetup(SetupStep.VITA3K_PLUS));
+                action(page, "Set up folders manually", false, () -> openSetup(SetupStep.FOLDERS));
+                action(page, "Set up later", false, this::finishSetup);
+            }
+            case VITA3K, VITA3K_PLUS -> {
+                String app = setupStep == SetupStep.VITA3K ? "Vita3K" : "Vita3K Plus";
+                heading(page, "Choose your " + app + " storage folder", 18, TEXT);
+                heading(page, "Select the folder that contains ux0, or select ux0 itself. If Android hides the app’s folder, use the emulator’s storage folder in shared storage or on your SD card.", 15, SUBTLE);
+                action(page, "Choose " + app + " folder", true, this::pickVita3kSource);
+                action(page, "Set up folders manually", false, () -> openSetup(SetupStep.FOLDERS));
+                action(page, "Back", false, () -> openSetup(SetupStep.SOURCE));
+            }
+            case FOLDERS -> {
+                LibraryFiles files = new LibraryFiles(this);
+                LibraryFiles.Vita3kSource source = files.vita3kSource();
+                if (source != null) {
+                    heading(page, source.app() + " folder linked", 19, TEXT);
+                    heading(page, LibraryFiles.path(source.root()), 15, SUBTLE);
+                    java.util.ArrayList<String> found = new java.util.ArrayList<>();
+                    if (source.games() != null) found.add("games");
+                    if (source.dlc() != null) found.add("DLC");
+                    if (source.licenses() != null) found.add("licenses");
+                    if (source.users() != null) found.add("save locations");
+                    if (source.firmware() != null) found.add("firmware");
+                    heading(page, found.isEmpty() ? "No game data folders found yet." : "Available from this folder: "
+                            + String.join(", ", found) + ".", 15, SUBTLE);
+                    action(page, "Change Vita3K folder", false, () -> openSetup(SetupStep.SOURCE));
+                    action(page, "Disconnect Vita3K folder", false, () -> {
+                        files.setVita3kSource(null);
+                        showSetup();
+                    });
+                } else {
+                    heading(page, "Choose where your games and optional files are stored.", 15, SUBTLE);
+                    action(page, "Link a Vita3K folder", false, () -> openSetup(SetupStep.SOURCE));
+                }
+                for (LibraryFiles.Kind kind : LibraryFiles.Kind.values()) {
+                    Uri folder = files.primary(kind);
+                    String description = folder == null ? switch (kind) {
+                        case GAME -> "Vita game folders and PKGs";
+                        case DLC -> "Optional add-ons";
+                        case BUILD -> "Native build storage";
+                        case FRONTEND -> "Optional frontend shortcuts";
+                    } : LibraryFiles.path(folder);
+                    settingRow(page, kind.label, description, () -> librarySettings.chooseRoot(kind, true));
+                }
+                action(page, "Open library", true, this::finishSetup);
+            }
+        }
+        status = heading(page, "", 15, TEXT);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        setContentView(scroll);
+    }
+
+    private void pickVita3kSource() {
+        if (saving) return;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(picker, IMPORT_VITA3K);
+        } catch (ActivityNotFoundException unavailable) {
+            status.setText("Android’s folder picker is unavailable.");
+        }
+    }
+
+    private void linkVita3kSource(Intent data) {
+        if (setupStep != SetupStep.VITA3K && setupStep != SetupStep.VITA3K_PLUS) return;
+        String app = setupStep == SetupStep.VITA3K ? "Vita3K" : "Vita3K Plus";
+        Uri tree = data.getData();
+        LibraryFiles files = new LibraryFiles(this);
+        status.setText("Checking the " + app + " folder…");
+        runFileTask("Could not link " + app, () -> {
+            try {
+                LibraryFiles.Vita3kSource source = files.inspectVita3k(tree, app);
+                getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                return source;
+            } catch (SecurityException unavailable) {
+                throw new IOException("Android could not grant access. Choose the emulator’s folder in shared storage.");
+            }
+        }, source -> {
+            files.setVita3kSource(source);
+            openSetup(SetupStep.FOLDERS);
+        });
+    }
+
+    private void finishSetup() {
+        if (saving) return;
+        new LibraryFiles(this).finishSetup();
+        setupStep = null;
+        active = Tab.LIBRARY;
+        showPage(true);
+        refreshLibrary();
+        handleLaunch(getIntent());
+    }
+
     private void showPage(boolean focusTab) {
+        if (setupStep != null) {
+            showSetup();
+            return;
+        }
         title = details = buildState = availableSpace = connectedDisplay = null;
         playButton = buildPlay = gameSettingsButton = null;
         if (editingGame != null && !installed(editingGame)) editingGame = null;
@@ -371,7 +499,7 @@ public final class LibraryActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if (effectiveChoice(null, SHOULDER_NAV) == 0
+        if (setupStep == null && effectiveChoice(null, SHOULDER_NAV) == 0
                 && (key == KeyEvent.KEYCODE_BUTTON_L1 || key == KeyEvent.KEYCODE_BUTTON_R1)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 adjacentFilter(key == KeyEvent.KEYCODE_BUTTON_R1);
@@ -382,7 +510,11 @@ public final class LibraryActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (editingGame != null) {
+        if (setupStep != null) {
+            if (saving) return;
+            if (setupStep == SetupStep.SOURCE) finishSetup();
+            else openSetup(SetupStep.SOURCE);
+        } else if (editingGame != null) {
             if (gameSettingsOverview) closeGameSettings();
             else {
                 gameSettingsOverview = true;
@@ -707,11 +839,36 @@ public final class LibraryActivity extends Activity {
                 () -> runSaveTask(saves::backups, names -> chooseSaveBackup(game, saves, names)));
         settingRow(page, "Import saves", "Choose a compatible save ZIP from Android storage",
                 () -> openSavePicker(game, null));
+        LibraryFiles files = new LibraryFiles(this);
+        LibraryFiles.Vita3kSource vita3k = files.vita3kSource();
+        if (vita3k != null && vita3k.users() != null) {
+            settingRow(page, "Import " + vita3k.app() + " save", "Copy a save for this title from the linked folder",
+                    () -> chooseVita3kSave(game, files, vita3k.app()));
+        }
         settingRow(page, "Delete save data", "Back up and remove the current save",
                 () -> confirmSaveChange("Delete save data?", game, "Delete", () -> runSaveTask(() -> {
                     saves.delete();
                     return "Save data deleted. A backup is available under Restore saves.";
                 }, this::saveResult)));
+    }
+
+    private void chooseVita3kSave(Game game, LibraryFiles files, String app) {
+        runSaveTask(() -> files.vita3kSaves(game.titleId()), sources -> {
+            AlertDialog.Builder picker = new AlertDialog.Builder(this).setTitle(app + " saves");
+            if (sources.isEmpty()) {
+                picker.setMessage("No saves for " + game.name() + " were found in the linked folder.");
+            } else {
+                picker.setItems(sources.stream().map(source -> "User " + source.user()).toArray(String[]::new),
+                        (dialog, index) -> confirmSaveChange("Import save from " + app + "?", game, "Import",
+                                () -> runSaveTask(() -> {
+                                    var source = sources.get(index);
+                                    hostedSaves(game).importFolder((stage, bytes, entries) ->
+                                            files.copyTree(source.uri(), stage, bytes, entries, size -> {}));
+                                    return "Save imported from " + app + ".";
+                                }, this::saveResult)));
+            }
+            picker.setNegativeButton("Cancel", null).show();
+        });
     }
 
     private void buildDlcSettings(LinearLayout page, Game game) {
@@ -1133,6 +1290,11 @@ public final class LibraryActivity extends Activity {
             case APP -> {
                 if (settingsPage == 0) {
                     settingChoice(page, "Startup page", STARTUP, new String[]{"Library", "Last main tab"}, null);
+                    action(page, "Edit setup", false, () -> openSetup(SetupStep.FOLDERS));
+                    action(page, "Restart setup guide", false, () -> {
+                        new LibraryFiles(this).restartSetup();
+                        openSetup(SetupStep.SOURCE);
+                    });
                     break;
                 }
                 action(page, "Android app settings", false, () -> openSystem(
@@ -1940,6 +2102,10 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == IMPORT_VITA3K) {
+            if (result == RESULT_OK && data != null && data.getData() != null) linkVita3kSource(data);
+            return;
+        }
         if (request == IMPORT_DLC) {
             handleDlcPicker(result, data);
             return;

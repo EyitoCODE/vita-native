@@ -125,14 +125,18 @@ public final class AndroidBuildActivity extends Activity {
         gameFolderButton = button(gameCard, "Choose game folder", false,
                 () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), GAME_FOLDER));
         ((LinearLayout.LayoutParams) gameFolderButton.getLayoutParams()).topMargin = dp(8);
+        LibraryFiles.Vita3kSource vita3k = new LibraryFiles(this).vita3kSource();
         if (AndroidBuildService.supportsGameLicense(this)) {
             Button licenseButton = button(gameCard, "Choose game license", false, () -> pick(GAME_LICENSE));
             licenseButton.setTag("game-license");
-            text(gameCard, "Needed for encrypted executables. Use the matching .rif or work.bin from your dump.",
+            text(gameCard, vita3k != null && vita3k.licenses() != null
+                            ? "Vita Native uses the matching base-game license from your linked folder when available."
+                            : "Needed for encrypted executables. Use the matching .rif or work.bin from your dump.",
                     13, MUTED, false);
         }
 
         supportsPup = AndroidBuildService.supportsPup(this);
+        if (supportsPup && saved == null && vita3k != null) firmware = vita3k.firmware();
         LinearLayout firmwareCard = card(page);
         text(firmwareCard, "Step 2 · Firmware", 16, FG, true);
         text(firmwareCard, supportsPup ? "Choose the official PS Vita 3.74 update (PSVUPDAT.PUP) or a decrypted firmware ZIP."

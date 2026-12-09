@@ -265,6 +265,15 @@ public final class AndroidBuildService extends Service {
             Path eboot = app0.resolve("eboot.bin.elf");
             if (!imported && supportsGameLicense(this)) {
                 Path licenseFile = work.resolve("game-license");
+                Path sfo = app0.resolve("sce_sys/param.sfo");
+                if (license == null && Files.isRegularFile(sfo)
+                        && !Files.isRegularFile(app0.resolve("sce_sys/package/work.bin"))) {
+                    try (var metadata = Files.newInputStream(sfo)) {
+                        license = new LibraryFiles(this).vita3kLicense(metadata.readNBytes(128 * 1024), target.titleId);
+                    }
+                    if (license != null) Files.writeString(log, "Using the linked Vita3K base-game license.\n",
+                            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+                }
                 if (license != null) {
                     try (var input = open(license)) {
                         byte[] bytes = input.readNBytes(8193);

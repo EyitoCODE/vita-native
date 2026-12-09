@@ -4,6 +4,20 @@ Vita Native is an Android library prototype for supported PS Vita games. Muramas
 
 ## Build and use the app
 
+On first launch, choose **Vita3K**, **Vita3K Plus**, or manual setup. For either
+emulator, select its Android-accessible storage folder or its `ux0` folder.
+Vita Native links the games and DLC and can use a matching base-game license
+when building a title. If the selected folder contains a 3.74 PUP named
+`PSVUPDAT.PUP` or `PSVUPDAT-3.74.PUP`, it is preselected in PUP-enabled builds.
+When a hosted game is ready, open **Saves** in its game settings and choose the
+Vita3K user whose save you want to copy. Vita Native backs up the current save
+before replacing it.
+
+Manual setup lets you register game, DLC, build, and frontend folders
+individually. Use **Settings → App → Startup → Edit setup** to change your
+choices or disconnect the emulator folder. **Restart setup guide** opens the
+initial choices again. Linked source files stay in their original folders.
+
 Build `app` in Android Studio with JDK 17 and Android SDK Platform 35, or use
 `python tools/build_debug.py --jdk <jdk> --platform <sdk-platform> --build-tools <build-tools>`.
 The standalone tool writes `build/vita-native-debug.apk`. Install on Android 13 or later alongside your own Project Nativ build of Muramasa. The Play button opens that package's setup screen, where you can start the game.

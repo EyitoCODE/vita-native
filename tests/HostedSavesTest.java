@@ -65,6 +65,23 @@ public final class HostedSavesTest {
             check(Files.readString(secondTitle.location().resolve(".slot0")).equals("second title"),
                     "title-scoped import preserves the second title's save");
             check(Files.readString(location.resolve(SAVE)).equals("original"), "title-scoped import preserves Muramasa");
+
+            expectFailure(() -> secondTitle.importFolder((stage, bytes, entries) -> {}));
+            expectFailure(() -> secondTitle.importFolder((stage, bytes, entries) -> {
+                Files.writeString(stage.resolve(".slot0"), "partial");
+                throw new IOException("Source disconnected");
+            }));
+            check(Files.readString(secondTitle.location().resolve(".slot0")).equals("second title"),
+                    "failed folder imports preserve the current save");
+            secondTitle.importFolder((stage, bytes, entries) ->
+                    Files.writeString(stage.resolve(".slot0"), "copied Vita3K save"));
+            check(Files.readString(secondTitle.location().resolve(".slot0")).equals("copied Vita3K save"),
+                    "folder import copies the selected save");
+            String previous = secondTitle.backups().stream().filter(name -> name.contains("_before-import_"))
+                    .findFirst().orElseThrow();
+            secondTitle.restore(previous);
+            check(Files.readString(secondTitle.location().resolve(".slot0")).equals("second title"),
+                    "folder import backs up the previous save");
             System.out.println("Hosted save tests passed.");
         } finally {
             try (var files = Files.walk(root)) {

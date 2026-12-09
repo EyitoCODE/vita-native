@@ -122,6 +122,27 @@ public final class HostedSaves {
         }
     }
 
+    interface SaveFolder {
+        void copyTo(Path destination, long byteLimit, int entryLimit) throws IOException;
+    }
+
+    void importFolder(SaveFolder source) throws IOException {
+        try (FileChannel session = openSession()) {
+            Path stage = Files.createTempDirectory(saves.getParent(), ".savedata-import-");
+            try {
+                source.copyTo(stage, MAX_BYTES, MAX_FILES);
+                try (var files = Files.walk(stage)) {
+                    if (files.noneMatch(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))) {
+                        throw new IOException("The selected folder contains no save data.");
+                    }
+                }
+                install(stage, "before-import");
+            } finally {
+                deleteTree(stage);
+            }
+        }
+    }
+
     void delete() throws IOException {
         try (FileChannel session = openSession()) {
             if (snapshot("before-delete") == null) throw new IOException("There is no save data to delete.");
@@ -180,18 +201,22 @@ public final class HostedSaves {
         Path stage = Files.createTempDirectory(saves.getParent(), ".savedata-import-");
         try {
             unpack(archive, stage);
-            snapshot(reason);
-            if (Files.exists(saves)) move(saves, recovery);
-            try {
-                move(stage, saves);
-            } catch (IOException failed) {
-                if (Files.exists(recovery)) move(recovery, saves);
-                throw failed;
-            }
-            deleteTree(recovery);
+            install(stage, reason);
         } finally {
             deleteTree(stage);
         }
+    }
+
+    private void install(Path stage, String reason) throws IOException {
+        snapshot(reason);
+        if (Files.exists(saves)) move(saves, recovery);
+        try {
+            move(stage, saves);
+        } catch (IOException failed) {
+            if (Files.exists(recovery)) move(recovery, saves);
+            throw failed;
+        }
+        deleteTree(recovery);
     }
 
     private void unpack(Path archive, Path stage) throws IOException {

@@ -349,7 +349,7 @@ final class LibrarySettings {
         });
     }
 
-    private void chooseRoot(LibraryFiles.Kind kind, boolean makePrimary) {
+    void chooseRoot(LibraryFiles.Kind kind, boolean makePrimary) {
         picking = kind;
         primary = makePrimary;
         pickTree(ROOT);

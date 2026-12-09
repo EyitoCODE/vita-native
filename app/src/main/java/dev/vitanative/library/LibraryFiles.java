@@ -39,6 +39,8 @@ final class LibraryFiles {
         String description() { return titleId.isEmpty() ? name : name + "  ·  " + titleId; }
     }
     record Folder(Kind kind, Uri uri) {}
+    record Vita3kSource(String app, Uri root, Uri games, Uri dlc, Uri licenses, Uri users, Uri firmware) {}
+    record Vita3kSave(String user, Uri uri) {}
     record Duplicate(Item keep, Item copy) {}
     record Scan(List<Item> items, int inaccessible) {}
     private record Child(Uri uri, String name, long size, boolean directory) {}
@@ -87,29 +89,152 @@ final class LibraryFiles {
     void addImport(Uri uri) { register("imports", uri, false); }
 
     boolean usesUri(String uri) {
+        Vita3kSource source = vita3kSource();
+        if (source != null && source.root().toString().equals(uri)) return true;
         if (entries("imports").contains(uri)) return true;
         return folders().stream().anyMatch(folder -> folder.uri().toString().equals(uri));
     }
 
     Uri primary(Kind kind) {
         List<String> values = entries(kind.name());
-        return values.isEmpty() ? null : Uri.parse(values.get(0));
+        if (!values.isEmpty()) return Uri.parse(values.get(0));
+        Vita3kSource source = vita3kSource();
+        if (source == null) return null;
+        return switch (kind) {
+            case GAME -> source.games();
+            case DLC -> source.dlc();
+            default -> null;
+        };
     }
 
     static Uri treeDocument(Uri tree) {
-        return DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        return isTreeSelection(tree)
+                ? DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)) : tree;
     }
 
     static boolean isTreeSelection(Uri uri) {
         return DocumentsContract.isTreeUri(uri) && uri.getPathSegments().size() == 2;
     }
 
-    static String path(Uri tree) { return DocumentsContract.getTreeDocumentId(tree); }
+    static String path(Uri tree) { return DocumentsContract.getDocumentId(treeDocument(tree)); }
+
+    boolean needsSetup() {
+        if (storage.contains("setup_complete")) return !storage.getBoolean("setup_complete", false);
+        boolean firstRun = folders().isEmpty() && entries("imports").isEmpty() && vita3kSource() == null;
+        storage.edit().putBoolean("setup_complete", !firstRun).apply();
+        return firstRun;
+    }
+
+    void finishSetup() { storage.edit().putBoolean("setup_complete", true).apply(); }
+    void restartSetup() { storage.edit().putBoolean("setup_complete", false).apply(); }
+
+    Vita3kSource vita3kSource() {
+        var settings = storage.getAll();
+        Uri root = storedUri(settings, "vita3k_root");
+        if (root == null) return null;
+        return new Vita3kSource((String) settings.get("vita3k_app"), root, storedUri(settings, "vita3k_games"),
+                storedUri(settings, "vita3k_dlc"), storedUri(settings, "vita3k_licenses"),
+                storedUri(settings, "vita3k_users"), storedUri(settings, "vita3k_firmware"));
+    }
+
+    private static Uri storedUri(Map<String, ?> settings, String key) {
+        return settings.get(key) instanceof String value ? Uri.parse(value) : null;
+    }
+
+    void setVita3kSource(Vita3kSource source) {
+        storage.edit().putString("vita3k_app", source == null ? null : source.app())
+                .putString("vita3k_root", source == null ? null : string(source.root()))
+                .putString("vita3k_games", source == null ? null : string(source.games()))
+                .putString("vita3k_dlc", source == null ? null : string(source.dlc()))
+                .putString("vita3k_licenses", source == null ? null : string(source.licenses()))
+                .putString("vita3k_users", source == null ? null : string(source.users()))
+                .putString("vita3k_firmware", source == null ? null : string(source.firmware())).apply();
+    }
+
+    private static String string(Uri uri) { return uri == null ? null : uri.toString(); }
+
+    Vita3kSource inspectVita3k(Uri tree, String app) throws IOException {
+        if (!isTreeSelection(tree)) throw new IOException("Choose the Vita3K storage folder.");
+        Uri root = treeDocument(tree);
+        Uri ux0 = findVita3kStorage(root, 3);
+        if (ux0 == null) throw new IOException("No ux0 folder found. Choose the Vita3K storage folder or ux0 itself.");
+        List<Child> contents = children(ux0);
+        List<Child> rootContents = root.equals(ux0) ? contents : children(root);
+        Uri firmware = rootContents.stream().filter(item -> !item.directory()
+                        && (item.name().equalsIgnoreCase("PSVUPDAT.PUP")
+                        || item.name().equalsIgnoreCase("PSVUPDAT-3.74.PUP")))
+                .map(Child::uri).findFirst().orElse(null);
+        return new Vita3kSource(app, tree, directory(contents, "app"), directory(contents, "addcont"),
+                directory(contents, "license"), directory(contents, "user"), firmware);
+    }
+
+    private Uri findVita3kStorage(Uri folder, int depth) throws IOException {
+        List<Child> contents = children(folder);
+        Uri ux0 = directory(contents, "ux0");
+        if (ux0 != null) return ux0;
+        String id = DocumentsContract.getDocumentId(folder);
+        String name = id.substring(Math.max(id.lastIndexOf('/'), id.lastIndexOf(':')) + 1);
+        if ("ux0".equalsIgnoreCase(name) || directory(contents, "app") != null
+                && (directory(contents, "user") != null || directory(contents, "license") != null
+                || directory(contents, "addcont") != null)) return folder;
+        if (depth > 0) {
+            for (String wrapper : List.of("vita", "fs", "files", "portable")) {
+                Uri next = directory(contents, wrapper);
+                if (next != null && (ux0 = findVita3kStorage(next, depth - 1)) != null) return ux0;
+            }
+        }
+        return null;
+    }
+
+    private static Uri directory(List<Child> contents, String name) {
+        return contents.stream().filter(item -> item.directory() && name.equalsIgnoreCase(item.name()))
+                .map(Child::uri).findFirst().orElse(null);
+    }
+
+    private Uri directory(Uri folder, String name) throws IOException {
+        return folder == null ? null : directory(children(folder), name);
+    }
+
+    Uri vita3kLicense(byte[] sfo, String titleId) {
+        Vita3kSource source = vita3kSource();
+        if (source == null || source.licenses() == null) return null;
+        try {
+            String contentId = readSfoString(sfo, "CONTENT_ID");
+            if (!titleId.equals(readSfoTitleId(sfo)) || !contentId.matches("[A-Z0-9]{6}-" + titleId + "_[A-Z0-9]{2}-[A-Z0-9_]{16}")) {
+                return null;
+            }
+            Uri licenses = directory(source.licenses(), titleId);
+            if (licenses == null) licenses = directory(directory(source.licenses(), "app"), titleId);
+            if (licenses == null) return null;
+            for (Child item : children(licenses)) {
+                if (!item.directory() && (contentId + ".rif").equalsIgnoreCase(item.name())) return item.uri();
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Manual license selection is available for inaccessible or nonstandard sources.
+        }
+        return null;
+    }
+
+    List<Vita3kSave> vita3kSaves(String titleId) throws IOException {
+        Vita3kSource source = vita3kSource();
+        if (source == null || source.users() == null) return List.of();
+        List<Vita3kSave> saves = new ArrayList<>();
+        for (Child user : children(source.users())) {
+            if (!user.directory() || !user.name().matches("[0-9]{1,8}")) continue;
+            Uri save = directory(directory(user.uri(), "savedata"), titleId);
+            if (save != null) saves.add(new Vita3kSave(user.name(), save));
+        }
+        saves.sort(java.util.Comparator.comparing(Vita3kSave::user));
+        return saves;
+    }
 
     Scan scan() {
         Map<String, Item> found = new LinkedHashMap<>();
         int unavailable = 0;
-        for (Folder folder : folders()) {
+        List<Folder> sources = folders();
+        Vita3kSource vita3k = vita3kSource();
+        if (vita3k != null && vita3k.games() != null) sources.add(new Folder(Kind.GAME, vita3k.games()));
+        for (Folder folder : sources) {
             if (folder.kind() == Kind.FRONTEND || folder.kind() == Kind.DLC) continue;
             try {
                 unavailable += scanFolder(folder.kind(), treeDocument(folder.uri()), 2, found);
@@ -359,23 +484,28 @@ final class LibraryFiles {
 
     void copyTree(Uri source, java.nio.file.Path destination, long limit,
                   java.util.function.LongConsumer progress) throws IOException {
+        copyTree(source, destination, limit, 65536, progress);
+    }
+
+    void copyTree(Uri source, java.nio.file.Path destination, long limit, int entryLimit,
+                  java.util.function.LongConsumer progress) throws IOException {
         Uri root = isTreeSelection(source) ? treeDocument(source) : source;
-        copyDirectory(root, destination, 0, new long[2], limit, progress);
+        copyDirectory(root, destination, 0, new long[2], limit, entryLimit, progress);
     }
 
     private void copyDirectory(Uri source, java.nio.file.Path destination, int depth, long[] totals, long limit,
-                               java.util.function.LongConsumer progress) throws IOException {
+                               int entryLimit, java.util.function.LongConsumer progress) throws IOException {
         if (depth > 32) throw new IOException("The selected folder is nested too deeply.");
         byte[] buffer = new byte[64 * 1024];
         for (Child entry : children(source)) {
-            if (++totals[0] > 65536) throw new IOException("Too many entries in the selected folder.");
+            if (++totals[0] > entryLimit) throw new IOException("Too many entries in the selected folder.");
             String name = entry.name();
             if (name == null || name.contains("/")) throw new IOException("Invalid document name.");
             VitaDump.validatePath(name);
             java.nio.file.Path output = destination.resolve(name);
             if (entry.directory()) {
                 java.nio.file.Files.createDirectory(output);
-                copyDirectory(entry.uri(), output, depth + 1, totals, limit, progress);
+                copyDirectory(entry.uri(), output, depth + 1, totals, limit, entryLimit, progress);
             } else {
                 try (InputStream contents = input(entry.uri());
                      OutputStream sink = java.nio.file.Files.newOutputStream(output,
@@ -412,6 +542,15 @@ final class LibraryFiles {
         Map<String, DlcSource> found = new LinkedHashMap<>();
         for (Folder folder : folders()) {
             if (folder.kind() == Kind.DLC) scanDlc(treeDocument(folder.uri()), titleId, 3, found);
+        }
+        Vita3kSource vita3k = vita3kSource();
+        if (vita3k != null && vita3k.dlc() != null) {
+            try {
+                Uri title = directory(vita3k.dlc(), titleId);
+                if (title != null) scanDlc(title, titleId, 2, found);
+            } catch (IOException | RuntimeException ignored) {
+                // Keep DLC from the other locations if the Vita3K source is disconnected.
+            }
         }
         return List.copyOf(found.values());
     }
@@ -485,6 +624,11 @@ final class LibraryFiles {
 
     boolean writable(Item item) {
         String id = DocumentsContract.getDocumentId(item.uri());
+        Vita3kSource source = vita3kSource();
+        if (source != null && DocumentsContract.isTreeUri(item.uri())
+                && item.uri().getAuthority().equals(source.root().getAuthority())
+                && DocumentsContract.getTreeDocumentId(item.uri())
+                        .equals(DocumentsContract.getTreeDocumentId(source.root()))) return false;
         boolean access = resolver.getPersistedUriPermissions().stream().anyMatch(permission -> {
             Uri uri = permission.getUri();
             if (!permission.isWritePermission() || !item.uri().getAuthority().equals(uri.getAuthority())) return false;
