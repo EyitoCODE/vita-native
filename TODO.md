@@ -23,6 +23,9 @@
 - [x] Reload the US Gravity Rush Episode 1 checkpoint on the RP6 and verify that opening dialogue and the 3D scene render with the Qualcomm system driver at 30 fps.
 - [x] Compare the reference port's duplicate-viewport fix with Project Nativ. The existing sample-space mapping passes the 360×204 viewport to 720×408 attachment case. The checked RP6 captures include ordinary passes and downscaled 4× passes. [Reference port rendering notes](https://github.com/notquite28/gravity-rush-recomp/blob/588c01e/PROGRESS.md#what-changed)
 - [ ] Capture the reported graphical artifact at the affected scene. Compare the system driver and Turnip at the same render scale and frame rate.
+- [x] Check live Episode 1 at 1× on the RP6. Verified the Qualcomm driver, gravity-shift input, Xbox controller events, autosave loading, stereo output, and sidebar pause/resume.
+- [ ] Prevent raw frame capture from exhausting memory in dense Gravity Rush scenes. F12 during Episode 1 left an incomplete capture and Android recorded a low-memory kill. The game relaunched and reopened its autosave.
+- [ ] Check Episode 1 frame pacing under matched workloads. The game clock stayed near 30 fps. One Android presentation sample had intervals up to about 67 ms.
 - [x] Queue Rayman Legends while Gravity Rush is compiling on the RP6 and cancel the queued job independently.
 - [ ] Build and play through a Rayman Legends test with its experimental profile.
 - [ ] Compare saves, input, graphics, and audio for matching game regions and versions with the reference PS Vita.
