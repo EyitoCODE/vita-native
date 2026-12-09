@@ -292,6 +292,14 @@ the native runtime's live options. L1 and R1 switch tabs with a controller.
 Re-export the native game with the updated integration script to get the docked
 Quick settings layout. Older compiled modules can still open their native editor.
 
+On Android, F12 and **Capture frame** request one raw graphics frame. The
+runtime limits the guest-memory shadow, process memory growth, capture time,
+GPU synchronization calls, and file size. If a limit is reached, the reason
+appears in the session log and the temporary file is removed. A completed
+capture is saved as a `.vfc` file in the hosted game's private directory.
+Rebuild the native host after running `tools/integrate_runtime.py` to pick up
+these limits.
+
 The launcher, prompts, sidebar, and native settings editor share the Vita Native
 teal palette. The runtime integration script applies the theme when preparing an
 exporter. Android's file picker follows the device's system theme.

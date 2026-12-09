@@ -219,10 +219,23 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
+def limit_android_frame_capture(exporter):
+    patch = Path(__file__).resolve().parent / "android" / "bounded_frame_capture.patch"
+    command = ["git", "apply", "--ignore-space-change"]
+    applied = subprocess.run(command + ["--reverse", "--check", str(patch)],
+                             cwd=exporter, capture_output=True)
+    if applied.returncode:
+        subprocess.run(command + [str(patch)], cwd=exporter, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
+    parser.add_argument("--prebuilt-runtime", action="store_true",
+                        help="Stage launcher integration without modifying the native capture source")
     args = parser.parse_args()
+    if not args.prebuilt_runtime:
+        limit_android_frame_capture(args.exporter)
     subprocess.run([sys.executable, str(Path(__file__).with_name("enable_nativ_graphics.py")),
                     str(args.exporter)], check=True)
     android = args.exporter / "runtime/platform/android"

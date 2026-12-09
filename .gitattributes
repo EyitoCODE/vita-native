@@ -1,1 +1,2 @@
 /tools/android/*.sh text eol=lf
+/tools/android/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

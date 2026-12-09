@@ -127,7 +127,8 @@ def stage_java(exporter, sdl, staging, split=False, title=TITLE, module=GUEST_LI
         target = source / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(exporter / relative, target)
-    subprocess.run([sys.executable, str(Path(__file__).with_name('integrate_runtime.py')), str(source)], check=True)
+    subprocess.run([sys.executable, str(Path(__file__).with_name('integrate_runtime.py')), str(source),
+                    '--prebuilt-runtime'], check=True)
 
     setup = android / 'SetupActivity.java'
     java = replace(setup.read_text(encoding='utf-8'),
