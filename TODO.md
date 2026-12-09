@@ -29,7 +29,7 @@
 - [x] Bound Android raw frame capture after the Episode 1 low-memory kill. Verified completed single-frame captures at startup and in Episode 1 on the RP6 with the same game process still running. A native fixture verified that memory and GPU synchronization limits discard the temporary file and allow a subsequent capture.
 - [ ] Check Episode 1 frame pacing under matched workloads. The game clock stayed near 30 fps. One Android presentation sample had intervals up to about 67 ms.
 - [x] Queue Rayman Legends while Gravity Rush is compiling on the RP6 and cancel the queued job independently.
-- [ ] Build and play through a Rayman Legends test with its experimental profile.
+- [ ] Build and play through a Rayman Legends test with its experimental profile. The RP6 generated the profile and source, compiled the dispatcher and eight game parts, and was cancelled before it installed a module.
 - [ ] Compare saves, input, graphics, and audio for matching game regions and versions with the reference PS Vita.
 - [ ] Use the original Mac signing key for an in-place RP6 update. The installed build and the Windows debug APK use different signing certificates.
 
