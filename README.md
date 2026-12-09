@@ -50,6 +50,10 @@ These screenshots are from the builder-enabled dev app on a **Retroid Pocket 6**
 
 RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rush, and Super Meat Boy. The library recognizes regional Vita title IDs. Build success, controls, graphics, and gameplay vary by title, region, version, and device.
 
+## Support Vita Native
+
+If you'd like to help fund development and device testing, you can leave an optional one-time tip. [Support Vita Native on Ko-fi](https://ko-fi.com/emmaxepie)
+
 ## Credits
 
 - [Project Nativ](https://github.com/TheLostPantheon/nativ)
