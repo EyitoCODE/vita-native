@@ -13,6 +13,7 @@
 - [x] Generate experimental build profiles from registered Vita3K game folders. Accept matching local licenses for encrypted executables.
 - [x] Provide compatibility report drafts and a maintainer-reviewed Fully playable filter.
 - [x] Guide first-time setup through a shared Vita3K or Vita3K Plus storage folder, with individual folder setup and controls to edit or restart the guide. Verified game discovery and a byte-for-byte Muramasa save import from the linked SD card in an isolated RP6 install.
+- [x] Import title-folder save ZIPs and seed saves from a linked Vita3K folder during setup. Verified the Super Meat Boy ZIP and its backup on the RP6. Setup copied 12 saves, including an unbuilt title, and preserved three existing saves.
 - [x] Show eight numbered build stages, elapsed time, copied bytes, compiled files, and the active build log. Use a RAM-aware compiler queue and an indexed dispatcher for large games. Verified Super Meat Boy (PCSE00769) built all 30 native files with up to eight RP6 workers and installed its experimental guest module.
 
 ## Compatibility and device testing

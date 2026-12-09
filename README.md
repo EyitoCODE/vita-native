@@ -9,9 +9,12 @@ emulator, select its Android-accessible storage folder or its `ux0` folder.
 Vita Native links the games and DLC and can use a matching base-game license
 when building a title. If the selected folder contains a 3.74 PUP named
 `PSVUPDAT.PUP` or `PSVUPDAT-3.74.PUP`, it is preselected in PUP-enabled builds.
-When a hosted game is ready, open **Saves** in its game settings and choose the
-Vita3K user whose save you want to copy. Vita Native backs up the current save
-before replacing it.
+Setup copies title-matched Vita3K saves into empty Vita Native save locations,
+including games you have yet to build. If the folder contains multiple Vita3K
+users, setup asks which user's saves to copy. For a manual replacement, open
+**Saves** in the built game's settings and choose a save from the linked folder
+or a ZIP containing the game's title-ID folder. Vita Native backs up the current
+save before replacing it.
 
 Manual setup lets you register game, DLC, build, and frontend folders
 individually. Use **Settings → App → Startup → Edit setup** to change your

@@ -30,6 +30,9 @@ import java.util.zip.ZipOutputStream;
 public final class HostedSaves {
     private static final String SAVE_FOLDER = "savedata0";
     private static final String TITLE_MARKER = "vita-native-title.txt";
+    private static final java.util.regex.Pattern VITA3K_SLOT = java.util.regex.Pattern.compile(
+            "SlotParam_(0|[1-9][0-9]{0,9})\\.bin");
+    private static final int SLOT_PARAM_BYTES = 0x34c;
     private static final long MAX_BYTES = 256L * 1024 * 1024;
     private static final int MAX_FILES = 4096;
     private static final DateTimeFormatter BACKUP_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss")
@@ -127,7 +130,21 @@ public final class HostedSaves {
     }
 
     void importFolder(SaveFolder source) throws IOException {
+        importFolder(source, false);
+    }
+
+    boolean importFolderIfMissing(SaveFolder source) throws IOException {
+        return importFolder(source, true);
+    }
+
+    private boolean importFolder(SaveFolder source, boolean onlyIfMissing) throws IOException {
         try (FileChannel session = openSession()) {
+            if (onlyIfMissing && Files.exists(saves, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(saves, LinkOption.NOFOLLOW_LINKS)) return false;
+                try (var existing = Files.list(saves)) {
+                    if (existing.findAny().isPresent()) return false;
+                }
+            }
             Path stage = Files.createTempDirectory(saves.getParent(), ".savedata-import-");
             try {
                 source.copyTo(stage, MAX_BYTES, MAX_FILES);
@@ -136,9 +153,25 @@ public final class HostedSaves {
                         throw new IOException("The selected folder contains no save data.");
                     }
                 }
+                convertVita3kSlots(stage);
                 install(stage, "before-import");
+                return true;
             } finally {
                 deleteTree(stage);
+            }
+        }
+    }
+
+    private static void convertVita3kSlots(Path stage) throws IOException {
+        // The formats store the same SceAppUtilSaveDataSlotParam with different filenames.
+        try (var files = Files.newDirectoryStream(stage, "SlotParam_*.bin")) {
+            for (Path source : files) {
+                var slot = VITA3K_SLOT.matcher(source.getFileName().toString());
+                if (!slot.matches() || Long.parseLong(slot.group(1)) > 0xffffffffL
+                        || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
+                        || Files.size(source) != SLOT_PARAM_BYTES) continue;
+                Path marker = stage.resolve(".slot" + slot.group(1));
+                if (!Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) move(source, marker);
             }
         }
     }
@@ -231,12 +264,17 @@ public final class HostedSaves {
                     }
                 }
             }
-            String titlePrefix = "savedata/" + title + "/";
-            boolean titleWrapped = marker == null && zip.stream().anyMatch(item -> item.getName().startsWith(titlePrefix));
-            boolean fsWrapped = marker == null && !titleWrapped && zip.stream().anyMatch(item -> item.getName().startsWith("fs/"));
-            boolean wrapped = titleWrapped || fsWrapped || marker != null
-                    || zip.stream().anyMatch(item -> item.getName().startsWith(SAVE_FOLDER + "/"));
-            String prefix = titleWrapped ? titlePrefix : fsWrapped ? "fs/" + SAVE_FOLDER + "/" : SAVE_FOLDER + "/";
+            String nestedTitle = "savedata/" + title + "/";
+            String topLevelTitle = title + "/";
+            String titlePrefix = null;
+            if (marker == null) {
+                if (containsPrefix(zip, nestedTitle)) titlePrefix = nestedTitle;
+                else if (containsPrefix(zip, topLevelTitle)) titlePrefix = topLevelTitle;
+            }
+            boolean fsWrapped = marker == null && titlePrefix == null && containsPrefix(zip, "fs/");
+            boolean wrapped = titlePrefix != null || fsWrapped || marker != null
+                    || containsPrefix(zip, SAVE_FOLDER + "/");
+            String prefix = titlePrefix != null ? titlePrefix : fsWrapped ? "fs/" + SAVE_FOLDER + "/" : SAVE_FOLDER + "/";
             long bytes = 0;
             int files = 0;
             var seen = new HashSet<String>();
@@ -246,7 +284,7 @@ public final class HostedSaves {
                 String name = item.getName();
                 if (!seen.add(name)) throw new IOException("The backup contains a duplicate entry.");
                 if (name.equals(TITLE_MARKER) || (fsWrapped && name.equals("fs/"))
-                        || (titleWrapped && name.equals("savedata/")) || name.equals(prefix)) continue;
+                        || (nestedTitle.equals(titlePrefix) && name.equals("savedata/")) || name.equals(prefix)) continue;
                 if (wrapped && !name.startsWith(prefix)) throw new IOException("The ZIP must contain only one save.");
                 String relative = wrapped ? name.substring(prefix.length()) : name;
                 if (item.isDirectory()) relative = relative.substring(0, relative.length() - 1);
@@ -269,11 +307,16 @@ public final class HostedSaves {
             }
             if (files == 0) throw new IOException("The ZIP contains no save data.");
             String legacyFile = java.util.Map.of("PCSE00240", "NinPri_PSV.dat").get(title);
-            if (marker == null && !titleWrapped
+            if (marker == null && titlePrefix == null
                     && (legacyFile == null || !Files.isRegularFile(stage.resolve(legacyFile)))) {
                 throw new IOException("Choose a Vita Native backup or a compatible save ZIP for " + title + ".");
             }
+            if (marker == null) convertVita3kSlots(stage);
         }
+    }
+
+    private static boolean containsPrefix(ZipFile zip, String prefix) {
+        return zip.stream().anyMatch(entry -> entry.getName().startsWith(prefix));
     }
 
     private static void validatePath(String path) throws IOException {

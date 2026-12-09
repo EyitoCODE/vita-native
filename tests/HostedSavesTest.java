@@ -82,6 +82,30 @@ public final class HostedSavesTest {
             secondTitle.restore(previous);
             check(Files.readString(secondTitle.location().resolve(".slot0")).equals("second title"),
                     "folder import backs up the previous save");
+
+            HostedSaves meatBoy = new HostedSaves(root.toFile(), "PCSE00769");
+            String slot = "slot metadata" + "\0".repeat(844 - "slot metadata".length());
+            meatBoy.importSaves(zip(Map.of("PCSE00769/", "", "PCSE00769/SAVEBLOCK_00.DAT", "game data",
+                    "PCSE00769/SlotParam_0.bin", slot, "PCSE00769/sce_sys/param.sfo", "metadata")));
+            check(Files.readString(meatBoy.location().resolve("SAVEBLOCK_00.DAT")).equals("game data"),
+                    "top-level title ZIP unpacks directly into the save directory");
+            check(Files.readString(meatBoy.location().resolve(".slot0")).equals(slot), "Vita3K slot converted");
+            expectFailure(() -> meatBoy.importSaves(zip(Map.of(
+                    "PCSE00769/SAVEBLOCK_00.DAT", "wrong data", "PCSE99999/save.dat", "other title"))));
+            check(Files.readString(meatBoy.location().resolve("SAVEBLOCK_00.DAT")).equals("game data"),
+                    "mixed-title ZIP preserves the current save");
+            check(!meatBoy.importFolderIfMissing((stage, bytes, entries) -> {
+                throw new AssertionError("automatic import opened a save with existing progress");
+            }), "automatic import skips existing saves");
+
+            HostedSaves futureBuild = new HostedSaves(root.toFile(), "PCSE00756");
+            check(futureBuild.importFolderIfMissing((stage, bytes, entries) -> {
+                Files.writeString(stage.resolve("save.dat"), "before build");
+                Files.writeString(stage.resolve("SlotParam_1.bin"), slot);
+                Files.writeString(stage.resolve(".slot1"), "native slot");
+            }), "automatic import stages a save before the title is built");
+            check(Files.readString(futureBuild.location().resolve(".slot1")).equals("native slot"),
+                    "automatic import preserves a supplied native slot");
             System.out.println("Hosted save tests passed.");
         } finally {
             try (var files = Files.walk(root)) {

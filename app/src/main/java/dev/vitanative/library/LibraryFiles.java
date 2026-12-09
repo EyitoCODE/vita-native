@@ -41,6 +41,8 @@ final class LibraryFiles {
     record Folder(Kind kind, Uri uri) {}
     record Vita3kSource(String app, Uri root, Uri games, Uri dlc, Uri licenses, Uri users, Uri firmware) {}
     record Vita3kSave(String user, Uri uri) {}
+    record Vita3kSaveUser(String name, Uri saveDirectory) {}
+    record SaveImport(int copied, int existing, int unavailable) {}
     record Duplicate(Item keep, Item copy) {}
     record Scan(List<Item> items, int inaccessible) {}
     private record Child(Uri uri, String name, long size, boolean directory) {}
@@ -216,16 +218,43 @@ final class LibraryFiles {
     }
 
     List<Vita3kSave> vita3kSaves(String titleId) throws IOException {
-        Vita3kSource source = vita3kSource();
-        if (source == null || source.users() == null) return List.of();
         List<Vita3kSave> saves = new ArrayList<>();
-        for (Child user : children(source.users())) {
-            if (!user.directory() || !user.name().matches("[0-9]{1,8}")) continue;
-            Uri save = directory(directory(user.uri(), "savedata"), titleId);
+        for (Vita3kSaveUser user : vita3kSaveUsers(vita3kSource())) {
+            Uri save = directory(user.saveDirectory(), titleId);
             if (save != null) saves.add(new Vita3kSave(user.name(), save));
         }
-        saves.sort(java.util.Comparator.comparing(Vita3kSave::user));
         return saves;
+    }
+
+    List<Vita3kSaveUser> vita3kSaveUsers(Vita3kSource source) throws IOException {
+        if (source == null || source.users() == null) return List.of();
+        List<Vita3kSaveUser> users = new ArrayList<>();
+        for (Child user : children(source.users())) {
+            if (!user.directory() || !user.name().matches("[0-9]{1,8}")) continue;
+            Uri directory = directory(user.uri(), "savedata");
+            if (directory != null) users.add(new Vita3kSaveUser(user.name(), directory));
+        }
+        users.sort(java.util.Comparator.comparing(Vita3kSaveUser::name));
+        return users;
+    }
+
+    SaveImport importVita3kSaves(Vita3kSaveUser user) throws IOException {
+        int copied = 0;
+        int existing = 0;
+        int unavailable = 0;
+        for (Child save : children(user.saveDirectory())) {
+            if (!save.directory() || !save.name().matches("PCS[A-I][0-9]{5}")) continue;
+            try {
+                var target = new HostedSaves(context.getFilesDir(), save.name());
+                if (target.importFolderIfMissing((stage, bytes, entries) ->
+                        copyTree(save.uri(), stage, bytes, entries, size -> {}))) copied++;
+                else existing++;
+            } catch (IOException | SecurityException error) {
+                unavailable++;
+                android.util.Log.w("VitaNativeFiles", "Could not import save for " + save.name(), error);
+            }
+        }
+        return new SaveImport(copied, existing, unavailable);
     }
 
     Scan scan() {

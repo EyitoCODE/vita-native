@@ -127,6 +127,7 @@ public final class LibraryActivity extends Activity {
     private String dlcPickerTitle;
     private boolean saving;
     private SetupStep setupStep;
+    private String setupSaveSummary = "";
     private Uri pendingVita3kUser;
     private TextView title;
     private TextView details;
@@ -170,6 +171,7 @@ public final class LibraryActivity extends Activity {
             pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
             String step = state.getString("setup_step");
             if (step != null) setupStep = SetupStep.valueOf(step);
+            setupSaveSummary = state.getString("setup_save_summary", "");
         } else if (new LibraryFiles(this).needsSetup()) {
             setupStep = SetupStep.SOURCE;
         }
@@ -255,6 +257,7 @@ public final class LibraryActivity extends Activity {
         state.putString("dlc_picker_title", dlcPickerTitle);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
         if (setupStep != null) state.putString("setup_step", setupStep.name());
+        state.putString("setup_save_summary", setupSaveSummary);
         librarySettings.save(state);
         super.onSaveInstanceState(state);
     }
@@ -287,6 +290,7 @@ public final class LibraryActivity extends Activity {
                 String app = setupStep == SetupStep.VITA3K ? "Vita3K" : "Vita3K Plus";
                 heading(page, "Choose your " + app + " storage folder", 18, TEXT);
                 heading(page, "Select the folder that contains ux0, or select ux0 itself. If Android hides the app’s folder, use the emulator’s storage folder in shared storage or on your SD card.", 15, SUBTLE);
+                heading(page, "Vita Native copies linked saves into empty save locations during setup.", 15, SUBTLE);
                 action(page, "Choose " + app + " folder", true, this::pickVita3kSource);
                 action(page, "Set up folders manually", false, () -> openSetup(SetupStep.FOLDERS));
                 action(page, "Back", false, () -> openSetup(SetupStep.SOURCE));
@@ -305,9 +309,19 @@ public final class LibraryActivity extends Activity {
                     if (source.firmware() != null) found.add("firmware");
                     heading(page, found.isEmpty() ? "No game data folders found yet." : "Available from this folder: "
                             + String.join(", ", found) + ".", 15, SUBTLE);
+                    if (!setupSaveSummary.isEmpty()) {
+                        heading(page, setupSaveSummary, 15, TEXT)
+                                .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                    }
+                    if (source.users() != null) {
+                        action(page, "Import " + source.app() + " saves", false,
+                                () -> chooseSetupSaveUser(files, source));
+                    }
                     action(page, "Change Vita3K folder", false, () -> openSetup(SetupStep.SOURCE));
                     action(page, "Disconnect Vita3K folder", false, () -> {
+                        if (saving) return;
                         files.setVita3kSource(null);
+                        setupSaveSummary = "";
                         showSetup();
                     });
                 } else {
@@ -359,7 +373,36 @@ public final class LibraryActivity extends Activity {
             }
         }, source -> {
             files.setVita3kSource(source);
+            setupSaveSummary = "";
             openSetup(SetupStep.FOLDERS);
+            if (source.users() != null) chooseSetupSaveUser(files, source);
+        });
+    }
+
+    private void chooseSetupSaveUser(LibraryFiles files, LibraryFiles.Vita3kSource source) {
+        if (saving) return;
+        runFileTask("Could not read " + source.app() + " saves", () -> files.vita3kSaveUsers(source), users -> {
+            if (users.isEmpty()) {
+                setupSaveSummary = "No " + source.app() + " save folders found.";
+                showSetup();
+            } else if (users.size() == 1) {
+                importSetupSaves(files, source.app(), users.get(0));
+            } else {
+                new AlertDialog.Builder(this).setTitle("Choose a " + source.app() + " save user")
+                        .setItems(users.stream().map(user -> "User " + user.name()).toArray(String[]::new),
+                                (dialog, index) -> importSetupSaves(files, source.app(), users.get(index)))
+                        .setNegativeButton("Skip save import", null).show();
+            }
+        });
+    }
+
+    private void importSetupSaves(LibraryFiles files, String app, LibraryFiles.Vita3kSaveUser user) {
+        status.setText("Copying saves from " + app + " user " + user.name() + "…");
+        runFileTask("Could not copy " + app + " saves", () -> files.importVita3kSaves(user), result -> {
+            setupSaveSummary = result.copied() + (result.copied() == 1 ? " save copied" : " saves copied")
+                    + (result.existing() == 0 ? "" : " · Kept " + result.existing() + " existing")
+                    + (result.unavailable() == 0 ? "" : " · Couldn’t copy " + result.unavailable());
+            showSetup();
         });
     }
 
