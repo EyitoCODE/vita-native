@@ -13,7 +13,6 @@ import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.database.Cursor;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
@@ -58,12 +57,12 @@ public final class LibraryActivity extends Activity {
     private static final int IMPORT_VITA3K = 23;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
-    private static final int TEXT = Color.rgb(239, 242, 240);
-    private static final int SUBTLE = Color.rgb(179, 194, 196);
-    private static final int SURFACE = Color.rgb(27, 48, 51);
-    private static final int FOCUS = Color.rgb(94, 150, 135);
-    private static final int ACCENT = Color.rgb(44, 103, 91);
-    private static final int BACKGROUND = Color.rgb(10, 24, 32);
+    private static final int TEXT = BrandColors.TEXT;
+    private static final int SUBTLE = BrandColors.SUBTLE;
+    private static final int SURFACE = BrandColors.SURFACE;
+    private static final int FOCUS = BrandColors.HIGHLIGHT;
+    private static final int ACCENT = BrandColors.ACCENT;
+    private static final int BACKGROUND = BrandColors.BACKGROUND;
     private static final String PROJECT = "https://github.com/EyitoCODE/vita-native";
     private static final String[] SHORTCUT_CHOICES = {"Ask each time", "Export .psvita", "Pin Android shortcut"};
     private static final String[] LAUNCH_CHOICES = {"Open immediately", "Confirm before opening"};
@@ -99,7 +98,7 @@ public final class LibraryActivity extends Activity {
 
     private enum SetupStep { SOURCE, VITA3K, VITA3K_PLUS, FOLDERS }
 
-    private static final String[] FILTERS = {"All", "Built", "Buildable", "Fully playable", "Unavailable"};
+    private static final String[] FILTERS = {"All", "Built", "Unbuilt"};
     private int filter;
     private Tab active = Tab.LIBRARY;
     private Section section = Section.LIBRARY;
@@ -112,6 +111,7 @@ public final class LibraryActivity extends Activity {
     private final java.util.Map<Game, HostedBuild> hostedBuilds = new java.util.HashMap<>();
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
+    private boolean catalogLoaded;
     private boolean scanning;
     private boolean scanAgain;
     private int unavailableLocations;
@@ -152,7 +152,8 @@ public final class LibraryActivity extends Activity {
             active = Tab.valueOf(preferences.getString("last_tab", Tab.LIBRARY.name()));
         }
         if (state != null) {
-            filter = state.getInt("filter");
+            int restoredFilter = state.getInt("filter");
+            filter = restoredFilter >= 0 && restoredFilter < FILTERS.length ? restoredFilter : 0;
             String savedTab = state.getString("tab");
             if (savedTab != null) active = Tab.valueOf(savedTab);
             section = Section.valueOf(state.getString("section", Section.LIBRARY.name()));
@@ -195,6 +196,7 @@ public final class LibraryActivity extends Activity {
                 if (isDestroyed() || isFinishing()) return;
                 List<LibraryFiles.Entry> previousEntries = libraryEntries;
                 libraryEntries = discovered.entries();
+                catalogLoaded = true;
                 unavailableLocations = discovered.unavailable();
                 if (active == Tab.SETTINGS && editingGame == null && section == Section.SAVES
                         && !libraryEntries.stream().map(LibraryFiles.Entry::game).collect(java.util.stream.Collectors.toList())
@@ -210,6 +212,7 @@ public final class LibraryActivity extends Activity {
                     scanAgain = false;
                     refreshLibrary();
                 }
+                if (setupStep == null && PLAY.equals(getIntent().getAction())) handleLaunch(getIntent());
             });
         }, "vita-library-scan").start();
     }
@@ -432,7 +435,7 @@ public final class LibraryActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{BACKGROUND, Color.rgb(21, 50, 53), Color.rgb(11, 32, 39)}));
+                new int[]{BACKGROUND, BrandColors.PANEL, BrandColors.DEEP}));
         buildToolbar(root, sidePadding);
         ScrollView viewport = new ScrollView(this);
         viewport.setFillViewport(true);
@@ -534,8 +537,6 @@ public final class LibraryActivity extends Activity {
         return switch (filter) {
             case 1 -> installed(game);
             case 2 -> !installed(game) && hasBuildPath(game);
-            case 3 -> game.verifiedPlayable();
-            case 4 -> !installed(game) && !hasBuildPath(game);
             default -> true;
         };
     }
@@ -579,7 +580,7 @@ public final class LibraryActivity extends Activity {
         List<LibraryFiles.Entry> visible = libraryEntries.stream()
                 .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
         if (visible.isEmpty()) {
-            heading(page, filter == 3 ? "No titles verified as fully playable yet" : "No games in this filter", 22, SUBTLE);
+            heading(page, "No games in this filter", 22, SUBTLE);
             return;
         }
         if (!matchesFilter(selected)) selected = visible.get(0).game();
@@ -1375,11 +1376,10 @@ public final class LibraryActivity extends Activity {
                 } else if (settingsPage == 1) {
                     action(page, "Project Nativ", false, () -> openWeb("https://github.com/TheLostPantheon/nativ"));
                     action(page, "nativ-SP", false, () -> openWeb("https://github.com/Luufen/nativ-SP"));
-                    action(page, "Peanuts Native · interface inspiration", false, () -> openWeb("https://github.com/igawa6/peanuts-native"));
+                    action(page, "Peanuts Native", false, () -> openWeb("https://github.com/igawa6/peanuts-native"));
                     action(page, "Vita3K", false, () -> openWeb("https://github.com/Vita3K/Vita3K"));
                 } else {
-                    heading(page, "Profile trophies", 23, TEXT);
-                    heading(page, "A long-term plan to view trophies on your profile and compare them with other players.", 15, SUBTLE);
+                    action(page, "Feature roadmap", false, () -> openWeb(PROJECT + "/blob/main/TODO.md"));
                 }
             }
         }
@@ -1989,8 +1989,11 @@ public final class LibraryActivity extends Activity {
         if (!PLAY.equals(intent.getAction())) return;
         String id = intent.getStringExtra(TITLE_ID);
         Game requested = libraryGame(id);
+        boolean alreadyInstalled = requested != null && installed(requested);
+        // A cold build shortcut needs the catalog's title metadata and linked game folder.
+        if (requested != null && !catalogLoaded && !alreadyInstalled) return;
         setIntent(new Intent(Intent.ACTION_MAIN));
-        if (requested == null || !hasBuildPath(requested) && !installed(requested)) {
+        if (requested == null || !alreadyInstalled && !hasBuildPath(requested)) {
             launchError("This shortcut has no supported native build installed.");
             return;
         }

@@ -75,12 +75,12 @@ SIDEBAR = r'''
         int pad = Math.round(18 * getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad, pad, pad);
         android.graphics.drawable.GradientDrawable surface = new android.graphics.drawable.GradientDrawable();
-        surface.setColor(android.graphics.Color.rgb(18, 38, 43));
+        surface.setColor(0xFF10254A);
         surface.setCornerRadius(pad);
         box.setBackground(surface);
         android.widget.TextView title = new android.widget.TextView(this);
         title.setText("Game session");
-        title.setTextColor(android.graphics.Color.WHITE);
+        title.setTextColor(0xFFE8F6FF);
         title.setTextSize(22);
         title.setAccessibilityHeading(true);
         box.addView(title);
@@ -89,7 +89,7 @@ SIDEBAR = r'''
         if (game != null && !game.trim().isEmpty()) {
             android.widget.TextView subtitle = new android.widget.TextView(this);
             subtitle.setText(game);
-            subtitle.setTextColor(android.graphics.Color.rgb(179, 194, 196));
+            subtitle.setTextColor(0xFFACC5E5);
             subtitle.setTextSize(14);
             subtitle.setPadding(0, pad / 4, 0, pad / 2);
             box.addView(subtitle);
@@ -101,7 +101,7 @@ SIDEBAR = r'''
             android.widget.Button button = new android.widget.Button(this);
             button.setText(labels[i]);
             button.setAllCaps(false);
-            button.setTextColor(android.graphics.Color.rgb(239, 242, 240));
+            button.setTextColor(0xFFE8F6FF);
             button.setTextSize(17);
             button.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
             button.setPadding(pad, 0, pad, 0);
@@ -110,9 +110,9 @@ SIDEBAR = r'''
             for (int state = 0; state < 3; state++) {
                 android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
                 shape.setCornerRadius(pad / 2f);
-                shape.setColor(state == 2 ? android.graphics.Color.rgb(27, 48, 51)
-                        : android.graphics.Color.rgb(44, 103, 91));
-                if (state == 0) shape.setStroke(2, android.graphics.Color.rgb(122, 193, 171));
+                shape.setColor(state == 2 ? 0xFF142C56
+                        : 0xFF23548D);
+                if (state == 0) shape.setStroke(2, 0xFF87E0FF);
                 background.addState(state == 0 ? new int[]{android.R.attr.state_focused}
                         : state == 1 ? new int[]{android.R.attr.state_pressed} : new int[0], shape);
             }

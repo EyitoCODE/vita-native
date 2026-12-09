@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -38,10 +37,10 @@ final class LibrarySettings {
     private static final int ROOT = 30, IMPORT_FILE = 31, IMPORT_FOLDER = 32, MOVE = 33;
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
     private static final int WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-    private static final int PANEL = Color.rgb(21, 42, 47);
-    private static final int OUTLINE = Color.rgb(60, 87, 89);
-    private static final int FG = Color.rgb(239, 242, 240);
-    private static final int MUTED = Color.rgb(179, 194, 196);
+    private static final int PANEL = BrandColors.PANEL;
+    private static final int OUTLINE = BrandColors.OUTLINE;
+    private static final int FG = BrandColors.TEXT;
+    private static final int MUTED = BrandColors.SUBTLE;
     private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
 
     private final Activity activity;
@@ -94,7 +93,7 @@ final class LibrarySettings {
             TextView item = text(TABS[i], 15, FG, true);
             item.setGravity(Gravity.CENTER);
             item.setSelected(i == tab);
-            item.setBackground(states(i == tab ? Color.rgb(44, 103, 91) : PANEL));
+            item.setBackground(states(i == tab ? BrandColors.ACCENT : PANEL));
             item.setFocusable(true);
             item.setOnClickListener(view -> {
                 boolean fromController = !view.isInTouchMode();
@@ -474,7 +473,7 @@ final class LibrarySettings {
         TextView marker = text(icon, 20, FG, true);
         marker.setGravity(Gravity.CENTER);
         marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        marker.setBackground(shape(Color.rgb(35, 65, 68), 0));
+        marker.setBackground(shape(BrandColors.OUTLINE, 0));
         row.addView(marker, new LinearLayout.LayoutParams(dp(38), dp(38)));
         LinearLayout labels = new LinearLayout(activity);
         labels.setOrientation(LinearLayout.VERTICAL);
@@ -510,8 +509,8 @@ final class LibrarySettings {
 
     private StateListDrawable states(int color) {
         StateListDrawable state = new StateListDrawable();
-        state.addState(new int[]{android.R.attr.state_focused}, shape(Color.rgb(44, 103, 91), Color.rgb(122, 193, 171)));
-        state.addState(new int[]{android.R.attr.state_pressed}, shape(Color.rgb(44, 103, 91), 0));
+        state.addState(new int[]{android.R.attr.state_focused}, shape(BrandColors.ACCENT, BrandColors.HIGHLIGHT));
+        state.addState(new int[]{android.R.attr.state_pressed}, shape(BrandColors.ACCENT, 0));
         state.addState(new int[0], shape(color, 0));
         return state;
     }

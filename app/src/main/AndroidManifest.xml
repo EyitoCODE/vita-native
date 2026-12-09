@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="14"
-    android:versionName="0.9.4-dev">
+    android:versionCode="15"
+    android:versionName="0.1.0-rc.1">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="34" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
@@ -12,6 +12,7 @@
         </intent>
     </queries>
     <application android:allowBackup="false" android:label="Vita Native"
+        android:icon="@mipmap/vita_native"
         android:enableOnBackInvokedCallback="false"
         android:theme="@style/VitaNative">
         <activity android:name=".LibraryActivity" android:exported="true" android:launchMode="singleTop">

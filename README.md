@@ -1,6 +1,12 @@
 # Vita Native
 
+![Vita-native](docs/branding/banner.svg)
+
+<img src="docs/branding/logo.svg" width="88" align="right" alt="Vita Native logo">
+
 Vita Native is an Android library prototype for supported PS Vita games. Muramasa Rebirth US (`PCSE00240`, version 1.00) can open through a standalone Project Nativ package or a private hosted build of Vita Native. Android and frontend shortcuts use the same title ID for both. The standalone RP6 build has verified physical and touch controls, music, repeated save/load, and a 30 FPS gameplay baseline.
+
+[Feature roadmap](TODO.md)
 
 ## Build and use the app
 
@@ -142,8 +148,9 @@ toolkit to read these licenses. For experimental games, the full 3.74 PUP can
 also supply additional system modules such as the video and font libraries.
 Availability of modules and runtime functions varies by title.
 
-**Built** shows local builds. **Fully playable** is the maintainer-reviewed
-list. Use **Report compatibility** from Game settings or the build screen to
+**Built** shows local builds and **Unbuilt** shows titles with a build path
+that still need a local build. **All** shows the full library.
+Use **Report compatibility** from Game settings or the build screen to
 share the title ID, version, device and test result through Android. Testers
 with repository access can also open a GitHub issue draft. Include how far
 you played and which features you tried. Maintainers
@@ -270,20 +277,12 @@ Android and frontend shortcuts. Compatible builds apply them at game startup.
 **Native build default** uses the installed game's settings for that option.
 Older APKs still launch and keep their existing settings.
 
-[Sony's PS4 home screen guide](https://manuals.playstation.net/document/en/ps4/basic/screens.html)
-informed the separation of the library and utility row. Peanuts Native's
-library and grouped Settings screens on the RP6 informed how Vita Native
-organizes shortcuts, storage, and project information. Its distinction between
-default and per-game settings informed Vita Native's override behavior. The
-Muramasa launcher informed the game settings entry point and Android file picker.
-
 ## Credits
 
-- [Project Nativ](https://github.com/TheLostPantheon/nativ) and [nativ-SP](https://github.com/Luufen/nativ-SP) provide the Vita recompilation and Android export foundation.
-- [Peanuts Native](https://github.com/igawa6/peanuts-native) inspired the library, build workflow, and [shortcut design](https://github.com/igawa6/peanuts-native/blob/main/peanuts/docs/LAUNCHERS.md).
-- [Vita3K](https://github.com/Vita3K/Vita3K) is the compatibility reference.
-
-Document reused source and its applicable license and notices before incorporating it. User game files, firmware, keys, saves, and generated game builds stay local.
+- [Project Nativ](https://github.com/TheLostPantheon/nativ)
+- [nativ-SP](https://github.com/Luufen/nativ-SP)
+- [Peanuts Native](https://github.com/igawa6/peanuts-native)
+- [Vita3K](https://github.com/Vita3K/Vita3K)
 
 Other Settings sections use grouped mini-tabs: Console (Runtime, Game), Graphics (Image, Performance, Driver), Controls (Navigation, Game controls), Screens (Displays, Android), Users (Profiles, Vita3K), App (Startup, Android), Help (Guides, Support), Developer (Diagnostics, Runtime), and About (Overview, Credits, Future updates).
 

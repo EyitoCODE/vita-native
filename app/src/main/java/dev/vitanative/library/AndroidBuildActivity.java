@@ -40,13 +40,13 @@ public final class AndroidBuildActivity extends Activity {
     private static final int PROGRESS_MAX = 1000;
     private static final long REQUIRED_SPACE_BYTES = 2L * 1024 * 1024 * 1024;
     private static final int LOW_BATTERY_PERCENT = 20;
-    private static final int BG = Color.rgb(10, 24, 32);
-    private static final int PANEL = Color.rgb(21, 42, 47);
-    private static final int OUTLINE = Color.rgb(60, 87, 89);
-    private static final int ACCENT = Color.rgb(44, 103, 91);
-    private static final int FOCUS = Color.rgb(94, 150, 135);
-    private static final int FG = Color.rgb(239, 242, 240);
-    private static final int MUTED = Color.rgb(179, 194, 196);
+    private static final int BG = BrandColors.BACKGROUND;
+    private static final int PANEL = BrandColors.PANEL;
+    private static final int OUTLINE = BrandColors.OUTLINE;
+    private static final int ACCENT = BrandColors.ACCENT;
+    private static final int FOCUS = BrandColors.ACTIVE;
+    private static final int FG = BrandColors.TEXT;
+    private static final int MUTED = BrandColors.SUBTLE;
     private static final int WARN = Color.rgb(236, 186, 104);
 
     private final Handler handler = new Handler(Looper.getMainLooper());

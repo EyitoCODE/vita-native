@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">Vita Native VN monogram</title>
+  <defs>
+    <linearGradient id="background" x1="51" y1="25" x2="429" y2="500" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#153678"/>
+      <stop offset=".54" stop-color="#0A1C45"/>
+      <stop offset="1" stop-color="#060D23"/>
+    </linearGradient>
+    <linearGradient id="letters" x1="0" y1="197" x2="0" y2="326" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D5F8FF"/>
+      <stop offset=".52" stop-color="#75DAFF"/>
+      <stop offset="1" stop-color="#3997F8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#background)"/>
+  <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="#498DE7" stroke-opacity=".4" stroke-width="4"/>
+  <g fill="url(#letters)">
+    <path d="M 64 197 H 105 L 168 287 Q 173 294 177 287 L 238 197 H 273 L 193 313 Q 185 326 171 326 Q 157 326 149 314 Z"/>
+    <path d="M 277 326 V 224 Q 277 197 301 197 Q 313 197 325 207 L 413 280 V 197 H 449 V 299 Q 449 326 425 326 Q 413 326 402 316 L 313 242 V 326 Z"/>
+  </g>
+</svg>

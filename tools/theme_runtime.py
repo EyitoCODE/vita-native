@@ -78,6 +78,51 @@ def apply_compact_quick_menu(path):
     path.write_text(source, encoding="utf-8")
 
 
+def apply_quick_style(path):
+    source = path.read_text(encoding="utf-8")
+    if "tab_ids, quick);" in source:
+        return
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Unsupported native menu layout: {old.strip()}")
+        source = source.replace(old, new)
+
+    replace("45 * em", "49 * em")
+    replace('menu_tabs(&g_section, order, TAB_N, labels, tab_ids);',
+            'menu_tabs(&g_section, order, TAB_N, labels, tab_ids, quick);')
+    replace('ui::heading(quick ? "Quick settings" : name, em * 1.25f);\n'
+            '\t\tImGui::SameLine(0, em * 0.7f); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + em * 0.18f); ui::chip(ui_tr("header.paused"), ui::accent);',
+            '''ui::heading(quick ? "Quick settings" : name, em * 1.35f);
+		if (!quick) {
+			ImGui::SameLine(0, em * 0.7f);
+			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + em * 0.18f);
+			ui::chip(ui_tr("header.paused"), ui::accent);
+		}''')
+    replace('if (ui::primary_button(resume)) overlay_close();',
+            '''if (ui::primary_button(resume)) overlay_close();
+		if (quick) {
+			ui::muted_wrapped(name);
+			ImGui::Separator();
+		}''')
+    replace('const float foot = ImGui::GetFrameHeightWithSpacing() + em * 0.9f;',
+            'const float foot = ImGui::GetFrameHeightWithSpacing() + em * 0.9f\n'
+            '\t\t+ (quick && g_save_failed ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);')
+    replace('if (quick) {\n'
+            '        if (SDL_HasGamepad()) { ImGui::SameLine(); ImGui::TextDisabled("L1 / R1"); }\n'
+            '    } else if (SDL_HasGamepad()) {   /* (UI-01e)',
+            'if (!quick && SDL_HasGamepad()) {   /* (UI-01e)')
+    replace('} else {   /* (no pad: the keys\' words) */',
+            '} else if (!quick) {   /* (no pad: the keys\' words) */')
+    replace('if (g_save_failed) {   /* (U8:', 'if (!quick && g_save_failed) {   /* (U8:')
+    replace('if (ImGui::Button(quit)) g_want_quit = true;\n\tImGui::PopStyleColor();',
+            '''if (ImGui::Button(quit)) g_want_quit = true;
+	if (quick && g_save_failed) ImGui::TextUnformatted(ui_tr("foot.save_failed"));
+	ImGui::PopStyleColor();''')
+    path.write_text(source, encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
@@ -86,18 +131,35 @@ def main():
     source = theme.read_text()
     start = source.index("inline const ImVec4 bg(")
     end = source.index("\ninline ImVec4 with_alpha", start)
-    source = source[:start] + """inline const ImVec4 bg(0.039f, 0.094f, 0.125f, 1), surface(0.071f, 0.149f, 0.169f, 1),
-    card(0.106f, 0.188f, 0.200f, 1), card_hi(0.137f, 0.255f, 0.267f, 1),
-    border(0.235f, 0.341f, 0.349f, 1), text(0.937f, 0.949f, 0.941f, 1),
-    muted(0.702f, 0.761f, 0.769f, 1), accent(0.478f, 0.757f, 0.671f, 1),
-    accent_hi(0.588f, 0.839f, 0.757f, 1), accent_ink(0.039f, 0.094f, 0.125f, 1),
-    ready(0.478f, 0.757f, 0.671f, 1), warn(0.910f, 0.639f, 0.239f, 1),
-    error(0.898f, 0.376f, 0.353f, 1);""" + source[end:]
+    source = source[:start] + """inline const ImVec4 bg(10/255.f, 25/255.f, 59/255.f, 1), surface(16/255.f, 37/255.f, 74/255.f, 1),
+    card(20/255.f, 44/255.f, 86/255.f, 1), card_hi(35/255.f, 84/255.f, 141/255.f, 1),
+    active(45/255.f, 102/255.f, 160/255.f, 1), border(52/255.f, 88/255.f, 130/255.f, 1),
+    text(232/255.f, 246/255.f, 1, 1), muted(172/255.f, 197/255.f, 229/255.f, 1),
+    accent(135/255.f, 224/255.f, 1, 1), accent_hi(179/255.f, 239/255.f, 1, 1),
+    accent_ink(6/255.f, 14/255.f, 35/255.f, 1), ready(135/255.f, 224/255.f, 1, 1),
+    warn(236/255.f, 186/255.f, 104/255.f, 1), error(1, 128/255.f, 128/255.f, 1);""" + source[end:]
+    source = source.replace("ImVec4(0.20f, 0.22f, 0.27f, 1)", "active")
+    source = source.replace("ImVec4(0.24f, 0.26f, 0.32f, 1)", "active")
     tabs = source.index("inline bool tabs_row(")
     next_widget = source.index("\ninline ", tabs + 1)
     tab_layout = source[tabs:next_widget].replace("ImGui::CalcTextSize(labels[i])",
                                                  "ImGui::CalcTextSize(labels[i], nullptr, true)")
+    if "bool filled_selection" not in tab_layout:
+        tab_layout = tab_layout.replace("int *v) {", "int *v, bool filled_selection = false) {")
+        tab_layout = tab_layout.replace(
+            "bool on = *v == i;",
+            "bool on = *v == i;\n"
+            "        const ImVec4 selection = filled_selection ? card_hi : with_alpha(accent, 0.18f);")
+        tab_layout = tab_layout.replace("on ? with_alpha(accent, 0.18f) : card", "on ? selection : card")
+        tab_layout = tab_layout.replace("on ? accent : muted", "on ? (filled_selection ? text : accent) : muted")
+    tab_layout = tab_layout.replace("ImVec4(0.173f, 0.404f, 0.357f, 1)", "card_hi")
     source = source[:tabs] + tab_layout + source[next_widget:]
+    android_font = '"/system/fonts/Roboto-Regular.ttf"'
+    if android_font not in source:
+        source = source.replace('static const char *const faces[] = {',
+                                'static const char *const faces[] = {\n#ifdef __ANDROID__\n'
+                                f'        {android_font}, "/system/fonts/RobotoStatic-Regular.ttf",\n'
+                                '#endif\n        ')
     if "inline bool show_row_explanations" not in source:
         source = source.replace("inline bool two_pane = false;",
                                 "inline bool two_pane = false;\ninline bool show_row_explanations = true;")
@@ -106,8 +168,15 @@ def main():
     theme.write_text(source)
     overlay = root / "runtime/ui/overlay.cpp"
     if overlay.is_file():  # The hosted Java staging pass uses the already-compiled native module.
+        shell = overlay.with_name("menu_shell.h")
+        menu = shell.read_text(encoding="utf-8")
+        if "bool filled_selection" not in menu:
+            menu = menu.replace("ImGuiID *ids) {", "ImGuiID *ids, bool filled_selection = false) {", 1)
+            menu = menu.replace("ui::tabs_row(p, n, &v)", "ui::tabs_row(p, n, &v, filled_selection)")
+            shell.write_text(menu, encoding="utf-8")
         apply_quick_menu(overlay)
         apply_compact_quick_menu(overlay)
+        apply_quick_style(overlay)
     android = root / "runtime/platform/android"
     resources = Path(__file__).resolve().parents[1] / "app/src/main/res"
     shutil.copytree(resources, android / "vitanative-res", dirs_exist_ok=True)

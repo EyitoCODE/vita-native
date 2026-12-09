@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="480" viewBox="0 0 1600 480" role="img" aria-labelledby="title">
+  <title id="title">Vita-native</title>
+  <defs>
+    <linearGradient id="background" x1="75" y1="0" x2="1500" y2="480" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#112C63"/>
+      <stop offset=".54" stop-color="#0A193B"/>
+      <stop offset="1" stop-color="#060E23"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="61" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#DAFAFF"/>
+      <stop offset=".51" stop-color="#87E0FF"/>
+      <stop offset="1" stop-color="#479BFA"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="480" fill="url(#background)"/>
+  <g fill="none">
+    <path d="M 0 149 C 219 132 286 43 452 0" stroke="#408CE7" stroke-opacity="0.46" stroke-width="2"/>
+    <path d="M 0 173 C 218 151 325 63 521 0" stroke="#4DABFF" stroke-opacity="0.19" stroke-width="1"/>
+    <path d="M 1107 480 C 1321 431 1392 342 1600 324" stroke="#54B9FF" stroke-opacity="0.55" stroke-width="2"/>
+    <path d="M 1190 480 C 1360 440 1439 366 1600 348" stroke="#5AB8FF" stroke-opacity="0.22" stroke-width="1"/>
+    <path d="M 1270 480 C 1421 442 1496 399 1600 382" stroke="#5AB8FF" stroke-opacity="0.1" stroke-width="1"/>
+  </g>
+  <g transform="translate(249 179) scale(2)" fill="url(#ink)" fill-rule="evenodd">
+    <path transform="translate(0 0)" d="M 0 1 H 15 L 40 43 Q 42 47 44 43 L 68 1 H 82 L 51 54 Q 48 60 41 60 Q 35 60 31 54 Z"/>
+    <path transform="translate(85 0)" d="M 3 15 H 14 V 60 H 3 Z M 5 0 H 12 Q 14 0 14 2 V 7 Q 14 9 12 9 H 5 Q 3 9 3 7 V 2 Q 3 0 5 0 Z"/>
+    <path transform="translate(109 0)" d="M 4 3 H 15 V 15 H 34 V 25 H 15 V 43 Q 15 50 23 50 H 33 V 60 H 21 Q 4 60 4 44 Z"/>
+    <path transform="translate(149 0)" d="M 2 15 H 34 Q 49 15 49 28 V 60 H 16 Q 0 60 0 47 V 43 Q 0 31 16 31 H 38 V 29 Q 38 25 33 25 H 2 Z M 38 40 H 17 Q 11 40 11 45 V 46 Q 11 51 17 51 H 38 Z"/>
+    <path transform="translate(211 0)" d="M 0 34 H 29 V 44 H 0 Z"/>
+    <path transform="translate(253 0)" d="M 0 15 H 33 Q 49 15 49 30 V 60 H 38 V 31 Q 38 25 32 25 H 11 V 60 H 0 Z"/>
+    <path transform="translate(313 0)" d="M 2 15 H 34 Q 49 15 49 28 V 60 H 16 Q 0 60 0 47 V 43 Q 0 31 16 31 H 38 V 29 Q 38 25 33 25 H 2 Z M 38 40 H 17 Q 11 40 11 45 V 46 Q 11 51 17 51 H 38 Z"/>
+    <path transform="translate(370 0)" d="M 4 3 H 15 V 15 H 34 V 25 H 15 V 43 Q 15 50 23 50 H 33 V 60 H 21 Q 4 60 4 44 Z"/>
+    <path transform="translate(413 0)" d="M 3 15 H 14 V 60 H 3 Z M 5 0 H 12 Q 14 0 14 2 V 7 Q 14 9 12 9 H 5 Q 3 9 3 7 V 2 Q 3 0 5 0 Z"/>
+    <path transform="translate(436 0)" d="M 0 15 H 13 L 28 46 L 44 15 H 57 L 36 54 Q 32 61 28 61 Q 23 61 20 54 Z"/>
+    <path transform="translate(502 0)" d="M 17 15 H 34 Q 49 15 49 29 V 42 H 11 V 45 Q 11 50 17 50 H 46 V 60 H 17 Q 0 60 0 45 V 30 Q 0 15 17 15 Z M 11 33 H 38 V 30 Q 38 25 33 25 H 17 Q 11 25 11 30 Z"/>
+  </g>
+</svg>
