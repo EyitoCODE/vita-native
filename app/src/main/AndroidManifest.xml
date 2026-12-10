@@ -14,6 +14,7 @@
         </intent>
     </queries>
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security"
         android:label="Vita Native" android:localeConfig="@xml/locales"
         android:icon="@mipmap/vita_native"
         android:enableOnBackInvokedCallback="false"

@@ -4,7 +4,7 @@ This guide covers local builds. For the launcher, device requirements, and first
 
 ## Prepare firmware for the public APK
 
-The public APK takes four decrypted firmware modules in one ZIP. Sony supplies an encrypted `PSVUPDAT.PUP`. Putting that file inside a ZIP leaves it encrypted.
+Vita Native 0.11 takes four decrypted firmware modules in one ZIP. Sony supplies an encrypted `PSVUPDAT.PUP`. Putting that file inside a ZIP leaves it encrypted.
 
 1. Download PS Vita system software **3.74** from [PlayStation Support](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) and save it as `PSVUPDAT.PUP`.
 2. On a computer with Python 3, use the `decrypt` folder from the matching [nativ-SP source revision](https://github.com/Luufen/nativ-SP/tree/93bf3631a779ec239e2b83d6b92bc3b54a9053b6/decrypt). Place `PSVUPDAT.PUP` in that folder and run the commands below from there.
@@ -22,6 +22,12 @@ python -m zipfile -c vita-firmware.zip extracted-firmware/vs0/sys/external/libc.
 ```
 
 If you already have the four supported decrypted modules, select the files themselves when creating a ZIP so they are directly at its root.
+
+### On-device setup in development builds
+
+Builder toolkits packaged with `--firmware-crypto` can prepare firmware on Android from **Firmware setup** in the setup guide or the build screen. Choose **Download official firmware** to fetch Sony’s 3.74 PUP, or select a PUP or ZIP you already have. Vita Native verifies the firmware and saves a private ZIP shared by all game builds.
+
+Linking the Vita3K or Vita3K Plus storage root can import the matching 3.74 modules from `vs0` and `os0`, or use a recognized firmware ZIP or PUP found beside `ux0`. If the selected folder exposes only `ux0`, use **Firmware setup** to download or import the firmware.
 
 ## Build on the handheld
 
@@ -45,7 +51,7 @@ For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-
 ### Inputs and output
 
 - Supply a matching decrypted game ZIP or an extracted game folder, such as Vita3K's `ux0/app/<TITLE_ID>`. An experimental build uses a generated profile for the discovered title. Recompilation depends on the executable and available modules.
-- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). A private developer toolkit can optionally read the official 3.74 PUP and a matching local game license. That variant uses the `--firmware-crypto` option and the helper under `tools/android`.
+- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). The toolkit option `--firmware-crypto` enables official PUP and system module preparation. The separate `--game-license` flag enables local game license support in private builds.
 - Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.
 - To start a queued build only while charging or overnight, use **Settings → Library → Builds**. To diagnose a failure, export the build log from the build screen.
 

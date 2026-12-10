@@ -47,6 +47,7 @@ final class LibraryFiles {
     record Duplicate(Item keep, Item copy) {}
     record Scan(List<Item> items, int inaccessible) {}
     private record Child(Uri uri, String name, long size, boolean directory) {}
+    private record Vita3kPaths(Uri storage, Uri ux0) {}
     private final Context context;
     private final ContentResolver resolver;
     private final SharedPreferences storage;
@@ -161,31 +162,52 @@ final class LibraryFiles {
     Vita3kSource inspectVita3k(Uri tree, String app) throws IOException {
         if (!isTreeSelection(tree)) throw new IOException("Choose the Vita3K storage folder.");
         Uri root = treeDocument(tree);
-        Uri ux0 = findVita3kStorage(root, 3);
-        if (ux0 == null) throw new IOException("No ux0 folder found. Choose the Vita3K storage folder or ux0 itself.");
-        List<Child> contents = children(ux0);
-        List<Child> rootContents = root.equals(ux0) ? contents : children(root);
-        Uri firmware = rootContents.stream().filter(item -> !item.directory()
-                        && (item.name().equalsIgnoreCase("PSVUPDAT.PUP")
-                        || item.name().equalsIgnoreCase("PSVUPDAT-3.74.PUP")))
-                .map(Child::uri).findFirst().orElse(null);
+        Vita3kPaths paths = findVita3kStorage(root, 3);
+        if (paths == null) throw new IOException("No ux0 folder found. Choose the Vita3K storage folder or ux0 itself.");
+        List<Child> contents = children(paths.ux0());
+        Uri firmware = firmwareInput(paths.storage());
+        if (firmware == null && !root.equals(paths.storage())) firmware = firmwareInput(root);
         return new Vita3kSource(app, tree, directory(contents, "app"), directory(contents, "addcont"),
                 directory(contents, "license"), directory(contents, "user"), firmware);
     }
 
-    private Uri findVita3kStorage(Uri folder, int depth) throws IOException {
+    private Uri firmwareInput(Uri folder) throws IOException {
+        List<Child> contents = children(folder);
+        for (String name : List.of("vita-firmware.zip", "firmware-3.74.zip", "PSVUPDAT.PUP",
+                "PSVUPDAT-3.74.PUP", "PSP2UPDAT.PUP")) {
+            Uri file = contents.stream().filter(item -> !item.directory() && name.equalsIgnoreCase(item.name()))
+                    .map(Child::uri).findFirst().orElse(null);
+            if (file != null) return file;
+        }
+        return null;
+    }
+
+    Map<String, Uri> vita3kFirmwareModules(Vita3kSource source) throws IOException {
+        Vita3kPaths paths = findVita3kStorage(treeDocument(source.root()), 3);
+        if (paths == null) return Map.of();
+        Uri system = directory(directory(directory(paths.storage(), "vs0"), "sys"), "external");
+        Uri graphics = directory(directory(paths.storage(), "os0"), "us");
+        if (system == null || graphics == null) return Map.of();
+        var modules = new java.util.HashMap<String, Uri>();
+        for (Child child : children(system)) if (!child.directory()) modules.put(child.name(), child.uri());
+        for (Child child : children(graphics)) if (!child.directory()) modules.putIfAbsent(child.name(), child.uri());
+        return modules;
+    }
+
+    private Vita3kPaths findVita3kStorage(Uri folder, int depth) throws IOException {
         List<Child> contents = children(folder);
         Uri ux0 = directory(contents, "ux0");
-        if (ux0 != null) return ux0;
+        if (ux0 != null) return new Vita3kPaths(folder, ux0);
         String id = DocumentsContract.getDocumentId(folder);
         String name = id.substring(Math.max(id.lastIndexOf('/'), id.lastIndexOf(':')) + 1);
         if ("ux0".equalsIgnoreCase(name) || directory(contents, "app") != null
                 && (directory(contents, "user") != null || directory(contents, "license") != null
-                || directory(contents, "addcont") != null)) return folder;
+                || directory(contents, "addcont") != null)) return new Vita3kPaths(folder, folder);
         if (depth > 0) {
             for (String wrapper : List.of("vita", "fs", "files", "portable")) {
                 Uri next = directory(contents, wrapper);
-                if (next != null && (ux0 = findVita3kStorage(next, depth - 1)) != null) return ux0;
+                Vita3kPaths found = next == null ? null : findVita3kStorage(next, depth - 1);
+                if (found != null) return found;
             }
         }
         return null;

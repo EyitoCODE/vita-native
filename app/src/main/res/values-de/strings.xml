@@ -124,4 +124,12 @@
     <string name="build_files_exported">Build als ZIP exportiert.</string>
     <string name="build_files_moved">Build geprüft und in ZIP verschoben.</string>
     <string name="build_files_deleted">Lokaler Build gelöscht.</string>
+    <string name="firmware_setup">Firmware einrichten</string>
+    <string name="firmware_setup_needed">Firmware einmalig für alle Builds herunterladen oder importieren</string>
+    <string name="firmware_phone_help">Lade PS Vita 3.74 von PlayStation herunter oder wähle eine vorhandene PUP- oder Firmware-ZIP-Datei. Vita Native erstellt und speichert eine ZIP-Datei für alle Spiele.</string>
+    <string name="firmware_saved">Firmware für alle Builds gespeichert</string>
+    <string name="firmware_change">Gespeicherte Firmware ändern</string>
+    <string name="firmware_sony_support">PlayStation-Support öffnen</string>
+    <string name="firmware_preparing">Firmware wird auf diesem Gerät vorbereitet…</string>
+    <string name="firmware_prepare_failed">Firmware konnte nicht vorbereitet werden. Versuche es erneut oder wähle eine geprüfte ZIP-Datei.</string>
 </resources>

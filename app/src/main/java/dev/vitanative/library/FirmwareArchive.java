@@ -14,6 +14,9 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import java.io.OutputStream;
 
 /** Uses the same bounded ZIP and digest checks in the picker and the build service. */
 final class FirmwareArchive {
@@ -26,6 +29,10 @@ final class FirmwareArchive {
     private static final Map<String, String> OFFICIAL_374 = Map.of(
             "libc.suprx.elf", "55bf89362b8af0b806a43cdfe96b13c6a58fb435eae79e3c2b901700a3413347",
             "libfios2.suprx.elf", "1017ebcbb7b5121dec41f7ce0fbd05c1bd198a38bbbe2cce2ca81313a1a14452");
+    private static final Map<String, String> OPTIONAL_374 = Map.of(
+            "libpvf.suprx.elf", "438488de3b27e723fcc49e657eafb5afa86ac0bdf254d02568c1867bdc999561",
+            "libSceFt2.suprx.elf", "418aac15d3fe71ec5f25e3f06f962898679145040156a3b920fccf726d350457",
+            "libscemp4.suprx.elf", "280084b64d3f296af618b2d127a307a02d8bb6a2d94af899c30b686a32d1ded6");
     static final String PUP_MESSAGE = "Sony’s firmware download is a PUP. Zipping it leaves it encrypted. "
             + "Use Firmware preparation guide to create the ZIP from the four decrypted ELF modules.";
 
@@ -37,12 +44,20 @@ final class FirmwareArchive {
     }
 
     static FirmwareArchive readZip(InputStream input) throws IOException {
+        return readZip(input, false);
+    }
+
+    static FirmwareArchive readStoredZip(InputStream input) throws IOException {
+        return readZip(input, true);
+    }
+
+    private static FirmwareArchive readZip(InputStream input, boolean stored) throws IOException {
         Map<String, byte[]> files = new LinkedHashMap<>();
         try (var zip = new ZipInputStream(input)) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
                 if (name.toLowerCase(Locale.ROOT).endsWith(".pup")) throw new IOException(PUP_MESSAGE);
-                if (entry.isDirectory() || !SUPPORTED.containsKey(name)) {
+                if (entry.isDirectory() || !(SUPPORTED.containsKey(name) || stored && OPTIONAL_374.containsKey(name))) {
                     throw new IOException("Put only the four decrypted .suprx.elf files directly in the ZIP. "
                             + "Select the files themselves when making the ZIP.");
                 }
@@ -56,16 +71,32 @@ final class FirmwareArchive {
         return new FirmwareArchive(files);
     }
 
-    static void validateExtracted(Path folder) throws IOException {
+    static FirmwareArchive fromExtracted(Path folder) throws IOException {
+        FirmwareArchive archive = fromModules(name -> Files.newInputStream(folder.resolve(name)));
+        for (String name : OPTIONAL_374.keySet()) {
+            Path path = folder.resolve(name);
+            if (Files.isRegularFile(path)) {
+                try (InputStream input = Files.newInputStream(path)) {
+                    archive.modules.put(name, input.readNBytes(MAX_MODULE_BYTES + 1));
+                }
+            }
+        }
+        validate(archive.modules);
+        return archive;
+    }
+
+    @FunctionalInterface
+    interface ModuleSource { InputStream open(String name) throws IOException; }
+
+    static FirmwareArchive fromModules(ModuleSource source) throws IOException {
         Map<String, byte[]> files = new LinkedHashMap<>();
         for (String name : SUPPORTED.keySet()) {
-            Path path = folder.resolve(name);
-            if (!Files.isRegularFile(path)) continue;
-            try (InputStream input = Files.newInputStream(path)) {
+            try (InputStream input = source.open(name)) {
                 files.put(name, input.readNBytes(MAX_MODULE_BYTES + 1));
             }
         }
         validate(files);
+        return new FirmwareArchive(files);
     }
 
     private static void validate(Map<String, byte[]> files) throws IOException {
@@ -80,6 +111,12 @@ final class FirmwareArchive {
             else if (!module.getValue().equals(hash)) throw unsupported(name);
         }
         if (officialModules == 1) throw new IOException("Use libc and libfios2 from the same firmware source.");
+        for (var optional : OPTIONAL_374.entrySet()) {
+            byte[] bytes = files.get(optional.getKey());
+            if (bytes != null && (bytes.length > MAX_MODULE_BYTES || !optional.getValue().equals(sha256(bytes)))) {
+                throw unsupported(optional.getKey());
+            }
+        }
     }
 
     private static IOException unsupported(String name) {
@@ -101,6 +138,16 @@ final class FirmwareArchive {
     void extractTo(Path folder) throws IOException {
         for (var file : modules.entrySet()) {
             Files.write(folder.resolve(file.getKey()), file.getValue(), StandardOpenOption.CREATE_NEW);
+        }
+    }
+
+    void writeZip(OutputStream output) throws IOException {
+        try (var zip = new ZipOutputStream(output)) {
+            for (var module : modules.entrySet()) {
+                zip.putNextEntry(new ZipEntry(module.getKey()));
+                zip.write(module.getValue());
+                zip.closeEntry();
+            }
         }
     }
 }

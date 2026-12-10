@@ -223,7 +223,10 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (setupStep != null) return;
+        if (setupStep != null) {
+            showSetup();
+            return;
+        }
         appUpdates.onResume();
         if (editingGame != null && (!canOpenGameSettings(editingGame)
                 || hostedBuildFor(editingGame).canBuild() && (gameSettingsOverview || section == Section.BUILD_FILES))) {
@@ -318,7 +321,6 @@ public final class LibraryActivity extends Activity {
                     if (source.dlc() != null) found.add("DLC");
                     if (source.licenses() != null) found.add("licenses");
                     if (source.users() != null) found.add("save locations");
-                    if (source.firmware() != null) found.add("firmware");
                     heading(page, found.isEmpty() ? getString(R.string.setup_no_game_folders) : "Available from this folder: "
                             + String.join(", ", found) + ".", 15, SUBTLE);
                     if (!setupSaveSummary.isEmpty()) {
@@ -349,6 +351,13 @@ public final class LibraryActivity extends Activity {
                     } : LibraryFiles.path(folder);
                     settingRow(page, kind.label, description, () -> librarySettings.chooseRoot(kind, true));
                 }
+                HostedBuild builder = new HostedBuild(this);
+                if (builder.canBuild()) {
+                    boolean hasFirmware = new FirmwareStore(this).ready();
+                    settingRow(page, getString(R.string.firmware_setup),
+                            getString(hasFirmware ? R.string.firmware_saved : R.string.firmware_setup_needed),
+                            () -> startActivity(builder.intent().putExtra("firmware_only", true)));
+                }
                 action(page, getString(R.string.setup_open_library), true, this::finishSetup);
             }
         }
@@ -378,6 +387,13 @@ public final class LibraryActivity extends Activity {
             try {
                 LibraryFiles.Vita3kSource source = files.inspectVita3k(tree, app);
                 getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (new HostedBuild(this).canBuild()) {
+                    try {
+                        new FirmwareStore(this).importLinked(files, source);
+                    } catch (Exception unavailable) {
+                        android.util.Log.w("VitaNativeFirmware", "Linked firmware needs manual setup", unavailable);
+                    }
+                }
                 return source;
             } catch (SecurityException unavailable) {
                 throw new IOException("Android could not grant access. Choose the emulator’s folder in shared storage.");

@@ -20,7 +20,6 @@ import android.system.Os;
 import android.system.OsConstants;
 
 import java.io.BufferedReader;
-import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -29,7 +28,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.security.MessageDigest;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.zip.ZipInputStream;
@@ -39,8 +37,6 @@ public final class AndroidBuildService extends Service {
     private static final String CHANNEL = "game_build";
     private static final int NOTIFICATION = 40;
     private static final String[] GUEST_FILES = {"guest_module.c", "guest_module.h", "guest_module.map"};
-    private static final long PUP_SIZE = 133_834_240L;
-    private static final String PUP_SHA256 = "6ef6dc8da6db026f28647713e473486d770087a605c52a8d751bfca7478386cf";
 
     static volatile boolean running;
     static volatile String state = "";
@@ -71,7 +67,7 @@ public final class AndroidBuildService extends Service {
         Stage(String label) { this.label = label; }
     }
 
-    private record Job(HostedBuild target, Uri game, Uri firmware, Uri license) {}
+    private record Job(HostedBuild target, Uri game, Uri license) {}
 
     static boolean building(String id) { return id.equals(activeTitle); }
     static boolean queued(String id) { return queue.containsKey(id); }
@@ -111,7 +107,7 @@ public final class AndroidBuildService extends Service {
         if (!target.ready() && !building(target.titleId) && !queued(target.titleId)) {
             if (target.canBuild()) {
                 queue.put(target.titleId, new Job(target, intent.getParcelableExtra("game", Uri.class),
-                        intent.getParcelableExtra("firmware", Uri.class), intent.getParcelableExtra("license", Uri.class)));
+                        intent.getParcelableExtra("license", Uri.class)));
                 results.put(target.titleId, "Queued.");
             } else {
                 results.put(target.titleId, "Build failed. This title has no packaged build profile.");
@@ -158,7 +154,7 @@ public final class AndroidBuildService extends Service {
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VitaNative:GameBuild");
             wakeLock.acquire(45 * 60 * 1000L);
             try {
-                build(target, job.game(), job.firmware(), job.license());
+                build(target, job.game(), job.license());
                 progress = 1000;
                 state = "Build complete.";
             } catch (Exception | LinkageError failure) {
@@ -247,14 +243,15 @@ public final class AndroidBuildService extends Service {
     }
 
     // Use a work directory under the title root so staged artifacts can be moved into place on the same filesystem.
-    private void build(HostedBuild target, Uri game, Uri firmware, Uri license) throws Exception {
+    private void build(HostedBuild target, Uri game, Uri license) throws Exception {
         try (var session = new HostedSaves(getFilesDir(), target.titleId).openSession()) {
-            buildLocked(target, game, firmware, license);
+            buildLocked(target, game, license);
         }
     }
 
-    private void buildLocked(HostedBuild target, Uri game, Uri firmware, Uri license) throws Exception {
-        if (!target.canBuild() || firmware == null) throw new IOException("Choose the firmware file.");
+    private void buildLocked(HostedBuild target, Uri game, Uri license) throws Exception {
+        FirmwareStore firmware = new FirmwareStore(this);
+        if (!target.canBuild() || !firmware.ready()) throw new IOException("Set up firmware before building.");
         if (target.ready()) return;
         boolean imported = target.hasData();
         if (!imported && game == null) throw new IOException("Choose the " + target.gameName + " game files.");
@@ -274,11 +271,9 @@ public final class AndroidBuildService extends Service {
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
             update(Stage.FIRMWARE, "Verifying the selected firmware", -1);
             checkCancelled();
-            boolean toolsReady = importFirmware(firmware, firmwareDir, tools, work, log, bin);
-            if (!toolsReady) {
-                update(Stage.FIRMWARE, "Unpacking the Android build tools", -1);
-                unpackTools(tools);
-            }
+            firmware.read().extractTo(firmwareDir);
+            update(Stage.FIRMWARE, "Unpacking the Android build tools", -1);
+            unpackTools(tools);
             Path app0 = imported ? target.fs.resolve("app0") : Files.createDirectory(work.resolve("app0"));
             update(Stage.GAME, imported ? "Using the existing game copy" : "Copying the selected game", -1);
             checkCancelled();
@@ -523,54 +518,6 @@ public final class AndroidBuildService extends Service {
         } catch (IOException missing) {
             return false;
         }
-    }
-
-    private boolean importFirmware(Uri source, Path folder, Path tools, Path work, Path log, Path bin)
-            throws Exception {
-        boolean pup;
-        try (var input = new BufferedInputStream(open(source))) {
-            pup = FirmwareArchive.isPup(input);
-            if (pup) {
-                if (!supportsPup(this)) throw new IOException(FirmwareArchive.PUP_MESSAGE);
-                Path pupFile = work.resolve("PSVUPDAT.PUP");
-                Path extracted = work.resolve("unpacked-firmware");
-                copyVerifiedPup(input, pupFile);
-                update(Stage.FIRMWARE, "Unpacking the firmware tools", -1);
-                unpackTools(tools);
-                update(Stage.FIRMWARE, "Extracting the official PS Vita 3.74 update", -1);
-                run(tools, work, log, "extract_firmware.sh", bin.resolve("libvita_python.so"), tools,
-                        pupFile, folder, extracted);
-                HostedBuild.remove(extracted);
-                Files.delete(pupFile);
-                FirmwareArchive.validateExtracted(folder);
-            } else {
-                FirmwareArchive archive = FirmwareArchive.readZip(input);
-                checkCancelled();
-                archive.extractTo(folder);
-            }
-        }
-        return pup;
-    }
-
-    private void copyVerifiedPup(InputStream input, Path path) throws Exception {
-        var digest = MessageDigest.getInstance("SHA-256");
-        long total = 0;
-        String error = "Choose the full official PS Vita 3.74 system update (PSVUPDAT.PUP).";
-        try (var output = Files.newOutputStream(path)) {
-            byte[] buffer = new byte[128 * 1024];
-            for (int count; (count = input.read(buffer)) != -1; ) {
-                checkCancelled();
-                total += count;
-                if (total > PUP_SIZE) throw new IOException(error);
-                digest.update(buffer, 0, count);
-                output.write(buffer, 0, count);
-            }
-        }
-        if (total != PUP_SIZE || !PUP_SHA256.equals(hex(digest.digest()))) throw new IOException(error);
-    }
-
-    private static String hex(byte[] digest) {
-        return String.format(java.util.Locale.ROOT, "%064x", new java.math.BigInteger(1, digest));
     }
 
     private InputStream open(Uri uri) throws IOException {

@@ -33,8 +33,8 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
     if release_unsigned:
         if application_id != PRODUCTION_ID or muramasa is not None or keystore is not None:
             raise ValueError("Use the production ID and sign the release APK separately. Legacy game exports are local builds.")
-        if builder and any((builder / name).exists() for name in ("firmware-pup.txt", "game-license.txt")):
-            raise ValueError("Use a toolkit built without the optional firmware and license extraction support")
+        if builder and (builder / "game-license.txt").exists():
+            raise ValueError("Use a toolkit built without private game license support")
     suffix = ".exe" if os.name == "nt" else ""
     java = jdk / "bin" / ("java" + suffix)
     javac = jdk / "bin" / ("javac" + suffix)

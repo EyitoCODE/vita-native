@@ -6,8 +6,11 @@ import shutil
 import zipfile
 
 
-def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None, firmware_crypto=None):
+def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None, firmware_crypto=None,
+            game_license=False):
     """Package tool inputs and write APK markers for the capabilities they provide."""
+    if game_license and not firmware_crypto:
+        raise ValueError('--game-license requires --firmware-crypto')
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(zig / 'zig', output / 'libvita_zig.so')
     shutil.copyfile(runner, output / 'libvita_python.so')
@@ -44,16 +47,19 @@ def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=Non
         if firmware_crypto:
             copy(firmware_crypto / 'Crypto', 'bindings/Crypto')
             copy(firmware_crypto / 'pycryptodome-license.txt', 'pycryptodome-license.txt')
-            for name in ('pup.py', 'fat16.py', 'keys.py', 'sce_self.py', 'rif.py'):
+            for name in ('pup.py', 'fat16.py', 'keys.py', 'sce_self.py'):
                 copy(nativ / 'decrypt/vitadecrypt' / name, 'nativ/decrypt/vitadecrypt/' + name)
             copy(android / 'extract_firmware.sh', 'extract_firmware.sh')
+        if game_license:
+            copy(nativ / 'decrypt/vitadecrypt/rif.py', 'nativ/decrypt/vitadecrypt/rif.py')
     marker = output / 'firmware-pup.txt'
     (output / 'game-license.txt').unlink(missing_ok=True)
     if firmware_crypto:
         marker.write_text('3.74\n', encoding='ascii')
-        (output / 'game-license.txt').write_text('1\n', encoding='ascii')
     elif marker.exists():
         marker.unlink()
+    if game_license:
+        (output / 'game-license.txt').write_text('1\n', encoding='ascii')
     (output / 'experimental-builder.txt').write_text('1\n', encoding='ascii')
 
 
@@ -62,5 +68,6 @@ if __name__ == '__main__':
     for name in ('output', 'zig', 'runner', 'python', 'capstone', 'nativ', 'packs', 'kit'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--titles', nargs='+', help='Optional list of title IDs whose pack.toml should be bundled')
-    parser.add_argument('--firmware-crypto', type=Path, help='Android PyCryptodome subset from build_firmware_crypto.py')
+    parser.add_argument('--firmware-crypto', type=Path, help='Android PyCryptodome subset for official PUP preparation')
+    parser.add_argument('--game-license', action='store_true', help='Include game license support for private development')
     package(**vars(parser.parse_args()))
