@@ -56,6 +56,7 @@ final class VitaAddons {
                 Path destination = installed.resolve(name);
                 if (Files.exists(destination)) throw new IOException("This add-on is already installed.");
                 HostedBuild.move(stage, destination);
+                new VitaNativeStorage(context).syncAddonsLocked(build);
                 return name;
             } finally {
                 HostedBuild.remove(stage);

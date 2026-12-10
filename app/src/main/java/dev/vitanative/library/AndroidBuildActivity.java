@@ -204,7 +204,7 @@ public final class AndroidBuildActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (!firmwareOnly) buildFolderSpace.setText(BuildFolderSpace.summary(this,
-                new LibraryFiles(this).primary(LibraryFiles.Kind.BUILD)));
+                new VitaNativeStorage(this).location()));
         handler.post(update);
     }
 

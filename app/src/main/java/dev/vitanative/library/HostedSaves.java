@@ -58,15 +58,24 @@ public final class HostedSaves {
 
     /** The game retains this channel until SDL has stopped its native thread. */
     public FileChannel openSession() throws IOException {
+        return openSession(0);
+    }
+
+    FileChannel openSession(long waitMillis) throws IOException {
         Files.createDirectories(saves.getParent());
         FileChannel channel = FileChannel.open(root.resolve("save.lock"),
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         boolean acquired = false;
         try {
-            try {
-                if (channel.tryLock() == null) throw busy();
-            } catch (OverlappingFileLockException alreadyLocked) {
-                throw busy();
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(waitMillis);
+            while (!trySessionLock(channel)) {
+                if (waitMillis == 0 || System.nanoTime() >= deadline) throw busy();
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException cancelled) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Save operation interrupted.", cancelled);
+                }
             }
             if (Files.exists(recovery)) {
                 if (Files.exists(saves)) deleteTree(recovery);
@@ -76,6 +85,14 @@ public final class HostedSaves {
             return channel;
         } finally {
             if (!acquired) channel.close();
+        }
+    }
+
+    private static boolean trySessionLock(FileChannel channel) throws IOException {
+        try {
+            return channel.tryLock() != null;
+        } catch (OverlappingFileLockException alreadyLocked) {
+            return false;
         }
     }
 
@@ -186,8 +203,8 @@ public final class HostedSaves {
         }
     }
 
-    private String snapshot(String reason) throws IOException {
-        if (!Files.exists(saves, LinkOption.NOFOLLOW_LINKS)) return null;
+    List<Path> snapshotEntries() throws IOException {
+        if (!Files.exists(saves, LinkOption.NOFOLLOW_LINKS)) return List.of();
         if (!Files.isDirectory(saves, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid save folder.");
         List<Path> entries;
         try (var files = Files.walk(saves)) {
@@ -201,27 +218,40 @@ public final class HostedSaves {
             size += Files.size(file);
             hasFiles = true;
         }
-        if (!hasFiles) return null;
+        if (!hasFiles) return List.of();
         if (entries.size() > MAX_FILES || size > MAX_BYTES) throw new IOException("The save data is too large.");
+        return entries;
+    }
+
+    // The caller holds the session lock so a title cannot change these files during export.
+    void writeSnapshot(java.io.OutputStream output, List<Path> entries) throws IOException {
+        try (var zip = new ZipOutputStream(new java.io.FilterOutputStream(output) {
+            @Override public void close() throws IOException { flush(); }
+        })) {
+            zip.putNextEntry(new ZipEntry(TITLE_MARKER));
+            zip.write(title.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            for (Path file : entries) {
+                boolean directory = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS);
+                String nameInZip = saves.relativize(file).toString().replace(File.separatorChar, '/');
+                validatePath(nameInZip);
+                zip.putNextEntry(new ZipEntry(SAVE_FOLDER + "/" + nameInZip + (directory ? "/" : "")));
+                if (!directory) Files.copy(file, zip);
+                zip.closeEntry();
+            }
+        }
+    }
+
+    private String snapshot(String reason) throws IOException {
+        List<Path> entries = snapshotEntries();
+        if (entries.isEmpty()) return null;
         Files.createDirectories(backups);
         String name = BACKUP_TIME.format(Instant.now()) + "_" + title + "_" + reason
                 + "_" + UUID.randomUUID().toString().substring(0, 8) + ".zip";
         Path temporary = Files.createTempFile(backups, ".backup-", ".part");
         try {
-            try (FileOutputStream output = new FileOutputStream(temporary.toFile());
-                    ZipOutputStream zip = new ZipOutputStream(output)) {
-                zip.putNextEntry(new ZipEntry(TITLE_MARKER));
-                zip.write(title.getBytes(StandardCharsets.UTF_8));
-                zip.closeEntry();
-                for (Path file : entries) {
-                    boolean directory = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS);
-                    String nameInZip = saves.relativize(file).toString().replace(File.separatorChar, '/');
-                    validatePath(nameInZip);
-                    zip.putNextEntry(new ZipEntry(SAVE_FOLDER + "/" + nameInZip + (directory ? "/" : "")));
-                    if (!directory) Files.copy(file, zip);
-                    zip.closeEntry();
-                }
-                zip.finish();
+            try (FileOutputStream output = new FileOutputStream(temporary.toFile())) {
+                writeSnapshot(output, entries);
                 output.getFD().sync();
             }
             move(temporary, backupFile(name));

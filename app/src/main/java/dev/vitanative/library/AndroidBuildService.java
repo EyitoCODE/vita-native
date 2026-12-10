@@ -381,6 +381,7 @@ public final class AndroidBuildService extends Service {
             }
             if (Files.exists(target.modules)) HostedBuild.move(target.modules, work.resolve("previous-modules"));
             HostedBuild.move(module, target.modules);
+            new VitaNativeStorage(this).syncBuildLocked(target);
         } catch (Exception failure) {
             try (var writer = Files.newBufferedWriter(log, StandardCharsets.UTF_8,
                     java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)) {

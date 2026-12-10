@@ -13,7 +13,7 @@ final class BuildFolderSpace {
     private BuildFolderSpace() {}
 
     static String summary(Context context, Uri folder) {
-        if (folder == null) return "Build folder · No folder selected";
+        if (folder == null) return context.getString(R.string.native_storage_internal);
         if ("com.android.externalstorage.documents".equals(folder.getAuthority())) {
             try {
                 String id = DocumentsContract.getTreeDocumentId(folder);
@@ -24,13 +24,13 @@ final class BuildFolderSpace {
                             ? volume.isPrimary() : key.equalsIgnoreCase(volume.getUuid());
                     if (!matches || volume.getDirectory() == null) continue;
                     long bytes = new StatFs(volume.getDirectory().getPath()).getAvailableBytes();
-                    return "Build folder · " + volume.getDescription(context) + " · "
-                            + Formatter.formatShortFileSize(context, bytes) + " free";
+                    return context.getString(R.string.native_storage_free, volume.getDescription(context),
+                            Formatter.formatShortFileSize(context, bytes));
                 }
             } catch (IllegalArgumentException | SecurityException ignored) {
                 // A provider may revoke access or the drive may have been removed.
             }
         }
-        return "Build folder · Free space unavailable";
+        return context.getString(R.string.native_storage_free_unavailable);
     }
 }

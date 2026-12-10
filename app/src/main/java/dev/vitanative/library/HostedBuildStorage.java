@@ -31,6 +31,7 @@ final class HostedBuildStorage {
         try (var session = new HostedSaves(context.getFilesDir(), build.titleId).openSession()) {
             if (action == Action.IMPORT) {
                 restore(uri);
+                new VitaNativeStorage(context).syncBuildLocked(build);
                 return;
             }
             if (!build.ready()) throw new IOException("There is no complete local build.");
@@ -74,6 +75,11 @@ final class HostedBuildStorage {
         } finally {
             HostedBuild.remove(stage);
         }
+    }
+
+    // The caller holds the per-title session lock while reading the module files.
+    void writeArchive(java.io.OutputStream output) throws Exception {
+        HostedBuildArchive.write(output, build.modules, identity(), mac(true));
     }
 
     private String identity() throws Exception {

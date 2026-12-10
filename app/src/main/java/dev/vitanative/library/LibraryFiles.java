@@ -31,7 +31,7 @@ import java.util.HashSet;
 /** Indexes Android document-provider trees and app-private installs. External sources remain references until copied by an importer. */
 final class LibraryFiles {
     enum Kind {
-        GAME("Game folder"), DLC("DLC folder"), BUILD("Build folder");
+        GAME("Game folder"), DLC("DLC folder"), BUILD("Native APK source folder");
         final String label;
         Kind(String label) { this.label = label; }
     }
@@ -121,6 +121,32 @@ final class LibraryFiles {
     }
 
     static String path(Uri tree) { return DocumentsContract.getDocumentId(treeDocument(tree)); }
+
+    static boolean overlaps(ContentResolver resolver, Uri first, Uri second) {
+        return contains(resolver, first, second) || contains(resolver, second, first);
+    }
+
+    static boolean contains(ContentResolver resolver, Uri parent, Uri child) {
+        if (!parent.getAuthority().equals(child.getAuthority())) return false;
+        String root = DocumentsContract.getDocumentId(parent);
+        String item = DocumentsContract.getDocumentId(child);
+        if (root.equals(item)) return true;
+        if ("com.android.externalstorage.documents".equals(parent.getAuthority())) {
+            String prefix = root.toLowerCase(Locale.ROOT);
+            if (!prefix.endsWith(":")) prefix += "/";
+            return item.toLowerCase(Locale.ROOT).startsWith(prefix);
+        }
+        try {
+            return DocumentsContract.isChildDocument(resolver, parent, child);
+        } catch (Exception unsupported) {
+            return false;
+        }
+    }
+
+    private boolean insideLinkedVita3k(Uri document) {
+        Vita3kSource source = vita3kSource();
+        return source != null && contains(resolver, treeDocument(source.root()), document);
+    }
 
     // Older installs with registered sources already completed the equivalent of setup.
     boolean needsSetup() {
@@ -273,7 +299,10 @@ final class LibraryFiles {
             try {
                 var target = new HostedSaves(context.getFilesDir(), save.name());
                 if (target.importFolderIfMissing((stage, bytes, entries) ->
-                        copyTree(save.uri(), stage, bytes, entries, size -> {}))) copied++;
+                        copyTree(save.uri(), stage, bytes, entries, size -> {}))) {
+                    copied++;
+                    VitaNativeStorage.syncSaves(context, save.name(), 0);
+                }
                 else existing++;
             } catch (IOException | SecurityException error) {
                 unavailable++;
@@ -680,11 +709,7 @@ final class LibraryFiles {
 
     boolean writable(Item item) {
         String id = DocumentsContract.getDocumentId(item.uri());
-        Vita3kSource source = vita3kSource();
-        if (source != null && DocumentsContract.isTreeUri(item.uri())
-                && item.uri().getAuthority().equals(source.root().getAuthority())
-                && DocumentsContract.getTreeDocumentId(item.uri())
-                        .equals(DocumentsContract.getTreeDocumentId(source.root()))) return false;
+        if (insideLinkedVita3k(item.uri())) return false;
         boolean access = resolver.getPersistedUriPermissions().stream().anyMatch(permission -> {
             Uri uri = permission.getUri();
             if (!permission.isWritePermission() || !item.uri().getAuthority().equals(uri.getAuthority())) return false;
@@ -751,6 +776,7 @@ final class LibraryFiles {
             throw new IOException("Choose a writable PKG or APK outside save folders.");
         }
         Uri folder = treeDocument(destination);
+        if (insideLinkedVita3k(folder)) throw new IOException("Vita3K is a read-only source. Choose another destination.");
         for (Child child : children(folder)) {
             if (child.name().equalsIgnoreCase(item.name())) {
                 throw new IOException("The destination already contains a file with this name.");

@@ -84,6 +84,14 @@ For a hosted save, exit gameplay and open **Game settings → Saves**. Use **Bac
 
 A compatible game's session menu can export the current and previous logs via **Export session logs**. Review any log for local paths and identifiers before posting. Raw frame captures contain game data and stay local.
 
+### Vita Native storage in development builds
+
+Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Game data, DLC, and saves are copied when needed. Vita Native writes its changes to its own storage.
+
+During setup, choose a separate location for **Vita Native storage**. Android’s folder picker can grant access to a folder in shared internal storage, on a mounted SD card, or on a supported USB drive. Vita Native creates its own folder there and keeps verified archives under **Builds**, **Saves**, and **DLC**, plus a copy of prepared firmware. The app copies existing local files when you select the location, writes new builds and DLC as they are installed, and copies the current save when you exit gameplay. Use **Storage → Sync now** after reconnecting a drive if a sync failed.
+
+Building and playing still need internal space for private working files. The external archives can be used with the normal build, save, and DLC import actions. To free space used by a compiled build, use **Move build to ZIP** in the game’s settings. Choosing private internal storage again stops syncing to the selected folder. Previously copied archives remain available.
+
 ## Manage compiled builds
 
 In builder-enabled APKs starting with version 0.11, exit gameplay and open **Game settings**. The four actions appear under **Build files** on the overview. Select **Build files** for details and the local build status.

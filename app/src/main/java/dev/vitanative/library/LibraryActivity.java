@@ -53,6 +53,7 @@ public final class LibraryActivity extends Activity {
     private static final int IMPORT_BUILD = 24;
     private static final int EXPORT_BUILD = 25;
     private static final int MOVE_BUILD = 26;
+    private static final int CHOOSE_NATIVE_STORAGE = 27;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int TEXT = BrandColors.TEXT;
@@ -93,7 +94,7 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    private enum SetupStep { SOURCE, VITA3K, VITA3K_PLUS, FOLDERS }
+    private enum SetupStep { SOURCE, VITA3K, VITA3K_PLUS, NATIVE_STORAGE, FOLDERS }
 
     private static final int[] FILTERS = {R.string.all_games, R.string.built_games, R.string.unbuilt_games};
     private int filter;
@@ -298,17 +299,24 @@ public final class LibraryActivity extends Activity {
                 heading(page, getString(R.string.setup_source), 18, TEXT);
                 action(page, getString(R.string.setup_use_vita3k), true, () -> openSetup(SetupStep.VITA3K));
                 action(page, getString(R.string.setup_use_vita3k_plus), false, () -> openSetup(SetupStep.VITA3K_PLUS));
-                action(page, getString(R.string.setup_manual), false, () -> openSetup(SetupStep.FOLDERS));
+                action(page, getString(R.string.setup_manual), false, () -> openSetup(SetupStep.NATIVE_STORAGE));
                 action(page, getString(R.string.setup_later), false, this::finishSetup);
             }
             case VITA3K, VITA3K_PLUS -> {
                 String app = setupStep == SetupStep.VITA3K ? "Vita3K" : "Vita3K Plus";
                 heading(page, getString(R.string.setup_choose_storage, app), 18, TEXT);
                 heading(page, getString(R.string.setup_storage_help), 15, SUBTLE);
+                heading(page, getString(R.string.setup_vita3k_read_only), 15, TEXT);
                 heading(page, getString(R.string.setup_save_help), 15, SUBTLE);
                 action(page, getString(R.string.setup_choose_link, app), true, this::pickVita3kSource);
-                action(page, getString(R.string.setup_manual), false, () -> openSetup(SetupStep.FOLDERS));
+                action(page, getString(R.string.setup_manual), false, () -> openSetup(SetupStep.NATIVE_STORAGE));
                 action(page, getString(R.string.back), false, () -> openSetup(SetupStep.SOURCE));
+            }
+            case NATIVE_STORAGE -> {
+                heading(page, getString(R.string.native_storage_title), 20, TEXT);
+                heading(page, getString(R.string.native_storage_help), 15, SUBTLE);
+                addNativeStorageControls(page);
+                action(page, getString(R.string.native_storage_continue), false, () -> openSetup(SetupStep.FOLDERS));
             }
             case FOLDERS -> {
                 LibraryFiles files = new LibraryFiles(this);
@@ -316,6 +324,7 @@ public final class LibraryActivity extends Activity {
                 if (source != null) {
                     heading(page, getString(R.string.setup_linked, source.app()), 19, TEXT);
                     heading(page, LibraryFiles.path(source.root()), 15, SUBTLE);
+                    heading(page, getString(R.string.setup_vita3k_read_only), 15, TEXT);
                     java.util.ArrayList<String> found = new java.util.ArrayList<>();
                     if (source.games() != null) found.add("games");
                     if (source.dlc() != null) found.add("DLC");
@@ -342,6 +351,9 @@ public final class LibraryActivity extends Activity {
                     heading(page, getString(R.string.setup_choose_folders), 15, SUBTLE);
                     action(page, getString(R.string.setup_link_folder), false, () -> openSetup(SetupStep.SOURCE));
                 }
+                VitaNativeStorage storage = new VitaNativeStorage(this);
+                settingRow(page, getString(R.string.native_storage_title), nativeLocationLabel(storage),
+                        () -> openSetup(SetupStep.NATIVE_STORAGE));
                 for (LibraryFiles.Kind kind : LibraryFiles.Kind.values()) {
                     Uri folder = files.primary(kind);
                     String description = folder == null ? switch (kind) {
@@ -366,6 +378,60 @@ public final class LibraryActivity extends Activity {
         setContentView(scroll);
     }
 
+    private String nativeLocationLabel(VitaNativeStorage storage) {
+        Uri folder = storage.location();
+        return folder == null ? getString(R.string.native_storage_internal) : LibraryFiles.path(folder);
+    }
+
+    private void addNativeStorageControls(LinearLayout page) {
+        VitaNativeStorage storage = new VitaNativeStorage(this);
+        heading(page, nativeLocationLabel(storage), 15, TEXT);
+        action(page, getString(R.string.native_storage_choose), true, this::pickNativeStorage);
+        if (storage.location() != null) {
+            if (storage.hasSyncError()) heading(page, getString(R.string.native_storage_sync_error), 15, SUBTLE);
+            action(page, getString(R.string.native_storage_sync), false, () ->
+                    runFileTask(getString(R.string.native_storage_failed), () -> {
+                        storage.sync();
+                        return getString(R.string.native_storage_synced);
+                    }, this::nativeStorageResult));
+            action(page, getString(R.string.native_storage_use_internal), false, () ->
+                    runFileTask(getString(R.string.native_storage_failed), () -> {
+                        storage.useInternal();
+                        return getString(R.string.native_storage_internal);
+                    }, this::nativeStorageResult));
+        }
+    }
+
+    private void pickNativeStorage() {
+        if (saving) return;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), CHOOSE_NATIVE_STORAGE);
+        } catch (ActivityNotFoundException unavailable) {
+            saveResult("Android’s folder picker is unavailable.");
+        }
+    }
+
+    private void handleNativeStorage(Intent data) {
+        Uri tree = data.getData();
+        int required = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        if ((data.getFlags() & required) != required) {
+            saveResult(getString(R.string.native_storage_needs_access));
+            return;
+        }
+        status.setText(getString(R.string.native_storage_copying));
+        runFileTask(getString(R.string.native_storage_failed), () -> {
+            new VitaNativeStorage(this).configure(tree);
+            return getString(R.string.native_storage_synced);
+        }, this::nativeStorageResult);
+    }
+
+    private void nativeStorageResult(String message) {
+        showPage(false);
+        saveResult(message);
+    }
+
     private void pickVita3kSource() {
         if (saving) return;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
@@ -386,6 +452,10 @@ public final class LibraryActivity extends Activity {
         runFileTask("Could not link " + app, () -> {
             try {
                 LibraryFiles.Vita3kSource source = files.inspectVita3k(tree, app);
+                Uri managed = new VitaNativeStorage(this).location();
+                if (managed != null && LibraryFiles.overlaps(getContentResolver(), LibraryFiles.treeDocument(tree), managed)) {
+                    throw new IOException("Choose a Vita3K folder separate from Vita Native storage.");
+                }
                 getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 if (new HostedBuild(this).canBuild()) {
                     try {
@@ -401,7 +471,7 @@ public final class LibraryActivity extends Activity {
         }, source -> {
             files.setVita3kSource(source);
             setupSaveSummary = "";
-            openSetup(SetupStep.FOLDERS);
+            openSetup(SetupStep.NATIVE_STORAGE);
             if (source.users() != null) chooseSetupSaveUser(files, source);
         });
     }
@@ -727,6 +797,9 @@ public final class LibraryActivity extends Activity {
 
     private void buildStorage(LinearLayout page) {
         availableSpace = heading(page, "", 22, TEXT);
+        heading(page, getString(R.string.native_storage_title), 18, TEXT);
+        heading(page, getString(R.string.native_storage_help), 15, SUBTLE);
+        addNativeStorageControls(page);
         if (installed(selected)) {
             String label = hostedSetup(selected) != null ? "Manage Vita Native storage" : "Manage installed game storage";
             action(page, label, false, () -> openSystem(
@@ -931,7 +1004,11 @@ public final class LibraryActivity extends Activity {
         HostedSaves saves = hostedSaves(game);
         heading(page, "Quit the game before managing saves.", 14, SUBTLE);
         settingRow(page, getString(R.string.back_up_saves), "Keep a local copy and optionally export a ZIP",
-                () -> runSaveTask(saves::backup, name -> {
+                () -> runSaveTask(() -> {
+                    String name = saves.backup();
+                    new VitaNativeStorage(this).syncSaveBackup(game.titleId(), saves, name);
+                    return name;
+                }, name -> {
                     new AlertDialog.Builder(this).setTitle("Backup created")
                             .setMessage("Export a ZIP to transfer this save to another device.")
                             .setNegativeButton(getString(R.string.done), null)
@@ -967,6 +1044,7 @@ public final class LibraryActivity extends Activity {
                                     var source = sources.get(index);
                                     hostedSaves(game).importFolder((stage, bytes, entries) ->
                                             files.copyTree(source.uri(), stage, bytes, entries, size -> {}));
+                                    VitaNativeStorage.syncSaves(this, game.titleId(), 0);
                                     return "Save imported from " + app + ".";
                                 }, this::saveResult)));
             }
@@ -1073,6 +1151,7 @@ public final class LibraryActivity extends Activity {
         }).toArray(String[]::new), (dialog, which) -> confirmSaveChange("Restore saves?", game, "Restore",
                 () -> runSaveTask(() -> {
                     saves.restore(names.get(which));
+                    VitaNativeStorage.syncSaves(this, game.titleId(), 0);
                     return "Saves restored.";
                 }, this::saveResult)));
         picker.show();
@@ -1095,6 +1174,8 @@ public final class LibraryActivity extends Activity {
         if (backup != null) picker.putExtra(Intent.EXTRA_TITLE, backup);
         else picker.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
                 new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        Uri storage = new VitaNativeStorage(this).location();
+        if (storage != null) picker.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, storage);
         savePickerTitle = game.titleId();
         savePickerBackup = backup;
         try {
@@ -1129,6 +1210,7 @@ public final class LibraryActivity extends Activity {
                     if (input == null) throw new IOException("Couldn't open the save ZIP.");
                     saves.importSaves(input);
                 }
+                VitaNativeStorage.syncSaves(this, game.titleId(), 0);
                 return "Saves imported.";
             }, this::saveResult));
         }
@@ -1223,6 +1305,8 @@ public final class LibraryActivity extends Activity {
             picker.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
                     new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
         } else picker.putExtra(Intent.EXTRA_TITLE, game.titleId() + "-vita-native-build.zip");
+        Uri storage = new VitaNativeStorage(this).location();
+        if (storage != null) picker.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, storage);
         buildPickerTitle = game.titleId();
         try {
             startActivityForResult(picker, request);
@@ -1937,7 +2021,7 @@ public final class LibraryActivity extends Activity {
         if (active == Tab.STORAGE) {
             long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
             availableSpace.setText(Formatter.formatFileSize(this, free) + " free on internal storage\n"
-                    + BuildFolderSpace.summary(this, new LibraryFiles(this).primary(LibraryFiles.Kind.BUILD)));
+                    + BuildFolderSpace.summary(this, new VitaNativeStorage(this).location()));
         }
         if (connectedDisplay != null) {
             Display[] displays = secondaryDisplays();
@@ -2099,6 +2183,8 @@ public final class LibraryActivity extends Activity {
     private void handleLaunch(Intent intent) {
         if (intent == null) return;
         if (RETURN_TO_LIBRARY.equals(intent.getAction())) {
+            // The native process can shut down during SDL's exit. Take the snapshot here after its save lock clears.
+            VitaNativeStorage.syncSaves(this, intent.getStringExtra(TITLE_ID), 10_000);
             setIntent(new Intent(Intent.ACTION_MAIN));
             switchTab(Tab.LIBRARY, false);
             return;
@@ -2218,6 +2304,10 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == CHOOSE_NATIVE_STORAGE) {
+            if (result == RESULT_OK && data != null && data.getData() != null) handleNativeStorage(data);
+            return;
+        }
         if (request == IMPORT_VITA3K) {
             if (result == RESULT_OK && data != null && data.getData() != null) linkVita3kSource(data);
             return;

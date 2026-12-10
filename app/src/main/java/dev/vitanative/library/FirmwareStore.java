@@ -119,6 +119,7 @@ final class FirmwareStore {
                 firmware.writeZip(output);
             }
             Files.move(temp, archive, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            new VitaNativeStorage(context).syncFirmware(archive);
         } finally {
             Files.deleteIfExists(temp);
         }

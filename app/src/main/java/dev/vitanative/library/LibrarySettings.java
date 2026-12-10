@@ -234,7 +234,7 @@ final class LibrarySettings {
             summary.append("Internal storage  ·  ").append(Formatter.formatFileSize(activity, stats.getAvailableBytes()))
                     .append(" free");
         }
-        summary.append("\n\n").append(BuildFolderSpace.summary(activity, files.primary(LibraryFiles.Kind.BUILD)));
+        summary.append("\n\n").append(BuildFolderSpace.summary(activity, new VitaNativeStorage(activity).location()));
         new AlertDialog.Builder(activity).setTitle("Storage").setMessage(summary.toString().trim())
                 .setNegativeButton("Close", null)
                 .setPositiveButton("Android Storage", (dialog, which) -> openSettings(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
