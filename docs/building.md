@@ -4,11 +4,17 @@ This guide covers local builds. For the launcher, device requirements, and first
 
 ## Prepare firmware for the public APK
 
-Vita Native 0.11 takes four decrypted firmware modules in one ZIP. Sony supplies an encrypted `PSVUPDAT.PUP`. Putting that file inside a ZIP leaves it encrypted.
+Vita Native 0.12 prepares firmware on Android. In **Firmware setup**, choose **Download official firmware** to fetch Sony's 3.74 PUP, or select a PUP or ZIP you already have. Vita Native verifies the firmware and saves a private ZIP shared by all game builds.
+
+Linking the Vita3K or Vita3K Plus storage root can import the matching 3.74 modules from `vs0` and `os0`, or use a recognized firmware ZIP or PUP found beside `ux0`. If the selected folder exposes only `ux0`, use **Firmware setup** to download or import the firmware.
+
+### Manual ZIP preparation
+
+Vita Native also accepts a ZIP with the four decrypted firmware modules at its root. This is required for older builder APKs that lack phone-based preparation.
 
 1. Download PS Vita system software **3.74** from [PlayStation Support](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) and save it as `PSVUPDAT.PUP`.
 2. On a computer with Python 3, use the `decrypt` folder from the matching [nativ-SP source revision](https://github.com/Luufen/nativ-SP/tree/93bf3631a779ec239e2b83d6b92bc3b54a9053b6/decrypt). Place `PSVUPDAT.PUP` in that folder and run the commands below from there.
-3. Copy `vita-firmware.zip` to the handheld. In the build screen, select it under **Choose firmware ZIP**.
+3. Copy `vita-firmware.zip` to the handheld and select it in **Firmware setup**.
 
 ```sh
 python -m pip install pycryptodome==3.23.0
@@ -22,12 +28,6 @@ python -m zipfile -c vita-firmware.zip extracted-firmware/vs0/sys/external/libc.
 ```
 
 If you already have the four supported decrypted modules, select the files themselves when creating a ZIP so they are directly at its root.
-
-### On-device setup in development builds
-
-Builder toolkits packaged with `--firmware-crypto` can prepare firmware on Android from **Firmware setup** in the setup guide or the build screen. Choose **Download official firmware** to fetch Sony’s 3.74 PUP, or select a PUP or ZIP you already have. Vita Native verifies the firmware and saves a private ZIP shared by all game builds.
-
-Linking the Vita3K or Vita3K Plus storage root can import the matching 3.74 modules from `vs0` and `os0`, or use a recognized firmware ZIP or PUP found beside `ux0`. If the selected folder exposes only `ux0`, use **Firmware setup** to download or import the firmware.
 
 ## Build on the handheld
 
@@ -84,7 +84,7 @@ For a hosted save, exit gameplay and open **Game settings → Saves**. Use **Bac
 
 A compatible game's session menu can export the current and previous logs via **Export session logs**. Review any log for local paths and identifiers before posting. Raw frame captures contain game data and stay local.
 
-### Vita Native storage in development builds
+### Vita Native storage
 
 Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Game data, DLC, and saves are copied when needed. Vita Native writes its changes to its own storage.
 

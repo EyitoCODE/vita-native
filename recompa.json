@@ -7,6 +7,6 @@
   "systems": ["psvita"],
   "upstream": "https://github.com/TheLostPantheon/nativ",
   "license": "GPL-2.0-or-later",
-  "description": "Builds compatible PS Vita games into native Android modules on your device with Project Nativ, from your own decrypted game files and a prepared PS Vita 3.74 firmware ZIP. Can also launch compatible standalone native ports.",
+  "description": "Builds compatible PS Vita games into native Android modules on your device with Project Nativ and your own decrypted game files. Prepares official PS Vita 3.74 firmware on Android and supports game data on SD cards. Can also launch compatible standalone native ports.",
   "asset_pattern": "^vita-native-[0-9]+\\.[0-9]+\\.[0-9]+\\.apk$"
 }

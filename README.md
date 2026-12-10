@@ -10,7 +10,7 @@ Vita Native is an experimental PS Vita game library and native build launcher fo
 
 ## Build and use the app
 
-Download the signed APK from [Vita Native 0.11](https://github.com/EyitoCODE/vita-native/releases/tag/v0.11.0). You can also build and install a debug APK from source.
+Download the signed APK from [Vita Native 0.12](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). You can also build and install a debug APK from source.
 
 - **Android Studio** — Open the repository, use JDK 17 and Android SDK Platform 35, then run the `app` configuration on your device.
 - **Command line** — With JDK 17, Android SDK Platform 35, and Android build-tools installed, replace the example paths and run the commands below. Enable USB debugging on the connected device for the install. [Android Debug Bridge](https://developer.android.com/tools/adb#move)
@@ -24,13 +24,11 @@ That build includes the library, setup, and support for compatible standalone po
 
 ## Set up and play
 
-1. **Link your folders.** On first launch, choose **Vita3K**, **Vita3K Plus**, or **Set up folders manually**. For Vita3K, select its storage folder or `ux0` from Android's folder picker. Setup can discover games and DLC and copy linked saves into empty save locations. If Android hides the emulator's folder, select its storage location in shared storage or on an SD card.
-2. **Choose a game.** Use **All**, **Built**, or **Unbuilt** to find it. Select **Play** for a ready native build. In a builder-enabled APK, choose **Build**, select the matching decrypted game folder or ZIP and a [prepared firmware ZIP](docs/building.md#prepare-firmware-for-the-public-apk), then select **Build on this device**.
-3. **Manage settings and saves.** Open **Game settings** for graphics, game options, controls, display, saves, and DLC where supported. In a compatible native build, press Android Back or swipe in from the left edge for the game sidebar and **Quick settings**.
-
-**Already have decrypted firmware?** If your Vita3K or Vita3K Plus storage already contains the four supported decrypted files, select `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`, and `libgpu_es4.suprx.elf` together and compress them into `vita-firmware.zip`. Put the files directly at the root of the ZIP. In Vita Native, tap **Choose firmware ZIP**. You can reuse the ZIP for future builds.
-
-If you only have `.suprx` files or `PSVUPDAT.PUP`, follow the [firmware preparation guide](docs/building.md#prepare-firmware-for-the-public-apk). Renaming a file to `.elf` leaves its contents unchanged.
+1. **Link your folders.** On first launch, choose **Vita3K**, **Vita3K Plus**, or **Set up folders manually**. Vita Native reads the linked emulator folder and can copy saves into its own storage. Your emulator files stay untouched.
+2. **Choose Vita Native storage.** Use private internal storage or select your own folder. With Android's optional **All files access**, the app can read extracted game files and DLC directly from an SD card. Compiled code and active saves stay private. See [Vita Native storage](docs/building.md#vita-native-storage).
+3. **Prepare firmware once.** Open **Firmware setup** and download Sony's PS Vita 3.74 firmware from inside the app, or import the PUP or a prepared ZIP. A linked Vita3K folder can supply supported firmware when available. See [firmware setup](docs/building.md#prepare-firmware-for-the-public-apk).
+4. **Choose a game.** Use **Build**, select the matching decrypted game folder or ZIP, then select **Build on this device**. Vita Native checks the title ID and executable header when you choose a folder. Use **Play** when the build is ready.
+5. **Manage settings and saves.** Open **Game settings** for graphics, game options, controls, display, saves, and DLC where supported. Press Android Back or swipe in from the left edge during gameplay for **Quick settings**.
 
 Vita Native follows Android's language settings by default. Setup, the library, and the build screen have English and German text, with English fallback where a translation is unavailable. Game language and in-game menu language have separate overrides.
 
