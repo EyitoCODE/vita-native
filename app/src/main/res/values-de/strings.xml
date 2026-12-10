@@ -79,6 +79,16 @@
     <string name="build_game_ready">Spieldaten bereit</string>
     <string name="build_game_zip_selected">Spiel-ZIP ausgewählt</string>
     <string name="build_game_folder_selected">Spielordner ausgewählt</string>
+    <string name="build_game_checking">Spielordner wird geprüft…</string>
+    <string name="build_game_unreadable">Vita Native konnte den Spielordner nicht lesen. Wähle ihn erneut aus und erlaube den Zugriff.</string>
+    <string name="build_game_metadata_missing">Wähle den Ordner mit eboot.bin und sce_sys/param.sfo des Spiels.</string>
+    <string name="build_game_wrong_title">Dieser Ordner gehört zu %1$s. Wähle den passenden Ordner für %2$s.</string>
+    <string name="build_game_pfs">Dieser Ordner enthält noch PFS-verschlüsselte Spieldaten. Wähle einen entschlüsselten Spielordner.</string>
+    <string name="build_executable_missing">Im Spielordner fehlt eboot.bin.</string>
+    <string name="build_executable_self">eboot.bin ist noch ein Vita-SELF-Container. Wähle einen Dump mit einer entschlüsselten ARM-ELF-Datei namens eboot.bin oder eboot.bin.elf.</string>
+    <string name="build_executable_invalid">Der Spielordner benötigt eine gültige entschlüsselte ARM-ELF-Datei namens eboot.bin oder eboot.bin.elf.</string>
+    <string name="build_executable_ready">Entschlüsselte ausführbare Datei erkannt (%1$s).</string>
+    <string name="build_executable_self_supported">Ausführbare Vita-Datei erkannt. Bei Bedarf versucht der Builder, sie mit der Spiellizenz vorzubereiten.</string>
     <string name="build_firmware_selected">Firmware ausgewählt</string>
     <string name="build_license_selected">Spiellizenz ausgewählt</string>
     <string name="build_return">Zurück zur Bibliothek</string>

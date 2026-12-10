@@ -614,17 +614,42 @@ final class LibraryFiles {
 
     byte[] folderMetadata(Uri source) throws IOException {
         Uri root = isTreeSelection(source) ? treeDocument(source) : source;
-        for (Child folder : children(root)) {
+        return folderMetadata(children(root));
+    }
+
+    private byte[] folderMetadata(List<Child> contents) throws IOException {
+        for (Child folder : contents) {
             if (!folder.directory() || !folder.name().equalsIgnoreCase("sce_sys")) continue;
             for (Child file : children(folder.uri())) {
                 if (file.name().equalsIgnoreCase("param.sfo") && !file.directory()) {
-                    try (InputStream contents = input(file.uri())) {
-                        return contents.readNBytes(128 * 1024);
+                    try (InputStream metadata = input(file.uri())) {
+                        return metadata.readNBytes(128 * 1024);
                     }
                 }
             }
         }
-        throw new IOException("Missing sce_sys/param.sfo.");
+        throw new IOException(context.getString(R.string.build_game_metadata_missing));
+    }
+
+    VitaExecutable checkBuildFolder(Uri source, String title, boolean canPrepareSelf) throws IOException {
+        Uri root = isTreeSelection(source) ? treeDocument(source) : source;
+        List<Child> contents = children(root);
+        String foundTitle = readSfoTitleId(folderMetadata(contents));
+        if (foundTitle.isEmpty()) throw new IOException(context.getString(R.string.build_game_metadata_missing));
+        if (!title.equals(foundTitle)) {
+            throw new IOException(context.getString(R.string.build_game_wrong_title, foundTitle, title));
+        }
+        if (directory(contents, "sce_pfs") != null) {
+            throw new IOException(context.getString(R.string.build_game_pfs));
+        }
+        VitaExecutable executable = VitaExecutable.inspect(name -> {
+            for (Child file : contents) {
+                if (!file.directory() && name.equals(file.name())) return input(file.uri());
+            }
+            return null;
+        });
+        executable.requireUsable(context, canPrepareSelf);
+        return executable;
     }
 
     record DlcSource(Uri uri, String name, boolean directory) {}

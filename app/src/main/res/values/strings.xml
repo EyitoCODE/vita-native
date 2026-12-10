@@ -87,6 +87,16 @@
     <string name="build_game_ready">Game data ready</string>
     <string name="build_game_zip_selected">Game ZIP selected</string>
     <string name="build_game_folder_selected">Game folder selected</string>
+    <string name="build_game_checking">Checking the game folder…</string>
+    <string name="build_game_unreadable">Vita Native couldn’t read this game folder. Choose it again and allow access.</string>
+    <string name="build_game_metadata_missing">Choose the folder containing the game’s eboot.bin and sce_sys/param.sfo.</string>
+    <string name="build_game_wrong_title">This folder is for %1$s. Choose the matching folder for %2$s.</string>
+    <string name="build_game_pfs">This folder still contains PFS-encrypted game data. Choose a decrypted game folder.</string>
+    <string name="build_executable_missing">The game folder is missing eboot.bin.</string>
+    <string name="build_executable_self">eboot.bin is still a Vita SELF container. Choose a dump that includes a decrypted ARM ELF as eboot.bin or eboot.bin.elf.</string>
+    <string name="build_executable_invalid">The game folder needs a valid decrypted ARM ELF as eboot.bin or eboot.bin.elf.</string>
+    <string name="build_executable_ready">Decrypted executable detected (%1$s).</string>
+    <string name="build_executable_self_supported">Vita executable detected. The builder will try to prepare it using the game’s license if needed.</string>
     <string name="build_firmware_selected">Firmware selected</string>
     <string name="build_license_selected">Game license selected</string>
     <string name="build_return">Back to library</string>

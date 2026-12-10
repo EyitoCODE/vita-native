@@ -50,7 +50,7 @@ For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-
 
 ### Inputs and output
 
-- Supply a matching decrypted game ZIP or an extracted game folder, such as Vita3K's `ux0/app/<TITLE_ID>`. An experimental build uses a generated profile for the discovered title. Recompilation depends on the executable and available modules.
+- Supply a matching decrypted game ZIP or an extracted game folder, such as Vita3K's `ux0/app/<TITLE_ID>`. When you choose a folder, Vita Native checks its title ID and executable header before enabling the build button. The public builder needs a decrypted ARM ELF named `eboot.bin` or `eboot.bin.elf`. A Vita3K game folder can still contain a Vita SELF container even if its game assets are decrypted. Recompilation depends on the executable and available modules.
 - Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). The toolkit option `--firmware-crypto` enables official PUP and system module preparation. The separate `--game-license` flag enables local game license support in private builds.
 - Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.
 - To start a queued build only while charging or overnight, use **Settings → Library → Builds**. To diagnose a failure, export the build log from the build screen.

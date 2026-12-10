@@ -69,6 +69,11 @@ public final class AndroidBuildActivity extends Activity {
     private TextView batteryCheck;
     private Button gameButton;
     private Button gameFolderButton;
+    private TextView gameFeedback;
+    private int gameCheck;
+    private boolean checkingGame;
+    private boolean gameRejected;
+    private String gameCheckMessage = "";
     private Button firmwareButton;
     private Button downloadFirmware;
     private TextView firmwareFeedback;
@@ -145,6 +150,8 @@ public final class AndroidBuildActivity extends Activity {
         gameFolderButton = button(gameCard, getString(R.string.build_game_folder), false,
                 () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), GAME_FOLDER));
         ((LinearLayout.LayoutParams) gameFolderButton.getLayoutParams()).topMargin = dp(8);
+        gameFeedback = text(gameCard, "", 13, MUTED, false);
+        gameFeedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LibraryFiles.Vita3kSource vita3k = new LibraryFiles(this).vita3kSource();
         if (AndroidBuildService.supportsGameLicense(this)) {
             Button licenseButton = button(gameCard, getString(R.string.build_game_license), false, () -> pick(GAME_LICENSE));
@@ -197,6 +204,7 @@ public final class AndroidBuildActivity extends Activity {
                 () -> CompatibilityReport.open(this, target.titleId, target.gameName, target.gameVersion));
         reportButton.setVisibility(View.GONE);
 
+        checkGameFolder();
         importLinkedFirmware();
         renderState();
     }
@@ -325,11 +333,51 @@ public final class AndroidBuildActivity extends Activity {
         } catch (SecurityException temporaryGrant) {
             android.util.Log.w("VitaNativeBuild", "Build input provider offers temporary access", temporaryGrant);
         }
-        if (request == GAME || request == GAME_FOLDER) game = data.getData();
+        if (request == GAME || request == GAME_FOLDER) {
+            game = data.getData();
+            checkGameFolder();
+        }
         else if (request == FIRMWARE) prepareFirmware(() -> firmware.select(data.getData()));
         else if (request == GAME_LICENSE) license = data.getData();
         startError = "";
         renderState();
+    }
+
+    private void checkGameFolder() {
+        int check = ++gameCheck;
+        Uri folder = game;
+        gameRejected = false;
+        checkingGame = folder != null && android.provider.DocumentsContract.isTreeUri(folder) && !target.hasData();
+        gameCheckMessage = checkingGame ? getString(R.string.build_game_checking) : "";
+        if (!checkingGame) return;
+        new Thread(() -> {
+            VitaExecutable executable = null;
+            String error = "";
+            try {
+                executable = new LibraryFiles(this).checkBuildFolder(folder, target.titleId,
+                        AndroidBuildService.supportsGameLicense(this));
+            } catch (IOException failure) {
+                error = failure.getMessage() == null ? getString(R.string.build_game_unreadable) : failure.getMessage();
+            } catch (RuntimeException failure) {
+                android.util.Log.w("VitaNativeBuild", "Could not read game folder", failure);
+                error = getString(R.string.build_game_unreadable);
+            }
+            VitaExecutable result = executable;
+            String reason = error;
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing() || check != gameCheck) return;
+                checkingGame = false;
+                gameRejected = result == null;
+                gameCheckMessage = gameRejected ? reason : result == VitaExecutable.SELF
+                        ? getString(R.string.build_executable_self_supported)
+                        : getString(R.string.build_executable_ready, result.fileName);
+                renderState();
+            });
+        }, "vita-game-folder-check").start();
+    }
+
+    private boolean hasGameInput() {
+        return target.hasData() || game != null && !checkingGame && !gameRejected;
     }
 
     private void confirmBuild() {
@@ -337,7 +385,7 @@ public final class AndroidBuildActivity extends Activity {
             finish();
             return;
         }
-        if (hasPendingBuild() || preparingFirmware || !firmware.ready() || (game == null && !target.hasData())) return;
+        if (hasPendingBuild() || preparingFirmware || !firmware.ready() || !hasGameInput()) return;
         long freeBytes = getFilesDir().getUsableSpace();
         if (freeBytes < REQUIRED_SPACE_BYTES) {
             new AlertDialog.Builder(this)
@@ -373,7 +421,7 @@ public final class AndroidBuildActivity extends Activity {
 
     // Pass the selected URIs to the foreground service. The build screen only observes and cancels the job.
     private void startBuild() {
-        if (hasPendingBuild() || preparingFirmware || !firmware.ready() || (game == null && !target.hasData())) return;
+        if (hasPendingBuild() || preparingFirmware || !firmware.ready() || !hasGameInput()) return;
         Intent intent = new Intent(this, AndroidBuildService.class)
                 .putExtra("title_id", target.titleId)
                 .putExtra("game_name", target.gameName)
@@ -497,7 +545,12 @@ public final class AndroidBuildActivity extends Activity {
 
         boolean folderSelected = game != null && android.provider.DocumentsContract.isTreeUri(game);
         gameButton.setText(hasData ? getString(R.string.build_game_ready) : game == null || folderSelected ? getString(R.string.build_game_zip) : getString(R.string.build_game_zip_selected));
-        gameFolderButton.setText(folderSelected ? getString(R.string.build_game_folder_selected) : getString(R.string.build_game_folder));
+        gameFolderButton.setText(folderSelected && !gameRejected ? getString(R.string.build_game_folder_selected)
+                : getString(R.string.build_game_folder));
+        String inputFeedback = hasData ? "" : gameCheckMessage;
+        if (!inputFeedback.contentEquals(gameFeedback.getText())) gameFeedback.setText(inputFeedback);
+        gameFeedback.setVisibility(inputFeedback.isEmpty() ? View.GONE : View.VISIBLE);
+        gameFeedback.setTextColor(gameRejected ? WARN : MUTED);
         renderFirmware(!ready && !busy);
         Button licenseButton = getWindow().getDecorView().findViewWithTag("game-license");
         if (licenseButton != null) {
@@ -509,7 +562,7 @@ public final class AndroidBuildActivity extends Activity {
         buildButton.setText(ready ? getString(R.string.build_return) : queuedBuild ? getString(R.string.build_queued) : busy ? getString(R.string.build_running)
                 : AndroidBuildService.pendingCount() > 0 ? getString(R.string.build_queue) : getString(R.string.build_on_device));
         buildButton.setEnabled(ready || (!busy && !preparingFirmware && target.canBuild()
-                && (hasData || game != null) && firmware.ready()));
+                && hasGameInput() && firmware.ready()));
 
         if (busy) {
             progressBar.setVisibility(View.VISIBLE);

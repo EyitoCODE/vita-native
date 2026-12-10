@@ -257,6 +257,9 @@ public final class AndroidBuildService extends Service {
         if (target.ready()) return;
         boolean imported = target.hasData();
         if (!imported && game == null) throw new IOException("Choose the " + target.gameName + " game files.");
+        boolean folderInput = !imported && android.provider.DocumentsContract.isTreeUri(game);
+        LibraryFiles inputs = new LibraryFiles(this);
+        boolean canPrepareSelf = supportsGameLicense(this);
         if (getFilesDir().getUsableSpace() < 2L * 1024 * 1024 * 1024) {
             throw new IOException("Free up at least 2 GB of internal storage.");
         }
@@ -270,6 +273,7 @@ public final class AndroidBuildService extends Service {
         Path bin = new java.io.File(getApplicationInfo().nativeLibraryDir).toPath();
         Path gameStage = null;
         try {
+            if (folderInput) inputs.checkBuildFolder(game, target.titleId, canPrepareSelf);
             Path tools = Files.createDirectory(work.resolve("tools"));
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
             update(Stage.FIRMWARE, "Verifying the selected firmware", -1);
@@ -282,15 +286,10 @@ public final class AndroidBuildService extends Service {
             update(Stage.GAME, imported ? "Using the existing game copy" : "Copying the selected game", -1);
             checkCancelled();
             if (!imported) {
-                LibraryFiles sources = new LibraryFiles(this);
-                if (android.provider.DocumentsContract.isTreeUri(game)) {
-                    byte[] sfo = sources.folderMetadata(game);
-                    if (!target.titleId.equals(LibraryFiles.readSfoTitleId(sfo))) {
-                        throw new IOException("The selected folder is for a different title. Choose " + target.titleId + ".");
-                    }
-                    sources.copyTree(game, app0, target.dataLimit(app0), this::copiedBytes);
+                if (folderInput) {
+                    inputs.copyTree(game, app0, target.dataLimit(app0), this::copiedBytes);
                 } else {
-                    VitaDump.extract(sources.input(game), app0, target.titleId,
+                    VitaDump.extract(inputs.input(game), app0, target.titleId,
                             target.experimental() ? null : target.dataId(), target.dataLimit(app0), this::copiedBytes);
                     if (target.experimental()) {
                         Path metadata = app0.resolve("sce_sys/param.sfo");
@@ -304,12 +303,11 @@ public final class AndroidBuildService extends Service {
             }
             checkCancelled();
             if (!imported && Files.isDirectory(app0.resolve("sce_pfs"))) {
-                throw new IOException("Choose a dump with decrypted game data. This folder still uses PFS encryption.");
+                throw new IOException(getString(R.string.build_game_pfs));
             }
             update(Stage.EXECUTABLES, "Checking decrypted executables and available licenses", -1);
             checkCancelled();
-            Path eboot = app0.resolve("eboot.bin.elf");
-            if (!imported && supportsGameLicense(this)) {
+            if (!imported && canPrepareSelf) {
                 Path licenseFile = work.resolve("game-license");
                 Path sfo = app0.resolve("sce_sys/param.sfo");
                 if (license == null && Files.isRegularFile(sfo)
@@ -331,12 +329,7 @@ public final class AndroidBuildService extends Service {
                         app0, new java.io.File(target.titleId).toPath(), licenseFile);
                 Files.deleteIfExists(licenseFile);
             }
-            if (!Files.isRegularFile(eboot)) eboot = app0.resolve("eboot.bin");
-            try (var input = Files.newInputStream(eboot)) {
-                if (!java.util.Arrays.equals(input.readNBytes(4), new byte[]{0x7f, 'E', 'L', 'F'})) {
-                    throw new IOException("Choose a decrypted executable or use a toolkit that accepts your game’s local license.");
-                }
-            }
+            Path eboot = VitaExecutable.requireElf(this, app0);
             Path generation = work.resolve("generated");
             update(Stage.ANALYZE, "Preparing the game profile and discovering functions", -1);
             String expectedHash = target.expectedEbootSha256.isEmpty() ? "any" : target.expectedEbootSha256;
