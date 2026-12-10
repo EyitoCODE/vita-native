@@ -10,7 +10,7 @@ Vita Native is an experimental PS Vita game library and native build launcher fo
 
 ## Build and use the app
 
-Check [GitHub Releases](https://github.com/EyitoCODE/vita-native/releases) for signed prerelease APKs. You can also build and install a debug APK from source.
+Download the signed APK from [Vita Native 0.11](https://github.com/EyitoCODE/vita-native/releases/tag/v0.11.0). You can also build and install a debug APK from source.
 
 - **Android Studio** — Open the repository, use JDK 17 and Android SDK Platform 35, then run the `app` configuration on your device.
 - **Command line** — With JDK 17, Android SDK Platform 35, and Android build-tools installed, replace the example paths and run the commands below. Enable USB debugging on the connected device for the install. [Android Debug Bridge](https://developer.android.com/tools/adb#move)
@@ -36,7 +36,7 @@ To change your folders later, use **Settings → App → Startup → Edit setup*
 
 | Setup guide | Per-game settings |
 | --- | --- |
-| ![Vita3K, Vita3K Plus, and manual folder options](docs/screenshots/setup.png) | ![Graphics, game options, controls, display, saves, and DLC on the RP6](docs/screenshots/game-settings.png) |
+| ![Vita3K, Vita3K Plus, and manual folder options](docs/screenshots/setup.png) | ![Game settings with Export, Move, Import, and Delete build actions on the RP6](docs/screenshots/game-settings.png) |
 
 ## What you can do
 
@@ -44,12 +44,12 @@ To change your folders later, use **Settings → App → Startup → Edit setup*
 - Track each of the eight build stages and see elapsed time and compiler progress. Queue builds and optionally wait for charging or an overnight window.
 - Use profile defaults or per-game overrides for graphics and controls. Compatible builds support GPU driver selection and in-game Quick Settings.
 - Back up, export, and restore hosted saves. Import compatible title-matched ZIPs and install matching decrypted DLC where supported.
-- In source builds with the on-device builder, [export, move, import or delete a compiled build](docs/building.md#manage-compiled-builds) directly on the **Game settings** overview.
+- In builder-enabled APKs, [export, move, import or delete a compiled build](docs/building.md#manage-compiled-builds) directly on the **Game settings** overview.
 - Use **Report compatibility** from the game settings or build screen. Include the title ID, game version, device, Android version, and the stage or scene where the issue appeared.
 
 ## Tested hardware and compatibility
 
-These screenshots were captured using the [public v0.1.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.1.0) on a **Retroid Pocket 6** with Android 13, a Snapdragon 8 Gen 2, Adreno 740 graphics, 12 GB RAM, and a 1920 × 1080 display. [Retroid Pocket 6 specifications](https://www.goretroid.com/products/retroid-pocket-6-handheld)
+These screenshots were captured using signed release APKs on a **Retroid Pocket 6** with Android 13, a Snapdragon 8 Gen 2, Adreno 740 graphics, 12 GB RAM, and a 1920 × 1080 display. The per-game settings screenshot shows version 0.11. [Retroid Pocket 6 specifications](https://www.goretroid.com/products/retroid-pocket-6-handheld)
 
 ![Muramasa Rebirth gameplay in a snowy forest, with Vita Native’s FPS and frame-time overlay visible in the upper left](docs/screenshots/gameplay-fps.png)
 
