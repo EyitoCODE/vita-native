@@ -44,7 +44,7 @@ final class LibrarySettings {
     private static final int MUTED = BrandColors.SUBTLE;
     private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
 
-    private final Activity activity;
+    private final LibraryActivity activity;
     private final LibraryFiles files;
     private final SharedPreferences build;
     private final Runnable redraw;
@@ -59,7 +59,7 @@ final class LibrarySettings {
     private String message = "";
     private boolean busy;
 
-    LibrarySettings(Activity activity, Bundle saved, Runnable redraw, Runnable libraryChanged, Consumer<String> status,
+    LibrarySettings(LibraryActivity activity, Bundle saved, Runnable redraw, Runnable libraryChanged, Consumer<String> status,
                     java.util.function.Supplier<List<Game>> games) {
         this.activity = activity;
         this.redraw = redraw;
@@ -126,6 +126,7 @@ final class LibrarySettings {
 
     private void folders(LinearLayout parent, Runnable existingSettings) {
         LinearLayout panel = group(parent);
+        nativeStorageRow(panel);
         for (LibraryFiles.Kind kind : LibraryFiles.Kind.values()) {
             Uri uri = files.primary(kind);
             row(panel, "▣", kind.label, uri == null ? folderPurpose(kind) : LibraryFiles.path(uri),
@@ -203,6 +204,7 @@ final class LibrarySettings {
 
     private void space(LinearLayout parent) {
         LinearLayout panel = group(parent);
+        nativeStorageRow(panel);
         row(panel, "↓", "Link game files", "Choose a Vita PKG or extracted folder.", "›",
                 () -> new AlertDialog.Builder(activity).setTitle("Link game files")
                         .setItems(new String[]{"Choose PKG", "Choose extracted folder"}, (dialog, which) -> {
@@ -216,6 +218,12 @@ final class LibrarySettings {
                 this::storageSummary);
         row(panel, "↗", "Move a file", "Move one scanned PKG or APK between internal storage and SD.", "›",
                 this::selectMove);
+    }
+
+    private void nativeStorageRow(LinearLayout panel) {
+        VitaNativeStorage storage = new VitaNativeStorage(activity);
+        row(panel, "▣", activity.getString(R.string.native_storage_title), activity.nativeLocationLabel(storage),
+                "›", activity::openNativeStorage);
     }
 
     private void storageSummary() {

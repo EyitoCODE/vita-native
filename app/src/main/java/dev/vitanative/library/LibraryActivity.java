@@ -378,9 +378,13 @@ public final class LibraryActivity extends Activity {
         setContentView(scroll);
     }
 
-    private String nativeLocationLabel(VitaNativeStorage storage) {
+    String nativeLocationLabel(VitaNativeStorage storage) {
         Uri folder = storage.location();
         return folder == null ? getString(R.string.native_storage_internal) : LibraryFiles.path(folder);
+    }
+
+    void openNativeStorage() {
+        switchTab(Tab.STORAGE, false);
     }
 
     private void addNativeStorageControls(LinearLayout page) {
