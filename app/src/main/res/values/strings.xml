@@ -109,7 +109,6 @@
     <string name="update_installer_failed">Android could not open the update installer.</string>
     <string name="update_dev_only">Development installs use separate builds. Install updates from the development workflow.</string>
     <string name="build_files">Build files</string>
-    <string name="build_files_description">Export, move, import or delete a compiled build</string>
     <string name="build_files_ready">Local build ready</string>
     <string name="build_files_unbuilt">No complete local build</string>
     <string name="build_files_help">Export keeps the local build. Move writes and verifies a ZIP before freeing local space. Import it back before playing. ZIPs work with matching game data on this installation, including after app updates. Game data and saves stay on this device.</string>

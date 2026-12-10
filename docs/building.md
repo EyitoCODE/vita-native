@@ -80,7 +80,7 @@ A compatible game's session menu can export the current and previous logs via **
 
 ## Manage compiled builds
 
-In source builds with the on-device builder, exit gameplay and open **Game settings → Build files**.
+In source builds with the on-device builder, exit gameplay and open **Game settings**. The four actions appear under **Build files** on the overview. Select **Build files** for details and the local build status.
 
 - **Export build ZIP** copies the compiled build to a location you choose.
 - **Move build to ZIP** saves and verifies a copy at your chosen location, then removes the local compiled files. Import the ZIP before playing again.

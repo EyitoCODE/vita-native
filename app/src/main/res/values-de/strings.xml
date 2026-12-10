@@ -109,7 +109,6 @@
     <string name="update_installer_failed">Android konnte das Installationsprogramm nicht öffnen.</string>
     <string name="update_dev_only">Entwicklungsversionen verwenden separate Builds und werden über den Entwicklungsablauf aktualisiert.</string>
     <string name="build_files">Build-Dateien</string>
-    <string name="build_files_description">Kompilierten Build exportieren, verschieben, importieren oder löschen</string>
     <string name="build_files_ready">Lokaler Build bereit</string>
     <string name="build_files_unbuilt">Kein vollständiger lokaler Build</string>
     <string name="build_files_help">Beim Export bleibt der lokale Build erhalten. Beim Verschieben wird eine ZIP-Datei geschrieben und geprüft, bevor der lokale Speicher freigegeben wird. Importiere sie vor dem Spielen. ZIP-Dateien funktionieren mit den passenden Spieldaten in dieser Installation auch nach App-Updates. Spieldaten und Spielstände bleiben auf diesem Gerät.</string>

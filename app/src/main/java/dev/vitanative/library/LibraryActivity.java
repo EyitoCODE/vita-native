@@ -225,7 +225,10 @@ public final class LibraryActivity extends Activity {
         super.onResume();
         if (setupStep != null) return;
         appUpdates.onResume();
-        if (editingGame != null && !canOpenGameSettings(editingGame)) showPage(false);
+        if (editingGame != null && (!canOpenGameSettings(editingGame)
+                || hostedBuildFor(editingGame).canBuild() && (gameSettingsOverview || section == Section.BUILD_FILES))) {
+            showPage(false);
+        }
         else if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
                 && librarySettings.showingPlaytime()) showPage(false);
         else refreshPage();
@@ -755,6 +758,7 @@ public final class LibraryActivity extends Activity {
         android.content.res.Configuration layoutSize = getResources().getConfiguration();
         boolean wide = layoutSize.screenWidthDp >= 520 && layoutSize.screenWidthDp > layoutSize.screenHeightDp;
         boolean spacious = layoutSize.screenWidthDp >= 650 && layoutSize.screenHeightDp >= 360;
+        boolean canBuild = hostedBuildFor(game).canBuild();
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         page.addView(layout, new LinearLayout.LayoutParams(-1, -2));
@@ -779,7 +783,8 @@ public final class LibraryActivity extends Activity {
         heading(gameCard, game.name(), spacious ? 22 : 20, TEXT).setAccessibilityHeading(true);
         heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()), spacious ? 14 : 13, SUBTLE);
         heading(gameCard, gameStatus(game), spacious ? 14 : 13, SUBTLE);
-        action(gameCard, getString(R.string.play), true, () -> play(game)).setEnabled(installed(game));
+        action(gameCard, canBuild ? primaryLabel(game) : getString(R.string.play), true,
+                () -> primaryGameAction(game)).setEnabled(installed(game) || canBuild);
 
         LinearLayout areas = new LinearLayout(this);
         areas.setOrientation(LinearLayout.VERTICAL);
@@ -791,9 +796,6 @@ public final class LibraryActivity extends Activity {
         sections.put(Section.SCREENS, "Screen, picture fit and HUD");
         sections.put(Section.SAVES, "Back up, restore and transfer saves");
         if (hostedSetup(game) != null) sections.put(Section.DLC, "Manage installed add-ons");
-        if (hostedBuildFor(game).canBuild()) {
-            sections.put(Section.BUILD_FILES, getString(R.string.build_files_description));
-        }
         var destinations = new java.util.ArrayList<>(sections.keySet());
         int columns = wide ? 2 : 1;
         int count = destinations.size();
@@ -805,24 +807,9 @@ public final class LibraryActivity extends Activity {
                 Section destination = destinations.get(i);
                 Button tile = button(gameSectionLabel(destination), false);
                 describeOption(tile, gameSectionLabel(destination), sections.get(destination));
-                tile.setMinHeight(dp(spacious ? 72 : 56));
+                tile.setMinHeight(dp(spacious ? (canBuild ? 64 : 72) : 56));
                 tile.setPadding(dp(12), dp(7), dp(12), dp(7));
-                tile.setOnClickListener(view -> {
-                    gameSettingsOverview = false;
-                    section = destination;
-                    settingsPage = 0;
-                    boolean controller = !view.isInTouchMode();
-                    showPage(false);
-                    String focus = switch (destination) {
-                        case SAVES -> "action.Back up saves";
-                        case DLC -> "action.Import DLC";
-                        case BUILD_FILES -> "action." + getString(hostedBuildFor(game).ready()
-                                ? R.string.build_files_export : R.string.build_files_import);
-                        default -> "settings-page-" + settingsPage;
-                    };
-                    View tab = getWindow().getDecorView().findViewWithTag(focus);
-                    if (controller && tab != null) tab.requestFocusFromTouch();
-                });
+                tile.setOnClickListener(view -> openGameSection(destination, !view.isInTouchMode()));
                 if (destination == section) sectionButton = tile;
                 LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -2, 1);
                 if (i > first) slot.setMarginStart(dp(8));
@@ -830,8 +817,37 @@ public final class LibraryActivity extends Activity {
                 row.addView(tile, slot);
             }
         }
+        if (canBuild) {
+            String label = getString(R.string.build_files);
+            Button details = button(label, false);
+            details.setTag("action." + label);
+            details.setOnClickListener(view -> openGameSection(Section.BUILD_FILES, !view.isInTouchMode()));
+            details.setMinHeight(dp(40));
+            areas.addView(details, new LinearLayout.LayoutParams(-1, -2));
+            int actionColumns = spacious ? 4 : layoutSize.screenWidthDp >= 360 ? 2 : 1;
+            buildFileActions(areas, game, actionColumns);
+        }
         action(areas, getString(R.string.report_compatibility), false,
                 () -> CompatibilityReport.open(this, game.titleId(), game.name(), game.version()));
+    }
+
+    private void openGameSection(Section destination, boolean controller) {
+        gameSettingsOverview = false;
+        section = destination;
+        settingsPage = 0;
+        showPage(false);
+        if (!controller) return;
+        String focus = switch (destination) {
+            case SAVES -> "action.Back up saves";
+            case DLC -> "action.Import DLC";
+            case BUILD_FILES -> "action." + getString(R.string.build_files_export);
+            default -> "settings-page-0";
+        };
+        View target = getWindow().getDecorView().findViewWithTag(focus);
+        if (destination == Section.BUILD_FILES && target != null && !target.isEnabled()) {
+            target = getWindow().getDecorView().findViewWithTag("action." + getString(R.string.build_files_import));
+        }
+        if (target != null && target.isEnabled()) target.requestFocusFromTouch();
     }
 
     private String gameSectionLabel(Section entry) {
@@ -1140,23 +1156,46 @@ public final class LibraryActivity extends Activity {
 
     private void showBuildFiles(LinearLayout page, Game game) {
         HostedBuild build = hostedBuildFor(game);
-        boolean ready = build.ready();
-        heading(page, getString(ready ? R.string.build_files_ready : R.string.build_files_unbuilt), 18, TEXT);
+        heading(page, getString(build.ready() ? R.string.build_files_ready : R.string.build_files_unbuilt), 18, TEXT);
         heading(page, getString(R.string.build_files_help), 14, SUBTLE);
         if (!build.hasData()) heading(page, getString(R.string.build_files_need_data), 14, SUBTLE);
-        action(page, getString(R.string.build_files_export), ready, () -> openBuildPicker(game, EXPORT_BUILD))
-                .setEnabled(ready && !saving);
-        action(page, getString(R.string.build_files_move), false, () -> openBuildPicker(game, MOVE_BUILD))
-                .setEnabled(ready && !saving);
-        action(page, getString(R.string.build_files_import), !ready, () -> openBuildPicker(game, IMPORT_BUILD))
-                .setEnabled(!ready && build.hasData() && !saving);
-        action(page, getString(R.string.build_files_delete), false, () -> new AlertDialog.Builder(this)
+        buildFileActions(page, game, 1);
+    }
+
+    private void buildFileActions(LinearLayout parent, Game game, int columns) {
+        HostedBuild build = hostedBuildFor(game);
+        boolean ready = build.ready();
+        boolean idle = !saving;
+        Button export = actionButton(getString(R.string.build_files_export), false, () -> openBuildPicker(game, EXPORT_BUILD));
+        Button move = actionButton(getString(R.string.build_files_move), false, () -> openBuildPicker(game, MOVE_BUILD));
+        Button restore = actionButton(getString(R.string.build_files_import), false, () -> openBuildPicker(game, IMPORT_BUILD));
+        Button delete = actionButton(getString(R.string.build_files_delete), false, () -> new AlertDialog.Builder(this)
                 .setTitle(R.string.build_files_delete)
                 .setMessage(R.string.build_files_delete_message)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.build_files_delete,
                         (dialog, which) -> runBuildOperation(game, HostedBuildStorage.Action.DELETE, null))
-                .show()).setEnabled(ready && !saving);
+                .show());
+        export.setEnabled(ready && idle);
+        move.setEnabled(ready && idle);
+        restore.setEnabled(!ready && idle && build.hasData());
+        delete.setEnabled(ready && idle);
+        Button[] actions = {export, move, restore, delete};
+        for (int first = 0; first < actions.length; first += columns) {
+            LinearLayout row = new LinearLayout(this);
+            row.setBaselineAligned(false);
+            parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            for (int i = first; i < first + columns; i++) {
+                Button button = actions[i];
+                button.setMinHeight(dp(48));
+                button.setPadding(dp(8), dp(4), dp(8), dp(4));
+                if (!button.isEnabled()) button.setTextColor(SUBTLE);
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -1, 1);
+                slot.topMargin = dp(6);
+                if (i > first) slot.setMarginStart(dp(6));
+                row.addView(button, slot);
+            }
+        }
     }
 
     private void openBuildPicker(Game game, int request) {
@@ -2237,13 +2276,18 @@ public final class LibraryActivity extends Activity {
     }
 
     private Button action(LinearLayout parent, String label, boolean primary, Runnable handler) {
-        Button button = button(label, primary);
-        button.setTag("action." + label);
-        button.setOnClickListener(view -> handler.run());
+        Button button = actionButton(label, primary, handler);
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(
                 parent.getOrientation() == LinearLayout.VERTICAL ? -1 : -2, dp(54));
         position.setMargins(0, dp(6), dp(8), 0);
         parent.addView(button, position);
+        return button;
+    }
+
+    private Button actionButton(String label, boolean primary, Runnable handler) {
+        Button button = button(label, primary);
+        button.setTag("action." + label);
+        button.setOnClickListener(view -> handler.run());
         return button;
     }
 

@@ -44,7 +44,7 @@ To change your folders later, use **Settings → App → Startup → Edit setup*
 - Track each of the eight build stages and see elapsed time and compiler progress. Queue builds and optionally wait for charging or an overnight window.
 - Use profile defaults or per-game overrides for graphics and controls. Compatible builds support GPU driver selection and in-game Quick Settings.
 - Back up, export, and restore hosted saves. Import compatible title-matched ZIPs and install matching decrypted DLC where supported.
-- In source builds with the on-device builder, use **Game settings → Build files** to [export, move, import or delete a compiled build](docs/building.md#manage-compiled-builds).
+- In source builds with the on-device builder, [export, move, import or delete a compiled build](docs/building.md#manage-compiled-builds) directly on the **Game settings** overview.
 - Use **Report compatibility** from the game settings or build screen. Include the title ID, game version, device, Android version, and the stage or scene where the issue appeared.
 
 ## Tested hardware and compatibility
