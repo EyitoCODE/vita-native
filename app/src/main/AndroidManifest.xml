@@ -1,9 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="16"
+    android:versionCode="17"
     android:versionName="0.1.0">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="34" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <queries>
         <package android:name="local.nativ.pcse00240" />
         <intent>
@@ -11,10 +13,13 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-    <application android:allowBackup="false" android:label="Vita Native" android:localeConfig="@xml/locales"
+    <application android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:label="Vita Native" android:localeConfig="@xml/locales"
         android:icon="@mipmap/vita_native"
         android:enableOnBackInvokedCallback="false"
         android:theme="@style/VitaNative">
+        <provider android:name=".UpdateApkProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".LibraryActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

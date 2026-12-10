@@ -82,4 +82,27 @@
     <string name="build_title">%1$s erstellen</string>
     <string name="build_decrypted_input">Wähle die passende entschlüsselte ZIP-Datei für %1$s oder den entpackten Vita3K-Spielordner aus.</string>
     <string name="build_elapsed">Vergangen %1$s · Aktueller Schritt %2$s</string>
+    <string name="support_on_ko_fi">Vita Native auf Ko-fi unterstützen</string>
+    <string name="updates">Updates</string>
+    <string name="update_installed">Installierte Version %1$s</string>
+    <string name="update_automatic">Automatisch nach Updates suchen</string>
+    <string name="update_on">Ein</string>
+    <string name="update_off">Aus</string>
+    <string name="update_check_now">Jetzt prüfen</string>
+    <string name="update_checking">GitHub Releases wird geprüft…</string>
+    <string name="update_check_failed">GitHub Releases konnte nicht geprüft werden. Versuche es später erneut.</string>
+    <string name="update_current">Keine neuere kompatible Version gefunden.</string>
+    <string name="update_available">Vita Native-Update verfügbar</string>
+    <string name="update_comparison">Installiert %1$s · Verfügbar %2$s</string>
+    <string name="update_no_notes">Für diese Version gibt es keine Versionshinweise.</string>
+    <string name="update_download">Herunterladen und installieren</string>
+    <string name="update_downloading">Update wird heruntergeladen…</string>
+    <string name="update_download_wait">Die APK wird geprüft, bevor Android das Installationsprogramm öffnet.</string>
+    <string name="update_download_failed">Das Update konnte nicht heruntergeladen oder geprüft werden.</string>
+    <string name="update_install_download">Heruntergeladenes Update installieren</string>
+    <string name="update_permission_title">Installation durch Vita Native erlauben</string>
+    <string name="update_permission_message">Aktiviere „Dieser Quelle vertrauen“ in den Android-Einstellungen. Kehre dann zurück und wähle „Heruntergeladenes Update installieren“.</string>
+    <string name="update_open_settings">Android-Einstellungen öffnen</string>
+    <string name="update_installer_failed">Android konnte das Installationsprogramm nicht öffnen.</string>
+    <string name="update_dev_only">Entwicklungsversionen verwenden separate Builds und werden über den Entwicklungsablauf aktualisiert.</string>
 </resources>

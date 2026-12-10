@@ -23,5 +23,5 @@ apksigner sign --ks "$VITA_NATIVE_RELEASE_KEYSTORE" \
 apksigner verify --verbose --print-certs build/vita-native-release.apk
 ```
 
-6. Test that signed artifact on a clean install and, where supported, an update. Run setup, build from user-provided inputs, launch, and save and reload. Test a representative retail game outside the previously tested US titles before making regional compatibility claims.
-7. Draft the GitHub prerelease against the tested commit. Attach the signed APK, its SHA-256 checksum, and applicable notices or source links. Publish after the owner signs off on the license, the artifact, and repository visibility.
+6. Test the signed APK on a clean install and over the previous release with `adb install -r`. Before updating, record a linked Vita3K folder, a non-default per-game preference, and a built game with a known save. After updating, verify the same folder opens, the preference survives, the existing game launches, and the save reloads. Export a ZIP before and after when comparing save contents. Test a representative retail game outside the previously tested US titles before making regional compatibility claims.
+7. Draft the GitHub prerelease against the tested commit. Use a tag such as `v0.1.0` and the matching signed attachment `vita-native-0.1.0.apk`. Attach its SHA-256 checksum and applicable notice or source files. The in-app checker reads published releases, including experimental prereleases, and requires the GitHub APK asset digest. Publish after the owner signs off on the license, artifact, and repository visibility.

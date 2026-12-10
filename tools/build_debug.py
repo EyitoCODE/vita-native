@@ -67,8 +67,11 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         ET.register_namespace("android", ANDROID_NS)
         manifest = ET.parse(APP / "AndroidManifest.xml")
         manifest.getroot().set("package", application_id)
+        authority = f"{{{ANDROID_NS}}}authorities"
+        for provider in manifest.findall("./application/provider"):
+            provider.set(authority, provider.attrib[authority].replace("${applicationId}", application_id))
         sources = sorted((APP / "java").rglob("*.java"))
-        assets = APP / "assets"
+        assets = tmp / "app-assets"
         native = None
         # The plain launcher uses only app resources. Hosted builds add generated activities and native assets.
         if muramasa or profile:
@@ -82,10 +85,12 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
             hosted_sources, schema = hosted_android.stage_java(exporter, sdl, tmp, split=split is not None,
                                                               title=title, module=module)
             sources.extend(hosted_sources)
-            shutil.copytree(APP / "assets", assets, dirs_exist_ok=True)
             shutil.copyfile(schema, assets / "nativ/runtime-options.json")
             hosted_android.add_activities(manifest.getroot(), features, title=title, label=label,
                                           builder=builder is not None, debuggable=not release_unsigned)
+        # Host-side Python tests can leave bytecode containing local source paths.
+        shutil.copytree(APP / "assets", assets, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
         # Test installs isolate Android app data while retaining the compiled Java class names.
         if application_id != PRODUCTION_ID:
             ns = f"{{{ANDROID_NS}}}"

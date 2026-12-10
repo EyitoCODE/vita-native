@@ -30,6 +30,8 @@ That build includes the library, setup, and support for compatible standalone po
 
 Vita Native follows Android's language settings by default. Setup, the library, and the build screen have English and German text, with English fallback where a translation is unavailable. Game language and in-game menu language have separate overrides.
 
+Open **Settings → About → Updates** to check GitHub Releases and read the notes for a newer version. Automatic checks are off by default. When enabled, Vita Native checks at most once a day when the library comes to the foreground. Downloading requires a separate choice, and Android asks for approval before installing. Install updates over your existing copy to keep its data. To keep a copy outside the app, use **Game settings → Saves → Back up saves → Export ZIP**.
+
 To change your folders later, use **Settings → App → Startup → Edit setup**. **Restart setup guide** returns to the initial choices.
 
 | Setup guide | Per-game settings |

@@ -82,4 +82,27 @@
     <string name="build_title">Build %1$s</string>
     <string name="build_decrypted_input">Choose the matching decrypted %1$s ZIP or extracted Vita3K game folder.</string>
     <string name="build_elapsed">Elapsed %1$s · Current step %2$s</string>
+    <string name="support_on_ko_fi">Support Vita Native on Ko-fi</string>
+    <string name="updates">Updates</string>
+    <string name="update_installed">Installed version %1$s</string>
+    <string name="update_automatic">Check automatically</string>
+    <string name="update_on">On</string>
+    <string name="update_off">Off</string>
+    <string name="update_check_now">Check now</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_check_failed">Could not check GitHub Releases. Try again later.</string>
+    <string name="update_current">No newer compatible release found.</string>
+    <string name="update_available">Vita Native update available</string>
+    <string name="update_comparison">Installed %1$s · Available %2$s</string>
+    <string name="update_no_notes">This release has no notes.</string>
+    <string name="update_download">Download and install</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_download_wait">The APK will be verified before Android opens the installer.</string>
+    <string name="update_download_failed">Could not download or verify this update.</string>
+    <string name="update_install_download">Install downloaded update</string>
+    <string name="update_permission_title">Allow Vita Native to open the Android installer</string>
+    <string name="update_permission_message">Enable “Allow from this source” in Android settings. Then return here and choose Install downloaded update.</string>
+    <string name="update_open_settings">Open Android settings</string>
+    <string name="update_installer_failed">Android could not open the update installer.</string>
+    <string name="update_dev_only">Development installs use separate builds. Install updates from the development workflow.</string>
 </resources>

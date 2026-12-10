@@ -102,6 +102,7 @@ public final class LibraryActivity extends Activity {
     private SharedPreferences preferences;
     private LibrarySettings librarySettings;
     private RuntimeSettings runtimeSettings;
+    private AppUpdates appUpdates;
     private final java.util.Map<Game, HostedBuild> hostedBuilds = new java.util.HashMap<>();
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
@@ -134,6 +135,9 @@ public final class LibraryActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         runtimeSettings = new RuntimeSettings(this);
+        appUpdates = new AppUpdates(this, () -> {
+            if (active == Tab.SETTINGS && section == Section.ABOUT && settingsPage == 3) refreshSettings(false);
+        });
         profiles = new UserProfiles(this);
         preferences = profiles.settings();
         RuntimeSettings.migrate(preferences);
@@ -215,11 +219,17 @@ public final class LibraryActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (setupStep != null) return;
+        appUpdates.onResume();
         if (editingGame != null && !installed(editingGame)) showPage(false);
         else if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
                 && librarySettings.showingPlaytime()) showPage(false);
         else refreshPage();
         refreshLibrary();
+    }
+
+    @Override protected void onPause() {
+        appUpdates.onPause();
+        super.onPause();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -403,6 +413,7 @@ public final class LibraryActivity extends Activity {
         if (saving) return;
         new LibraryFiles(this).finishSetup();
         setupStep = null;
+        appUpdates.onResume();
         active = Tab.LIBRARY;
         showPage(true);
         refreshLibrary();
@@ -1134,7 +1145,7 @@ public final class LibraryActivity extends Activity {
             case APP -> new String[]{"Startup", "Android"};
             case HELP -> new String[]{"Guides", "Support", "Language"};
             case DEVELOPER -> new String[]{"Diagnostics", "Runtime"};
-            case ABOUT -> new String[]{"Overview", "Credits", "Future updates"};
+            case ABOUT -> new String[]{"Overview", "Credits", "Future updates", getString(R.string.updates)};
             default -> throw new IllegalStateException();
         };
         String[] groups = java.util.Arrays.copyOf(sections, sections.length + 1);
@@ -1374,13 +1385,30 @@ public final class LibraryActivity extends Activity {
                     heading(page, "Vita Native " + version(), 23, TEXT);
                     heading(page, "Your Vita game library and native Android build settings.", 15, SUBTLE);
                     action(page, "GitHub project", false, () -> openWeb(PROJECT));
+                    action(page, getString(R.string.support_on_ko_fi), false,
+                            () -> openWeb("https://ko-fi.com/emmaxepie"));
                 } else if (settingsPage == 1) {
                     action(page, "Project Nativ", false, () -> openWeb("https://github.com/TheLostPantheon/nativ"));
                     action(page, "nativ-SP", false, () -> openWeb("https://github.com/Luufen/nativ-SP"));
                     action(page, "Peanuts Native", false, () -> openWeb("https://github.com/igawa6/peanuts-native"));
                     action(page, "Vita3K", false, () -> openWeb("https://github.com/Vita3K/Vita3K"));
-                } else {
+                } else if (settingsPage == 2) {
                     action(page, "Feature roadmap", false, () -> openWeb(PROJECT + "/blob/main/TODO.md"));
+                } else {
+                    heading(page, getString(R.string.update_installed, version()), 18, TEXT);
+                    if (!appUpdates.supported()) {
+                        heading(page, getString(R.string.update_dev_only), 15, SUBTLE);
+                        break;
+                    }
+                    settingRow(page, getString(R.string.update_automatic), appUpdates.automatic()
+                                    ? getString(R.string.update_on) : getString(R.string.update_off), () -> {
+                                appUpdates.setAutomatic(!appUpdates.automatic());
+                                refreshSettings(false);
+                            });
+                    action(page, getString(R.string.update_check_now), false, appUpdates::checkNow);
+                    if (appUpdates.hasDownload()) {
+                        action(page, getString(R.string.update_install_download), false, appUpdates::installDownload);
+                    }
                 }
             }
         }
