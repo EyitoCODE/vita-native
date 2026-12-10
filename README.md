@@ -28,6 +28,10 @@ That build includes the library, setup, and support for compatible standalone po
 2. **Choose a game.** Use **All**, **Built**, or **Unbuilt** to find it. Select **Play** for a ready native build. In a builder-enabled APK, choose **Build**, select the matching decrypted game folder or ZIP and a [prepared firmware ZIP](docs/building.md#prepare-firmware-for-the-public-apk), then select **Build on this device**.
 3. **Manage settings and saves.** Open **Game settings** for graphics, game options, controls, display, saves, and DLC where supported. In a compatible native build, press Android Back or swipe in from the left edge for the game sidebar and **Quick settings**.
 
+**Already have decrypted firmware?** If your Vita3K or Vita3K Plus storage already contains the four supported decrypted files, select `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`, and `libgpu_es4.suprx.elf` together and compress them into `vita-firmware.zip`. Put the files directly at the root of the ZIP. In Vita Native, tap **Choose firmware ZIP**. You can reuse the ZIP for future builds.
+
+If you only have `.suprx` files or `PSVUPDAT.PUP`, follow the [firmware preparation guide](docs/building.md#prepare-firmware-for-the-public-apk). Renaming a file to `.elf` leaves its contents unchanged.
+
 Vita Native follows Android's language settings by default. Setup, the library, and the build screen have English and German text, with English fallback where a translation is unavailable. Game language and in-game menu language have separate overrides.
 
 Open **Settings → About → Updates** to check GitHub Releases and read the notes for a newer version. Automatic checks are off by default. When enabled, Vita Native checks at most once a day when the library comes to the foreground. Downloading requires a separate choice, and Android asks for approval before installing. Install updates over your existing copy to keep its data. To keep a copy outside the app, use **Game settings → Saves → Back up saves → Export ZIP**.
