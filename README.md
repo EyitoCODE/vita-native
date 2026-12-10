@@ -25,7 +25,7 @@ That build includes the library, setup, and support for compatible standalone po
 ## Set up and play
 
 1. **Link your folders.** On first launch, choose **Vita3K**, **Vita3K Plus**, or **Set up folders manually**. For Vita3K, select its storage folder or `ux0` from Android's folder picker. Setup can discover games and DLC and copy linked saves into empty save locations. If Android hides the emulator's folder, select its storage location in shared storage or on an SD card.
-2. **Choose a game.** Use **All**, **Built**, or **Unbuilt** to find it. Select **Play** for a ready native build. In a builder-enabled APK, choose **Build**, select the matching decrypted game folder or ZIP and the firmware listed on screen, then select **Build on this device**.
+2. **Choose a game.** Use **All**, **Built**, or **Unbuilt** to find it. Select **Play** for a ready native build. In a builder-enabled APK, choose **Build**, select the matching decrypted game folder or ZIP and a [prepared firmware ZIP](docs/building.md#prepare-firmware-for-the-public-apk), then select **Build on this device**.
 3. **Manage settings and saves.** Open **Game settings** for graphics, game options, controls, display, saves, and DLC where supported. In a compatible native build, press Android Back or swipe in from the left edge for the game sidebar and **Quick settings**.
 
 Vita Native follows Android's language settings by default. Setup, the library, and the build screen have English and German text, with English fallback where a translation is unavailable. Game language and in-game menu language have separate overrides.
@@ -44,11 +44,16 @@ To change your folders later, use **Settings → App → Startup → Edit setup*
 - Track each of the eight build stages and see elapsed time and compiler progress. Queue builds and optionally wait for charging or an overnight window.
 - Use profile defaults or per-game overrides for graphics and controls. Compatible builds support GPU driver selection and in-game Quick Settings.
 - Back up, export, and restore hosted saves. Import compatible title-matched ZIPs and install matching decrypted DLC where supported.
+- In source builds with the on-device builder, use **Game settings → Build files** to [export, move, import or delete a compiled build](docs/building.md#manage-compiled-builds).
 - Use **Report compatibility** from the game settings or build screen. Include the title ID, game version, device, Android version, and the stage or scene where the issue appeared.
 
 ## Tested hardware and compatibility
 
-These screenshots are from the builder-enabled dev app on a **Retroid Pocket 6** with Android 13, an ARM64 Snapdragon 8 Gen 2, Adreno 740 graphics, 12 GB RAM, and a 1920 × 1080 landscape display. [Retroid Pocket 6 specifications](https://www.goretroid.com/products/retroid-pocket-6-handheld)
+These screenshots were captured using the [public v0.1.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.1.0) on a **Retroid Pocket 6** with Android 13, a Snapdragon 8 Gen 2, Adreno 740 graphics, 12 GB RAM, and a 1920 × 1080 display. [Retroid Pocket 6 specifications](https://www.goretroid.com/products/retroid-pocket-6-handheld)
+
+![Muramasa Rebirth gameplay in a snowy forest, with Vita Native’s FPS and frame-time overlay visible in the upper left](docs/screenshots/gameplay-fps.png)
+
+*Muramasa Rebirth (US) during gameplay. Open the in-game sidebar and select **Toggle FPS overlay** to show frame rate and frame times.*
 
 RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rush, and Super Meat Boy. The library recognizes regional Vita title IDs. Build success, controls, graphics, and gameplay vary by title, region, version, and device.
 

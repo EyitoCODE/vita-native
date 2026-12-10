@@ -26,6 +26,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -60,6 +61,8 @@ public final class AndroidBuildActivity extends Activity {
     private HostedBuild target;
     private Uri game;
     private Uri firmware;
+    private Uri pendingFirmware;
+    private String firmwareError = "";
     private Uri license;
     private boolean supportsPup;
     private TextView storageCheck;
@@ -67,6 +70,7 @@ public final class AndroidBuildActivity extends Activity {
     private Button gameButton;
     private Button gameFolderButton;
     private Button firmwareButton;
+    private TextView firmwareFeedback;
     private ProgressBar progressBar;
     private Button buildButton;
     private Button cancelButton;
@@ -146,10 +150,14 @@ public final class AndroidBuildActivity extends Activity {
         LinearLayout firmwareCard = card(page);
         text(firmwareCard, getString(R.string.build_setup_firmware), 16, FG, true);
         text(firmwareCard, supportsPup ? "Choose the official PS Vita 3.74 update (PSVUPDAT.PUP) or a decrypted firmware ZIP."
-                : "Include decrypted libc.suprx.elf, libfios2.suprx.elf, libgxm_es4.suprx.elf, and libgpu_es4.suprx.elf.",
+                : getString(R.string.build_firmware_zip_help),
                 13, MUTED, false).setPadding(0, dp(4), 0, dp(10));
         firmwareButton = button(firmwareCard, firmwareAction(), false, () -> pick(FIRMWARE));
-        Button downloadFirmware = button(firmwareCard, getString(R.string.build_download_firmware), false, this::openFirmwarePage);
+        firmwareFeedback = text(firmwareCard, "", 13, WARN, false);
+        firmwareFeedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        Button downloadFirmware = button(firmwareCard,
+                getString(supportsPup ? R.string.build_download_firmware : R.string.build_firmware_guide),
+                false, this::openFirmwarePage);
         ((LinearLayout.LayoutParams) downloadFirmware.getLayoutParams()).topMargin = dp(8);
 
         buildCard = card(page);
@@ -192,6 +200,7 @@ public final class AndroidBuildActivity extends Activity {
                 () -> CompatibilityReport.open(this, target.titleId, target.gameName, target.gameVersion));
         reportButton.setVisibility(View.GONE);
 
+        if (firmware != null && !supportsPup) selectFirmware(firmware);
         renderState();
     }
 
@@ -210,7 +219,7 @@ public final class AndroidBuildActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("title_id", target.titleId);
         state.putParcelable("game", game);
-        state.putParcelable("firmware", firmware);
+        state.putParcelable("firmware", pendingFirmware == null ? firmware : pendingFirmware);
         state.putParcelable("license", license);
         super.onSaveInstanceState(state);
     }
@@ -242,27 +251,63 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private void openFirmwarePage() {
+        if (!supportsPup) {
+            openFirmwareLink("https://github.com/EyitoCODE/vita-native/blob/main/docs/building.md#prepare-firmware-for-the-public-apk");
+            return;
+        }
         String url = FirmwareLinks.officialPage(getResources().getConfiguration().getLocales().get(0));
-        String message = "Open PlayStation Support to download the official PS Vita system software. "
-                + (supportsPup ? "Select the downloaded PSVUPDAT.PUP in Vita Native."
-                : "Prepare the decrypted firmware ZIP from that download, then select it in Vita Native.");
         new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.build_download_firmware))
-                .setMessage(message)
+                .setMessage("Download the official PS Vita system software, then select PSVUPDAT.PUP in Vita Native.")
                 .setNegativeButton(getString(R.string.cancel), null)
-                .setPositiveButton("Open PlayStation Support", (dialog, which) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                .addCategory(Intent.CATEGORY_BROWSABLE));
-                    } catch (ActivityNotFoundException | SecurityException unavailable) {
-                        new AlertDialog.Builder(this).setTitle("Browser unavailable").setMessage(url)
-                                .setPositiveButton("Copy link", (copy, choice) ->
-                                        getSystemService(android.content.ClipboardManager.class)
-                                                .setPrimaryClip(ClipData.newPlainText("PlayStation firmware", url)))
-                                .setNegativeButton("Close", null).show();
-                    }
-                })
+                .setPositiveButton("Open PlayStation Support", (dialog, which) -> openFirmwareLink(url))
                 .show();
+    }
+
+    private void openFirmwareLink(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            new AlertDialog.Builder(this).setTitle("Browser unavailable").setMessage(url)
+                    .setPositiveButton("Copy link", (copy, choice) ->
+                            getSystemService(android.content.ClipboardManager.class)
+                                    .setPrimaryClip(ClipData.newPlainText("Firmware preparation", url)))
+                    .setNegativeButton("Close", null).show();
+        }
+    }
+
+    private void selectFirmware(Uri candidate) {
+        if (supportsPup) {
+            firmware = candidate;
+            return;
+        }
+        firmware = null;
+        firmwareError = "";
+        pendingFirmware = candidate;
+        new Thread(() -> {
+            String reason;
+            try (var source = getContentResolver().openInputStream(candidate)) {
+                if (source == null) throw new IOException("Android could not open the firmware ZIP.");
+                try (var input = new BufferedInputStream(source)) {
+                    if (FirmwareArchive.isPup(input)) throw new IOException(FirmwareArchive.PUP_MESSAGE);
+                    FirmwareArchive.readZip(input);
+                }
+                reason = "";
+            } catch (java.util.zip.ZipException error) {
+                reason = "The firmware archive could not be read. Recreate the ZIP and try again.";
+            } catch (IOException | SecurityException error) {
+                reason = error instanceof IOException && error.getMessage() != null
+                        ? error.getMessage() : "Android could not open the firmware ZIP.";
+            }
+            String result = reason;
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing() || pendingFirmware != candidate) return;
+                pendingFirmware = null;
+                firmwareError = result;
+                if (result.isEmpty()) firmware = candidate;
+                renderState();
+            });
+        }, "vita-firmware-check").start();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -279,7 +324,7 @@ public final class AndroidBuildActivity extends Activity {
             android.util.Log.w("VitaNativeBuild", "Build input provider offers temporary access", temporaryGrant);
         }
         if (request == GAME || request == GAME_FOLDER) game = data.getData();
-        else if (request == FIRMWARE) firmware = data.getData();
+        else if (request == FIRMWARE) selectFirmware(data.getData());
         else if (request == GAME_LICENSE) license = data.getData();
         startError = "";
         renderState();
@@ -436,6 +481,9 @@ public final class AndroidBuildActivity extends Activity {
         gameButton.setText(hasData ? getString(R.string.build_game_ready) : game == null || folderSelected ? getString(R.string.build_game_zip) : getString(R.string.build_game_zip_selected));
         gameFolderButton.setText(folderSelected ? getString(R.string.build_game_folder_selected) : getString(R.string.build_game_folder));
         firmwareButton.setText(firmware == null ? firmwareAction() : getString(R.string.build_firmware_selected));
+        String feedback = pendingFirmware == null ? firmwareError : getString(R.string.build_firmware_checking);
+        if (!feedback.contentEquals(firmwareFeedback.getText())) firmwareFeedback.setText(feedback);
+        firmwareFeedback.setVisibility(feedback.isEmpty() ? View.GONE : View.VISIBLE);
         Button licenseButton = getWindow().getDecorView().findViewWithTag("game-license");
         if (licenseButton != null) {
             licenseButton.setText(license == null ? getString(R.string.build_game_license) : getString(R.string.build_license_selected));

@@ -1,0 +1,106 @@
+package dev.vitanative.library;
+
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.zip.ZipInputStream;
+
+/** Uses the same bounded ZIP and digest checks in the picker and the build service. */
+final class FirmwareArchive {
+    private static final int MAX_MODULE_BYTES = 2 * 1024 * 1024;
+    private static final Map<String, String> SUPPORTED = Map.of(
+            "libc.suprx.elf", "3689dad1a200c53abb5b946dd5007768dfdf20555a05660ce7050553168f1058",
+            "libfios2.suprx.elf", "a469bbf1999a647de28dd155cfbfd29b5b0dbbee9992e971ee83f4d5b3f67f7c",
+            "libgxm_es4.suprx.elf", "2af77400b18f6b2b29989ad52c9503ef1542cf1e19c977ed2c852faafeabd293",
+            "libgpu_es4.suprx.elf", "30ca3f547edfa5e26eb9600c2645fbb922497b1fd48803106554bd74cac11843");
+    private static final Map<String, String> OFFICIAL_374 = Map.of(
+            "libc.suprx.elf", "55bf89362b8af0b806a43cdfe96b13c6a58fb435eae79e3c2b901700a3413347",
+            "libfios2.suprx.elf", "1017ebcbb7b5121dec41f7ce0fbd05c1bd198a38bbbe2cce2ca81313a1a14452");
+    static final String PUP_MESSAGE = "Sony’s firmware download is a PUP. Zipping it leaves it encrypted. "
+            + "Use Firmware preparation guide to create the ZIP from the four decrypted ELF modules.";
+
+    static boolean isPup(BufferedInputStream input) throws IOException {
+        input.mark(5);
+        boolean pup = "SCEUF".equals(new String(input.readNBytes(5), StandardCharsets.US_ASCII));
+        input.reset();
+        return pup;
+    }
+
+    static FirmwareArchive readZip(InputStream input) throws IOException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        try (var zip = new ZipInputStream(input)) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                String name = entry.getName();
+                if (name.toLowerCase(Locale.ROOT).endsWith(".pup")) throw new IOException(PUP_MESSAGE);
+                if (entry.isDirectory() || !SUPPORTED.containsKey(name)) {
+                    throw new IOException("Put only the four decrypted .suprx.elf files directly in the ZIP. "
+                            + "Select the files themselves when making the ZIP.");
+                }
+                if (files.containsKey(name)) throw new IOException("The firmware ZIP has a duplicate module.");
+                byte[] bytes = zip.readNBytes(MAX_MODULE_BYTES + 1);
+                if (bytes.length > MAX_MODULE_BYTES) throw unsupported(name);
+                files.put(name, bytes);
+            }
+        }
+        validate(files);
+        return new FirmwareArchive(files);
+    }
+
+    static void validateExtracted(Path folder) throws IOException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        for (String name : SUPPORTED.keySet()) {
+            Path path = folder.resolve(name);
+            if (!Files.isRegularFile(path)) continue;
+            try (InputStream input = Files.newInputStream(path)) {
+                files.put(name, input.readNBytes(MAX_MODULE_BYTES + 1));
+            }
+        }
+        validate(files);
+    }
+
+    private static void validate(Map<String, byte[]> files) throws IOException {
+        int officialModules = 0;
+        for (var module : SUPPORTED.entrySet()) {
+            String name = module.getKey();
+            byte[] bytes = files.get(name);
+            if (bytes == null) throw new IOException("Missing " + name + " at the root of the firmware ZIP.");
+            if (bytes.length > MAX_MODULE_BYTES) throw unsupported(name);
+            String hash = sha256(bytes);
+            if (hash.equals(OFFICIAL_374.get(name))) officialModules++;
+            else if (!module.getValue().equals(hash)) throw unsupported(name);
+        }
+        if (officialModules == 1) throw new IOException("Use libc and libfios2 from the same firmware source.");
+    }
+
+    private static IOException unsupported(String name) {
+        return new IOException("Unsupported firmware module " + name + ". Use the decrypted modules from firmware 3.74.");
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return String.format(Locale.ROOT, "%064x", new BigInteger(1, MessageDigest.getInstance("SHA-256").digest(bytes)));
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException(error);
+        }
+    }
+
+    private final Map<String, byte[]> modules;
+
+    private FirmwareArchive(Map<String, byte[]> modules) { this.modules = modules; }
+
+    void extractTo(Path folder) throws IOException {
+        for (var file : modules.entrySet()) {
+            Files.write(folder.resolve(file.getKey()), file.getValue(), StandardOpenOption.CREATE_NEW);
+        }
+    }
+}

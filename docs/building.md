@@ -2,6 +2,27 @@
 
 This guide covers local builds. For the launcher, device requirements, and first-run steps, see the [README](../README.md#build-and-use-the-app). For the RP6 dev app, production signing, and public release process, see [Releasing Vita Native](releasing.md).
 
+## Prepare firmware for the public APK
+
+The public APK takes four decrypted firmware modules in one ZIP. Sony supplies an encrypted `PSVUPDAT.PUP`. Putting that file inside a ZIP leaves it encrypted.
+
+1. Download PS Vita system software **3.74** from [PlayStation Support](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) and save it as `PSVUPDAT.PUP`.
+2. On a computer with Python 3, use the `decrypt` folder from the matching [nativ-SP source revision](https://github.com/Luufen/nativ-SP/tree/93bf3631a779ec239e2b83d6b92bc3b54a9053b6/decrypt). Place `PSVUPDAT.PUP` in that folder and run the commands below from there.
+3. Copy `vita-firmware.zip` to the handheld. In the build screen, select it under **Choose firmware ZIP**.
+
+```sh
+python -m pip install pycryptodome==3.23.0
+python -m vitadecrypt.pup PSVUPDAT.PUP extracted-firmware
+```
+
+Run this as a single command to put the four modules directly at the ZIP root.
+
+```sh
+python -m zipfile -c vita-firmware.zip extracted-firmware/vs0/sys/external/libc.suprx.elf extracted-firmware/vs0/sys/external/libfios2.suprx.elf extracted-firmware/os0/us/libgxm_es4.suprx.elf extracted-firmware/os0/us/libgpu_es4.suprx.elf
+```
+
+If you already have the four supported decrypted modules, select the files themselves when creating a ZIP so they are directly at its root.
+
 ## Build on the handheld
 
 The builder-enabled APK needs a compatible shared Android runtime, local title metadata, and a tool bundle. Assemble it on a computer before building games on Android.
@@ -24,7 +45,7 @@ For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-
 ### Inputs and output
 
 - Supply a matching decrypted game ZIP or an extracted game folder, such as Vita3K's `ux0/app/<TITLE_ID>`. An experimental build uses a generated profile for the discovered title. Recompilation depends on the executable and available modules.
-- Follow the build screen's firmware instructions. A decrypted firmware ZIP includes `libc.suprx.elf`, `libfios2.suprx.elf`, `libgxm_es4.suprx.elf`, and `libgpu_es4.suprx.elf`. A private developer toolkit can optionally read the official 3.74 PUP and a matching local game license. That variant uses the `--firmware-crypto` option and the helper under `tools/android`.
+- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). A private developer toolkit can optionally read the official 3.74 PUP and a matching local game license. That variant uses the `--firmware-crypto` option and the helper under `tools/android`.
 - Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.
 - To start a queued build only while charging or overnight, use **Settings → Library → Builds**. To diagnose a failure, export the build log from the build screen.
 
@@ -56,3 +77,14 @@ python tools/legacy/migrate_standalone_save.py --backup build/muramasa-rp6-backu
 For a hosted save, exit gameplay and open **Game settings → Saves**. Use **Back up saves → Export ZIP** on the source device, then **Import saves** on the destination. Save replacement makes a local backup. Keep saves and backups outside the public repository.
 
 A compatible game's session menu can export the current and previous logs via **Export session logs**. Review any log for local paths and identifiers before posting. Raw frame captures contain game data and stay local.
+
+## Manage compiled builds
+
+In source builds with the on-device builder, exit gameplay and open **Game settings → Build files**.
+
+- **Export build ZIP** copies the compiled build to a location you choose.
+- **Move build to ZIP** saves and verifies a copy at your chosen location, then removes the local compiled files. Import the ZIP before playing again.
+- **Import build ZIP** restores a build when its matching game data is present and there is no complete local build. Build ZIPs are tied to the installation that exported them. They work across app updates. Clearing app data or uninstalling removes the key required to restore them.
+- **Delete local build** frees the space used by the compiled files after confirmation. You can rebuild the game or import an earlier ZIP.
+
+These operations preserve game data, saves, installed DLC and settings.

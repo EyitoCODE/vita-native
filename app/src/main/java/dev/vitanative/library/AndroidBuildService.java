@@ -39,17 +39,8 @@ public final class AndroidBuildService extends Service {
     private static final String CHANNEL = "game_build";
     private static final int NOTIFICATION = 40;
     private static final String[] GUEST_FILES = {"guest_module.c", "guest_module.h", "guest_module.map"};
-    private static final Map<String, String> FIRMWARE = Map.of(
-            "libc.suprx.elf", "3689dad1a200c53abb5b946dd5007768dfdf20555a05660ce7050553168f1058",
-            "libfios2.suprx.elf", "a469bbf1999a647de28dd155cfbfd29b5b0dbbee9992e971ee83f4d5b3f67f7c",
-            "libgxm_es4.suprx.elf", "2af77400b18f6b2b29989ad52c9503ef1542cf1e19c977ed2c852faafeabd293",
-            "libgpu_es4.suprx.elf", "30ca3f547edfa5e26eb9600c2645fbb922497b1fd48803106554bd74cac11843");
-    private static final Map<String, String> OFFICIAL_374 = Map.of(
-            "libc.suprx.elf", "55bf89362b8af0b806a43cdfe96b13c6a58fb435eae79e3c2b901700a3413347",
-            "libfios2.suprx.elf", "1017ebcbb7b5121dec41f7ce0fbd05c1bd198a38bbbe2cce2ca81313a1a14452");
     private static final long PUP_SIZE = 133_834_240L;
     private static final String PUP_SHA256 = "6ef6dc8da6db026f28647713e473486d770087a605c52a8d751bfca7478386cf";
-    private static final int MAX_FIRMWARE_ELF = 2 * 1024 * 1024;
 
     static volatile boolean running;
     static volatile String state = "";
@@ -257,6 +248,12 @@ public final class AndroidBuildService extends Service {
 
     // Use a work directory under the title root so staged artifacts can be moved into place on the same filesystem.
     private void build(HostedBuild target, Uri game, Uri firmware, Uri license) throws Exception {
+        try (var session = new HostedSaves(getFilesDir(), target.titleId).openSession()) {
+            buildLocked(target, game, firmware, license);
+        }
+    }
+
+    private void buildLocked(HostedBuild target, Uri game, Uri firmware, Uri license) throws Exception {
         if (!target.canBuild() || firmware == null) throw new IOException("Choose the firmware file.");
         if (target.ready()) return;
         boolean imported = target.hasData();
@@ -532,11 +529,9 @@ public final class AndroidBuildService extends Service {
             throws Exception {
         boolean pup;
         try (var input = new BufferedInputStream(open(source))) {
-            input.mark(5);
-            pup = "SCEUF".equals(new String(input.readNBytes(5), StandardCharsets.US_ASCII));
-            input.reset();
+            pup = FirmwareArchive.isPup(input);
             if (pup) {
-                if (!supportsPup(this)) throw new IOException("This build toolkit requires a decrypted firmware ZIP.");
+                if (!supportsPup(this)) throw new IOException(FirmwareArchive.PUP_MESSAGE);
                 Path pupFile = work.resolve("PSVUPDAT.PUP");
                 Path extracted = work.resolve("unpacked-firmware");
                 copyVerifiedPup(input, pupFile);
@@ -547,11 +542,13 @@ public final class AndroidBuildService extends Service {
                         pupFile, folder, extracted);
                 HostedBuild.remove(extracted);
                 Files.delete(pupFile);
+                FirmwareArchive.validateExtracted(folder);
             } else {
-                unzipFirmware(input, folder);
+                FirmwareArchive archive = FirmwareArchive.readZip(input);
+                checkCancelled();
+                archive.extractTo(folder);
             }
         }
-        validateFirmware(folder);
         return pup;
     }
 
@@ -570,35 +567,6 @@ public final class AndroidBuildService extends Service {
             }
         }
         if (total != PUP_SIZE || !PUP_SHA256.equals(hex(digest.digest()))) throw new IOException(error);
-    }
-
-    private void unzipFirmware(InputStream input, Path folder) throws Exception {
-        try (var zip = new ZipInputStream(input)) {
-            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
-                checkCancelled();
-                String name = entry.getName();
-                if (entry.isDirectory() || !FIRMWARE.containsKey(name)) {
-                    throw new IOException("The firmware ZIP must contain the four supported ELF files at its root.");
-                }
-                byte[] bytes = zip.readNBytes(MAX_FIRMWARE_ELF + 1);
-                if (bytes.length > MAX_FIRMWARE_ELF) throw new IOException("Unsupported firmware file " + name);
-                Files.write(folder.resolve(name), bytes, java.nio.file.StandardOpenOption.CREATE_NEW);
-            }
-        }
-    }
-
-    private void validateFirmware(Path folder) throws Exception {
-        int officialModules = 0;
-        for (var module : FIRMWARE.entrySet()) {
-            String name = module.getKey();
-            Path path = folder.resolve(name);
-            if (!Files.isRegularFile(path)) throw new IOException("Missing firmware file " + name);
-            if (Files.size(path) > MAX_FIRMWARE_ELF) throw new IOException("Unsupported firmware file " + name);
-            String hash = hex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
-            if (hash.equals(OFFICIAL_374.get(name))) officialModules++;
-            else if (!module.getValue().equals(hash)) throw new IOException("Unsupported firmware file " + name);
-        }
-        if (officialModules == 1) throw new IOException("Use libc and libfios2 from the same firmware source.");
     }
 
     private static String hex(byte[] digest) {

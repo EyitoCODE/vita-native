@@ -63,9 +63,12 @@ mkdir -p build/contributor-tests
 javac -d build/contributor-tests \
   app/src/main/java/dev/vitanative/library/HostedSaves.java \
   app/src/main/java/dev/vitanative/library/VitaDump.java \
-  tests/HostedSavesTest.java tests/VitaDumpTest.java
+  app/src/main/java/dev/vitanative/library/HostedBuildArchive.java \
+  app/src/main/java/dev/vitanative/library/FirmwareArchive.java \
+  tests/HostedSavesTest.java tests/VitaDumpTest.java tests/BuildArchiveTest.java
 java -cp build/contributor-tests dev.vitanative.library.HostedSavesTest
 java -cp build/contributor-tests dev.vitanative.library.VitaDumpTest
+java -cp build/contributor-tests dev.vitanative.library.BuildArchiveTest
 python3 -B tests/test_compile_guest.py
 ```
 

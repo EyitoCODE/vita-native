@@ -47,6 +47,9 @@
     <string name="build_firmware_zip">Firmware-ZIP auswählen</string>
     <string name="build_firmware_pup">Firmware-ZIP oder PUP auswählen</string>
     <string name="build_download_firmware">Offizielle Firmware herunterladen</string>
+    <string name="build_firmware_guide">Anleitung zur Firmware-Vorbereitung</string>
+    <string name="build_firmware_zip_help">Verwende eine ZIP-Datei mit den vier entschlüsselten .suprx.elf-Modulen auf oberster Ebene. Die Anleitung zeigt dir, wie du die ZIP-Datei aus der PS-Vita-Firmware 3.74 erstellst.</string>
+    <string name="build_firmware_checking">Firmware-ZIP wird geprüft…</string>
     <string name="build_setup_native">Einrichtung 3 von 3 · Natives Modul erstellen</string>
     <string name="build_on_device">Auf diesem Gerät erstellen</string>
     <string name="build_cancel">Build abbrechen</string>
@@ -105,4 +108,21 @@
     <string name="update_open_settings">Android-Einstellungen öffnen</string>
     <string name="update_installer_failed">Android konnte das Installationsprogramm nicht öffnen.</string>
     <string name="update_dev_only">Entwicklungsversionen verwenden separate Builds und werden über den Entwicklungsablauf aktualisiert.</string>
+    <string name="build_files">Build-Dateien</string>
+    <string name="build_files_description">Kompilierten Build exportieren, verschieben, importieren oder löschen</string>
+    <string name="build_files_ready">Lokaler Build bereit</string>
+    <string name="build_files_unbuilt">Kein vollständiger lokaler Build</string>
+    <string name="build_files_help">Beim Export bleibt der lokale Build erhalten. Beim Verschieben wird eine ZIP-Datei geschrieben und geprüft, bevor der lokale Speicher freigegeben wird. Importiere sie vor dem Spielen. ZIP-Dateien funktionieren mit den passenden Spieldaten in dieser Installation auch nach App-Updates. Spieldaten und Spielstände bleiben auf diesem Gerät.</string>
+    <string name="build_files_need_data">Kompiliere das Spiel einmal, um die Spieldaten zu installieren und die Wiederherstellung zu ermöglichen.</string>
+    <string name="build_files_export">Build als ZIP exportieren</string>
+    <string name="build_files_move">Build in ZIP verschieben</string>
+    <string name="build_files_import">Build-ZIP importieren</string>
+    <string name="build_files_delete">Lokalen Build löschen</string>
+    <string name="build_files_delete_message">Kompilierten Build löschen? Du kannst das Spiel erneut kompilieren oder eine zuvor exportierte ZIP-Datei importieren. Spieldaten, Einstellungen und Spielstände bleiben erhalten.</string>
+    <string name="build_files_failed">Build-Dateivorgang fehlgeschlagen</string>
+    <string name="build_files_working">Build-Dateien werden verarbeitet…</string>
+    <string name="build_files_imported">Build importiert und spielbereit.</string>
+    <string name="build_files_exported">Build als ZIP exportiert.</string>
+    <string name="build_files_moved">Build geprüft und in ZIP verschoben.</string>
+    <string name="build_files_deleted">Lokaler Build gelöscht.</string>
 </resources>

@@ -47,6 +47,9 @@
     <string name="build_firmware_zip">Choose firmware ZIP</string>
     <string name="build_firmware_pup">Choose firmware ZIP or PUP</string>
     <string name="build_download_firmware">Download official firmware</string>
+    <string name="build_firmware_guide">Firmware preparation guide</string>
+    <string name="build_firmware_zip_help">Use a ZIP with the four decrypted .suprx.elf modules at its root. The preparation guide shows how to turn your PS Vita 3.74 download into the required ZIP.</string>
+    <string name="build_firmware_checking">Checking the firmware ZIP…</string>
     <string name="build_setup_native">Setup 3 of 3 · Build native module</string>
     <string name="build_on_device">Build on this device</string>
     <string name="build_cancel">Cancel build</string>
@@ -105,4 +108,21 @@
     <string name="update_open_settings">Open Android settings</string>
     <string name="update_installer_failed">Android could not open the update installer.</string>
     <string name="update_dev_only">Development installs use separate builds. Install updates from the development workflow.</string>
+    <string name="build_files">Build files</string>
+    <string name="build_files_description">Export, move, import or delete a compiled build</string>
+    <string name="build_files_ready">Local build ready</string>
+    <string name="build_files_unbuilt">No complete local build</string>
+    <string name="build_files_help">Export keeps the local build. Move writes and verifies a ZIP before freeing local space. Import it back before playing. ZIPs work with matching game data on this installation, including after app updates. Game data and saves stay on this device.</string>
+    <string name="build_files_need_data">Build the game once to install its game data and enable restore.</string>
+    <string name="build_files_export">Export build ZIP</string>
+    <string name="build_files_move">Move build to ZIP</string>
+    <string name="build_files_import">Import build ZIP</string>
+    <string name="build_files_delete">Delete local build</string>
+    <string name="build_files_delete_message">Delete the compiled build? You can rebuild the game or import a previously exported build ZIP. Game data, settings and saves will be kept.</string>
+    <string name="build_files_failed">Build file operation failed</string>
+    <string name="build_files_working">Working with build files…</string>
+    <string name="build_files_imported">Build imported and ready to play.</string>
+    <string name="build_files_exported">Build ZIP exported.</string>
+    <string name="build_files_moved">Build verified and moved to ZIP.</string>
+    <string name="build_files_deleted">Local build deleted.</string>
 </resources>

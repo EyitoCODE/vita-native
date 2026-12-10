@@ -50,6 +50,9 @@ public final class LibraryActivity extends Activity {
     private static final int EXPORT_SAVE = 21;
     private static final int IMPORT_DLC = 22;
     private static final int IMPORT_VITA3K = 23;
+    private static final int IMPORT_BUILD = 24;
+    private static final int EXPORT_BUILD = 25;
+    private static final int MOVE_BUILD = 26;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int TEXT = BrandColors.TEXT;
@@ -81,7 +84,7 @@ public final class LibraryActivity extends Activity {
     private enum Section {
         LIBRARY("Library"), CONSOLE("Console"), GRAPHICS("Graphics"), CONTROLS("Controls"),
         SCREENS("Screens"), SAVES("Saves"), USERS("Users"), APP("App"), HELP("Help"), DEVELOPER("Developer"),
-        ABOUT("About"), DLC("DLC");
+        ABOUT("About"), DLC("DLC"), BUILD_FILES("Build files");
 
         final String label;
 
@@ -116,6 +119,7 @@ public final class LibraryActivity extends Activity {
     private boolean gameSettingsOverview;
     private String driverScope;
     private String savePickerTitle;
+    private String buildPickerTitle;
     private String savePickerBackup;
     private String dlcPickerTitle;
     private boolean saving;
@@ -165,6 +169,7 @@ public final class LibraryActivity extends Activity {
             gameSettingsOverview = state.getBoolean("game_settings_overview");
             driverScope = state.getString("driver_scope");
             savePickerTitle = state.getString("save_picker_title");
+            buildPickerTitle = state.getString("build_picker_title");
             savePickerBackup = state.getString("save_picker_backup");
             dlcPickerTitle = state.getString("dlc_picker_title");
             pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
@@ -220,7 +225,7 @@ public final class LibraryActivity extends Activity {
         super.onResume();
         if (setupStep != null) return;
         appUpdates.onResume();
-        if (editingGame != null && !installed(editingGame)) showPage(false);
+        if (editingGame != null && !canOpenGameSettings(editingGame)) showPage(false);
         else if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
                 && librarySettings.showingPlaytime()) showPage(false);
         else refreshPage();
@@ -255,6 +260,7 @@ public final class LibraryActivity extends Activity {
         state.putBoolean("game_settings_overview", gameSettingsOverview);
         if (driverScope != null) state.putString("driver_scope", driverScope);
         state.putString("save_picker_title", savePickerTitle);
+        state.putString("build_picker_title", buildPickerTitle);
         state.putString("save_picker_backup", savePickerBackup);
         state.putString("dlc_picker_title", dlcPickerTitle);
         if (pendingVita3kUser != null) state.putParcelable("pending_user", pendingVita3kUser);
@@ -427,8 +433,8 @@ public final class LibraryActivity extends Activity {
         }
         title = details = buildState = availableSpace = connectedDisplay = null;
         playButton = buildPlay = gameSettingsButton = null;
-        if (editingGame != null && !installed(editingGame)) editingGame = null;
-        if (editingGame == null && section == Section.DLC) section = Section.LIBRARY;
+        if (editingGame != null && !canOpenGameSettings(editingGame)) editingGame = null;
+        if (editingGame == null && section.ordinal() >= Section.DLC.ordinal()) section = Section.LIBRARY;
         sectionButton = null;
         int width = getResources().getConfiguration().screenWidthDp;
         boolean compactLibrary = active == Tab.LIBRARY && compactLibraryLayout();
@@ -729,7 +735,7 @@ public final class LibraryActivity extends Activity {
             split.addView(navigation, slot);
             heading(navigation, profiles.active().name() + " profile", 14, SUBTLE);
             for (Section entry : Section.values()) {
-                if (entry == Section.DLC) continue;
+                if (entry.ordinal() >= Section.DLC.ordinal()) continue;
                 LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, dp(36));
                 position.topMargin = dp(3);
                 navigation.addView(settingsTab(entry), position);
@@ -778,21 +784,27 @@ public final class LibraryActivity extends Activity {
         LinearLayout areas = new LinearLayout(this);
         areas.setOrientation(LinearLayout.VERTICAL);
         layout.addView(areas, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
-        Section[] sections = {Section.GRAPHICS, Section.CONSOLE, Section.CONTROLS, Section.SCREENS,
-                Section.SAVES, Section.DLC};
-        String[] descriptions = {"Image, performance and GPU driver", "Launch, timing, language and audio",
-                "Touch, sticks and button mapping", "Screen, picture fit and HUD",
-                "Back up, restore and transfer saves", "Manage installed add-ons"};
+        var sections = new java.util.LinkedHashMap<Section, String>();
+        sections.put(Section.GRAPHICS, "Image, performance and GPU driver");
+        sections.put(Section.CONSOLE, "Launch, timing, language and audio");
+        sections.put(Section.CONTROLS, "Touch, sticks and button mapping");
+        sections.put(Section.SCREENS, "Screen, picture fit and HUD");
+        sections.put(Section.SAVES, "Back up, restore and transfer saves");
+        if (hostedSetup(game) != null) sections.put(Section.DLC, "Manage installed add-ons");
+        if (hostedBuildFor(game).canBuild()) {
+            sections.put(Section.BUILD_FILES, getString(R.string.build_files_description));
+        }
+        var destinations = new java.util.ArrayList<>(sections.keySet());
         int columns = wide ? 2 : 1;
-        int count = hostedSetup(game) == null ? sections.length - 1 : sections.length;
+        int count = destinations.size();
         for (int first = 0; first < count; first += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setBaselineAligned(false);
             areas.addView(row, new LinearLayout.LayoutParams(-1, -2));
             for (int i = first; i < Math.min(first + columns, count); i++) {
-                Section destination = sections[i];
+                Section destination = destinations.get(i);
                 Button tile = button(gameSectionLabel(destination), false);
-                describeOption(tile, gameSectionLabel(destination), descriptions[i]);
+                describeOption(tile, gameSectionLabel(destination), sections.get(destination));
                 tile.setMinHeight(dp(spacious ? 72 : 56));
                 tile.setPadding(dp(12), dp(7), dp(12), dp(7));
                 tile.setOnClickListener(view -> {
@@ -804,6 +816,8 @@ public final class LibraryActivity extends Activity {
                     String focus = switch (destination) {
                         case SAVES -> "action.Back up saves";
                         case DLC -> "action.Import DLC";
+                        case BUILD_FILES -> "action." + getString(hostedBuildFor(game).ready()
+                                ? R.string.build_files_export : R.string.build_files_import);
                         default -> "settings-page-" + settingsPage;
                     };
                     View tab = getWindow().getDecorView().findViewWithTag(focus);
@@ -824,6 +838,7 @@ public final class LibraryActivity extends Activity {
         return switch (entry) {
             case CONSOLE -> getString(R.string.game_options);
             case SCREENS -> getString(R.string.display);
+            case BUILD_FILES -> getString(R.string.build_files);
             default -> sectionLabel(entry);
         };
     }
@@ -1123,7 +1138,82 @@ public final class LibraryActivity extends Activity {
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
     }
 
+    private void showBuildFiles(LinearLayout page, Game game) {
+        HostedBuild build = hostedBuildFor(game);
+        boolean ready = build.ready();
+        heading(page, getString(ready ? R.string.build_files_ready : R.string.build_files_unbuilt), 18, TEXT);
+        heading(page, getString(R.string.build_files_help), 14, SUBTLE);
+        if (!build.hasData()) heading(page, getString(R.string.build_files_need_data), 14, SUBTLE);
+        action(page, getString(R.string.build_files_export), ready, () -> openBuildPicker(game, EXPORT_BUILD))
+                .setEnabled(ready && !saving);
+        action(page, getString(R.string.build_files_move), false, () -> openBuildPicker(game, MOVE_BUILD))
+                .setEnabled(ready && !saving);
+        action(page, getString(R.string.build_files_import), !ready, () -> openBuildPicker(game, IMPORT_BUILD))
+                .setEnabled(!ready && build.hasData() && !saving);
+        action(page, getString(R.string.build_files_delete), false, () -> new AlertDialog.Builder(this)
+                .setTitle(R.string.build_files_delete)
+                .setMessage(R.string.build_files_delete_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.build_files_delete,
+                        (dialog, which) -> runBuildOperation(game, HostedBuildStorage.Action.DELETE, null))
+                .show()).setEnabled(ready && !saving);
+    }
+
+    private void openBuildPicker(Game game, int request) {
+        if (saving) return;
+        boolean importing = request == IMPORT_BUILD;
+        Intent picker = new Intent(importing ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");
+        if (importing) {
+            picker.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                    new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        } else picker.putExtra(Intent.EXTRA_TITLE, game.titleId() + "-vita-native-build.zip");
+        buildPickerTitle = game.titleId();
+        try {
+            startActivityForResult(picker, request);
+        } catch (ActivityNotFoundException unavailable) {
+            buildPickerTitle = null;
+            saveResult("Android's file picker is unavailable.");
+        }
+    }
+
+    private void handleBuildPicker(int request, int result, Intent data) {
+        String titleId = buildPickerTitle;
+        buildPickerTitle = null;
+        if (result != RESULT_OK || titleId == null || data == null || data.getData() == null) return;
+        Game game = libraryGame(titleId);
+        if (game == null || !hostedBuildFor(game).canBuild()) return;
+        var action = switch (request) {
+            case IMPORT_BUILD -> HostedBuildStorage.Action.IMPORT;
+            case EXPORT_BUILD -> HostedBuildStorage.Action.EXPORT;
+            case MOVE_BUILD -> HostedBuildStorage.Action.MOVE;
+            default -> throw new IllegalArgumentException();
+        };
+        runBuildOperation(game, action, data.getData());
+    }
+
+    private void runBuildOperation(Game game, HostedBuildStorage.Action operation, Uri uri) {
+        HostedBuild build = hostedBuildFor(game);
+        if (!saving) saveResult(getString(R.string.build_files_working));
+        runFileTask(getString(R.string.build_files_failed), () -> {
+            new HostedBuildStorage(this, build).perform(operation, uri);
+            return switch (operation) {
+                case IMPORT -> R.string.build_files_imported;
+                case EXPORT -> R.string.build_files_exported;
+                case MOVE -> R.string.build_files_moved;
+                case DELETE -> R.string.build_files_deleted;
+            };
+        }, message -> {
+            showPage(false);
+            saveResult(getString(message));
+        });
+    }
+
     private void buildSettingsSection(LinearLayout page, Game game) {
+        if (section == Section.BUILD_FILES && game != null) {
+            showBuildFiles(page, game);
+            return;
+        }
         if (section == Section.DLC && game != null) {
             buildDlcSettings(page, game);
             return;
@@ -1455,7 +1545,8 @@ public final class LibraryActivity extends Activity {
 
     private void buildLibrarySettings(LinearLayout page) {
         librarySettings.show(page,
-                () -> action(page, selected.name() + " settings", false, this::openGameSettings).setEnabled(installed(selected)),
+                () -> action(page, selected.name() + " settings", false, this::openGameSettings)
+                        .setEnabled(canOpenGameSettings(selected)),
                 () -> buildResetSettings(page, null));
     }
 
@@ -1541,7 +1632,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void openGameSettings() {
-        if (!installed(selected)) {
+        if (!canOpenGameSettings(selected)) {
             primaryGameAction(selected);
             return;
         }
@@ -1822,7 +1913,7 @@ public final class LibraryActivity extends Activity {
         title.setText(game.name());
         details.setText(game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()) + "  ·  "
                 + gameStatus(game));
-        gameSettingsButton.setEnabled(installed);
+        gameSettingsButton.setEnabled(canOpenGameSettings(game));
         playButton.setText(primaryLabel(game));
         playButton.setEnabled(installed || hasBuildPath(game));
     }
@@ -1841,6 +1932,10 @@ public final class LibraryActivity extends Activity {
     private boolean installed(Game game) {
         if (hostedSetup(game) != null) return hostedBuildFor(game).ready();
         return getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null;
+    }
+
+    private boolean canOpenGameSettings(Game game) {
+        return installed(game) || hostedBuildFor(game).canBuild();
     }
 
     // A packaged title can enter hosted setup before its data is present. Experimental titles need a complete local build.
@@ -2078,6 +2173,10 @@ public final class LibraryActivity extends Activity {
         }
         if (request == IMPORT_SAVE || request == EXPORT_SAVE) {
             handleSavePicker(request, result, data);
+            return;
+        }
+        if (request == IMPORT_BUILD || request == EXPORT_BUILD || request == MOVE_BUILD) {
+            handleBuildPicker(request, result, data);
             return;
         }
         if (request == IMPORT_DRIVER) {
