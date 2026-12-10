@@ -40,7 +40,8 @@ final class VitaAddons {
     String add(Uri uri, boolean directory) throws IOException {
         try (var session = new HostedSaves(context.getFilesDir(), build.titleId).openSession()) {
             requireBuilt();
-            Path stage = Files.createTempDirectory(build.fs, ".dlc-");
+            Path destinationFolder = GameDataStorage.addonDirectoryLocked(context, build);
+            Path stage = Files.createTempDirectory(destinationFolder, ".dlc-");
             try {
                 if (directory) new LibraryFiles(context).copyTree(uri, stage, MAX_BYTES, size -> {});
                 else unfold(uri, stage);
@@ -52,8 +53,7 @@ final class VitaAddons {
                 String name = matchingId(sfo, build.titleId);
                 if (name == null) throw new IOException("This add-on does not match " + build.gameName
                         + " (" + build.titleId + ").");
-                Files.createDirectories(installed);
-                Path destination = installed.resolve(name);
+                Path destination = destinationFolder.resolve(name);
                 if (Files.exists(destination)) throw new IOException("This add-on is already installed.");
                 HostedBuild.move(stage, destination);
                 new VitaNativeStorage(context).syncAddonsLocked(build);
@@ -75,7 +75,7 @@ final class VitaAddons {
         if (!NAME.matcher(name).matches()) throw new IOException("Invalid add-on ID.");
         try (var session = new HostedSaves(context.getFilesDir(), build.titleId).openSession()) {
             requireBuilt();
-            Path removed = Files.createTempDirectory(build.fs, ".dlc-remove-");
+            Path removed = Files.createTempDirectory(installed.toRealPath(), ".dlc-remove-");
             try {
                 HostedBuild.move(installed.resolve(name), removed.resolve(name));
             } finally {
@@ -85,6 +85,8 @@ final class VitaAddons {
     }
 
     private void requireBuilt() throws IOException {
+        GameDataStorage.recoverMountsLocked(build);
+        GameDataStorage.requireAvailable(build);
         if (!build.ready()) throw new IOException("Build the base game before managing DLC.");
     }
 

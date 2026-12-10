@@ -523,6 +523,12 @@ final class LibraryFiles {
         if (titles == null) return;
         for (var titleDirectory : titles) {
             String id = titleDirectory.getName();
+            if (!HostedBuild.validTitle(id)) continue;
+            var build = new HostedBuild(context, id);
+            if (build.experimental() && GameDataStorage.unavailable(build) && build.completeModule(build.modules)) {
+                games.putIfAbsent(id, new Entry(Game.restore(id, id, ""), null, null));
+                continue;
+            }
             if (!HostedBuild.canLaunchExperimental(context, id)) continue;
             var metadata = new java.io.File(titleDirectory, "fs/app0/sce_sys/param.sfo");
             try (var input = new java.io.FileInputStream(metadata)) {

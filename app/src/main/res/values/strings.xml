@@ -10,7 +10,13 @@
     <string name="setup_save_help">Vita Native copies linked saves into empty save locations during setup.</string>
     <string name="setup_vita3k_read_only">Vita3K is a read-only source. Vita Native copies what it needs and leaves your original games, DLC, and saves untouched.</string>
     <string name="native_storage_title">Vita Native storage</string>
-    <string name="native_storage_help">Choose a location in internal storage, on an SD card, or on a USB drive. Vita Native creates its own folder there and keeps verified copies of builds, saves, DLC, and firmware. Building and playing still use private working files on internal storage.</string>
+    <string name="native_storage_help">Choose where Vita Native keeps its files. With Android’s All files access enabled, games and DLC can run directly from your chosen device folder. Compiled code and active saves stay in private internal storage. Other folder providers can hold archives.</string>
+    <string name="native_storage_allow_direct">Allow access to play from this folder</string>
+    <string name="native_storage_move_games">Move game files and DLC here</string>
+    <string name="native_storage_games_moved">Game files and DLC are ready in the selected folder.</string>
+    <string name="native_storage_move_failed">Could not move game files and DLC</string>
+    <string name="native_storage_permission_unavailable">Android’s All files access settings are unavailable.</string>
+    <string name="native_storage_disconnected">Reconnect the game data drive and check Vita Native’s All files access.</string>
     <string name="native_storage_choose">Choose Vita Native folder</string>
     <string name="native_storage_internal">Private internal storage</string>
     <string name="native_storage_free">Vita Native folder · %1$s · %2$s free</string>

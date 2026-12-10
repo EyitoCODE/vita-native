@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/** A user-selected document tree receives verified archives. Gameplay uses the private working files. */
+/** A user-selected document tree holds archives and, with direct access, installed game assets. */
 public final class VitaNativeStorage {
     private static final String CONFIG = "managed-storage-uri";
     private static final String ERROR = "managed-storage-error";
@@ -82,11 +82,14 @@ public final class VitaNativeStorage {
         Path staged = null;
         try {
             syncAll(folder);
+            if (!GameDataStorage.supportsDirectFiles(folder)) relocateGames(null);
             staged = Files.createTempFile(internal, ".managed-location-", ".tmp");
             Files.write(staged, folder.toString().getBytes(StandardCharsets.UTF_8));
             resolver.takePersistableUriPermission(tree, STORAGE_ACCESS);
             Files.move(staged, internal.resolve(CONFIG), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             configured = true;
+            Path direct = GameDataStorage.directRoot(context, folder);
+            if (direct != null) relocateGames(direct);
             Files.deleteIfExists(internal.resolve(ERROR));
         } finally {
             if (!configured) discard(folder);
@@ -95,6 +98,7 @@ public final class VitaNativeStorage {
     }
 
     void useInternal() throws IOException {
+        relocateGames(null);
         Files.deleteIfExists(internal.resolve(CONFIG));
         Files.deleteIfExists(internal.resolve(ERROR));
     }
@@ -102,8 +106,31 @@ public final class VitaNativeStorage {
     void sync() throws Exception {
         Uri folder = location();
         if (folder == null) throw new IOException("Choose a Vita Native folder first.");
+        Path direct = GameDataStorage.directRoot(context, folder);
+        if (direct != null) relocateGames(direct);
         syncAll(folder);
         Files.deleteIfExists(internal.resolve(ERROR));
+    }
+
+    void moveGameData() throws IOException {
+        Path direct = GameDataStorage.directRoot(context, location());
+        if (direct == null) throw new IOException("Choose a device folder and allow All files access first.");
+        relocateGames(direct);
+    }
+
+    private void relocateGames(Path direct) throws IOException {
+        Path games = internal.resolve("games");
+        if (!Files.isDirectory(games)) return;
+        try (var directories = Files.newDirectoryStream(games)) {
+            for (Path directory : directories) {
+                String title = directory.getFileName().toString();
+                if (!HostedBuild.validTitle(title) || !Files.isDirectory(directory.resolve("fs"))) continue;
+                HostedBuild build = new HostedBuild(context, title);
+                try (var session = new HostedSaves(context.getFilesDir(), title).openSession()) {
+                    GameDataStorage.relocateLocked(build, direct);
+                }
+            }
+        }
     }
 
     private void syncAll(Uri folder) throws Exception {
@@ -180,6 +207,8 @@ public final class VitaNativeStorage {
     }
 
     private void copyAddons(Uri folder, HostedBuild build) throws Exception {
+        Path direct = GameDataStorage.directRoot(context, folder);
+        if (GameDataStorage.onSelectedDrive(build, "addcont0", direct)) return;
         Path installed = build.fs.resolve("addcont0");
         for (String name : new VitaAddons(context, build).installed()) {
             Path addon = installed.resolve(name);

@@ -250,6 +250,8 @@ public final class AndroidBuildService extends Service {
     }
 
     private void buildLocked(HostedBuild target, Uri game, Uri license) throws Exception {
+        GameDataStorage.recoverMountsLocked(target);
+        GameDataStorage.requireAvailable(target);
         FirmwareStore firmware = new FirmwareStore(this);
         if (!target.canBuild() || !firmware.ready()) throw new IOException("Set up firmware before building.");
         if (target.ready()) return;
@@ -266,6 +268,7 @@ public final class AndroidBuildService extends Service {
         Path log = target.root.resolve("build.log");
         Files.deleteIfExists(log);
         Path bin = new java.io.File(getApplicationInfo().nativeLibraryDir).toPath();
+        Path gameStage = null;
         try {
             Path tools = Files.createDirectory(work.resolve("tools"));
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
@@ -274,7 +277,8 @@ public final class AndroidBuildService extends Service {
             firmware.read().extractTo(firmwareDir);
             update(Stage.FIRMWARE, "Unpacking the Android build tools", -1);
             unpackTools(tools);
-            Path app0 = imported ? target.fs.resolve("app0") : Files.createDirectory(work.resolve("app0"));
+            if (!imported) gameStage = GameDataStorage.stageApp(this, target.titleId, work);
+            Path app0 = imported ? target.fs.resolve("app0") : gameStage;
             update(Stage.GAME, imported ? "Using the existing game copy" : "Copying the selected game", -1);
             checkCancelled();
             if (!imported) {
@@ -284,10 +288,10 @@ public final class AndroidBuildService extends Service {
                     if (!target.titleId.equals(LibraryFiles.readSfoTitleId(sfo))) {
                         throw new IOException("The selected folder is for a different title. Choose " + target.titleId + ".");
                     }
-                    sources.copyTree(game, app0, target.dataLimit(), this::copiedBytes);
+                    sources.copyTree(game, app0, target.dataLimit(app0), this::copiedBytes);
                 } else {
                     VitaDump.extract(sources.input(game), app0, target.titleId,
-                            target.experimental() ? null : target.dataId(), target.dataLimit(), this::copiedBytes);
+                            target.experimental() ? null : target.dataId(), target.dataLimit(app0), this::copiedBytes);
                     if (target.experimental()) {
                         Path metadata = app0.resolve("sce_sys/param.sfo");
                         try (var input = Files.newInputStream(metadata)) {
@@ -371,11 +375,9 @@ public final class AndroidBuildService extends Service {
             if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
             Files.createDirectories(target.fs);
             if (!imported) {
-                Path installed = target.fs.resolve("app0");
-                if (Files.exists(installed)) HostedBuild.move(installed, work.resolve("previous-app0"));
-                HostedBuild.move(app0, installed);
                 Path stamp = work.resolve("app0.id");
                 Files.write(stamp, (target.dataId() + "\n").getBytes(StandardCharsets.UTF_8));
+                GameDataStorage.installApp(this, target.titleId, app0);
                 Files.move(stamp, target.fs.resolve("app0.id"), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
@@ -392,6 +394,7 @@ public final class AndroidBuildService extends Service {
             }
             throw failure;
         } finally {
+            if (gameStage != null) HostedBuild.remove(gameStage);
             HostedBuild.remove(work);
         }
     }

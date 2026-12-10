@@ -54,6 +54,7 @@ public final class LibraryActivity extends Activity {
     private static final int EXPORT_BUILD = 25;
     private static final int MOVE_BUILD = 26;
     private static final int CHOOSE_NATIVE_STORAGE = 27;
+    private static final int MANAGE_GAME_FILES = 28;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int TEXT = BrandColors.TEXT;
@@ -392,6 +393,13 @@ public final class LibraryActivity extends Activity {
         heading(page, nativeLocationLabel(storage), 15, TEXT);
         action(page, getString(R.string.native_storage_choose), true, this::pickNativeStorage);
         if (storage.location() != null) {
+            if (GameDataStorage.supportsDirectFiles(storage.location())) {
+                if (android.os.Environment.isExternalStorageManager()) {
+                    action(page, getString(R.string.native_storage_move_games), false, this::moveGameData);
+                } else {
+                    action(page, getString(R.string.native_storage_allow_direct), false, this::requestDirectGameFiles);
+                }
+            }
             if (storage.hasSyncError()) heading(page, getString(R.string.native_storage_sync_error), 15, SUBTLE);
             action(page, getString(R.string.native_storage_sync), false, () ->
                     runFileTask(getString(R.string.native_storage_failed), () -> {
@@ -404,6 +412,23 @@ public final class LibraryActivity extends Activity {
                         return getString(R.string.native_storage_internal);
                     }, this::nativeStorageResult));
         }
+    }
+
+    private void requestDirectGameFiles() {
+        if (saving) return;
+        try {
+            startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getPackageName())), MANAGE_GAME_FILES);
+        } catch (ActivityNotFoundException unavailable) {
+            saveResult(getString(R.string.native_storage_permission_unavailable));
+        }
+    }
+
+    private void moveGameData() {
+        runFileTask(getString(R.string.native_storage_move_failed), () -> {
+            new VitaNativeStorage(this).moveGameData();
+            return getString(R.string.native_storage_games_moved);
+        }, this::nativeStorageResult);
     }
 
     private void pickNativeStorage() {
@@ -2134,6 +2159,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private String gameStatus(Game game) {
+        if (GameDataStorage.unavailable(hostedBuildFor(game))) return getString(R.string.native_storage_disconnected);
         if (game.verifiedPlayable()) return "Fully playable";
         if (installed(game)) {
             if (hostedBuildFor(game).experimental()) return "Experimental build";
@@ -2153,6 +2179,10 @@ public final class LibraryActivity extends Activity {
 
     // The same tile action opens an installed game or passes a discovered source URI to the build screen.
     private void primaryGameAction(Game game) {
+        if (GameDataStorage.unavailable(hostedBuildFor(game))) {
+            saveResult(getString(R.string.native_storage_disconnected));
+            return;
+        }
         if (installed(game)) play(game);
         else if (hostedBuildFor(game).canBuild()) {
             Intent build = hostedBuildFor(game).intent();
@@ -2308,6 +2338,11 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == MANAGE_GAME_FILES) {
+            if (android.os.Environment.isExternalStorageManager()) moveGameData();
+            else showPage(false);
+            return;
+        }
         if (request == CHOOSE_NATIVE_STORAGE) {
             if (result == RESULT_OK && data != null && data.getData() != null) handleNativeStorage(data);
             return;

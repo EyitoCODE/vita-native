@@ -152,9 +152,10 @@ public final class HostedBuild {
         return IMAGES.stream().allMatch(name -> Files.isRegularFile(dir.resolve(name)));
     }
 
-    long dataLimit() {
+    long dataLimit(Path stage) {
+        long reserve = stage.startsWith(context.getFilesDir().toPath()) ? 2L * 1024 * 1024 * 1024 : 0;
         return experimental ? Math.min(8L * 1024 * 1024 * 1024,
-                Math.max(0L, context.getFilesDir().getUsableSpace() - 2L * 1024 * 1024 * 1024)) : dataLimit;
+                Math.max(0L, stage.toFile().getUsableSpace() - reserve)) : dataLimit;
     }
 
     String dataId() {
@@ -177,7 +178,7 @@ public final class HostedBuild {
     }
 
     static void remove(Path tree) throws IOException {
-        if (!Files.exists(tree)) return;
+        if (!Files.exists(tree, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
         try (var paths = Files.walk(tree)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) Files.delete(path);
         }

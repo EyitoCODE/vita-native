@@ -128,24 +128,20 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
         busy = true;
         settings.setEnabled(false);
         new Thread(() -> {{
-            File staging = new File(fs, ".app0.import");
-            File previous = new File(fs, ".app0.previous");
-            File app0 = new File(fs, "app0");
+            java.nio.file.Path staging = null;
             File stamp = new File(fs, "app0.id");
             File newStamp = new File(fs, ".app0.id.import");
-            try {{
+            try (var session = new dev.vitanative.library.HostedSaves(getFilesDir(), "{title}").openSession()) {{
                 long limit = parseLong(info.get("bytes"));
                 if (limit <= 0) throw new java.io.IOException("The build is missing its game data metadata.");
-                if (new StatFs(getFilesDir().getPath()).getAvailableBytes() < limit + (64L << 20)) {{
+                staging = dev.vitanative.library.GameDataStorage.stageApp(this, "{title}", fs.toPath());
+                if (staging.toFile().getUsableSpace() < limit + (64L << 20)) {{
                     throw new java.io.IOException("The game's files need " + (limit >> 20) + " MB of free space.");
                 }}
-                delete(staging);
-                java.nio.file.Files.createDirectories(staging.toPath());
-                if (previous.exists() && !app0.exists()) moveData(previous, app0);
                 int[] lastProgress = {{0}};
                 InputStream input = uri == null ? getAssets().open("nativ-data/app0.zip")
                         : getContentResolver().openInputStream(uri);
-                dev.vitanative.library.VitaDump.extract(input, staging.toPath(), "{title}", info.get("id"), limit, size -> {{
+                dev.vitanative.library.VitaDump.extract(input, staging, "{title}", info.get("id"), limit, size -> {{
                     int progress = (int) (size * 1000 / limit);
                     if (progress >= lastProgress[0] + 5) {{
                         lastProgress[0] = progress;
@@ -153,23 +149,14 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
                     }}
                 }});
                 java.nio.file.Files.write(newStamp.toPath(), (info.get("id") + "\\n").getBytes(StandardCharsets.UTF_8));
-                delete(previous);
-                if (app0.exists()) moveData(app0, previous);
-                try {{
-                    moveData(staging, app0);
-                    moveData(newStamp, stamp);
-                }} catch (java.io.IOException error) {{
-                    if (app0.exists()) delete(app0);
-                    if (previous.exists()) moveData(previous, app0);
-                    throw error;
-                }}
-                delete(previous);
+                dev.vitanative.library.GameDataStorage.installApp(this, "{title}", staging);
+                moveData(newStamp, stamp);
                 runOnUiThread(this::ready);
             }} catch (Exception error) {{
                 Log.e(TAG, "Importing game files", error);
                 fail("Could not import game files. " + error.getMessage());
             }} finally {{
-                delete(staging);
+                if (staging != null) delete(staging.toFile());
                 delete(newStamp);
             }}
         }}, "vita-game-import").start();

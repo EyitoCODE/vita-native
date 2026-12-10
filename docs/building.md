@@ -88,9 +88,11 @@ A compatible game's session menu can export the current and previous logs via **
 
 Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Game data, DLC, and saves are copied when needed. Vita Native writes its changes to its own storage.
 
-During setup, choose a separate location for **Vita Native storage**. To change it later, go to **Settings → Library → Folders → Vita Native storage**. Android’s folder picker can grant access to a folder in shared internal storage, on a mounted SD card, or on a supported USB drive. Vita Native creates its own folder there and keeps verified archives under **Builds**, **Saves**, and **DLC**, plus a copy of prepared firmware. The app copies existing local files when you select the location, writes new builds and DLC as they are installed, and copies the current save when you exit gameplay. Use **Sync now** after reconnecting a drive if a sync failed.
+During setup, choose a separate location for **Vita Native storage**. To change it later, go to **Settings → Library → Folders → Vita Native storage**. Choose a device folder on internal storage, an SD card, or a supported USB drive, then select **Allow access to play from this folder** and enable Android’s **All files access** for Vita Native. New game data and DLC are installed under **Vita Native/Game data**. The runtime reads them there during gameplay. Keep the drive connected while building or playing.
 
-Building and playing still need internal space for private working files. The external archives can be used with the normal build, save, and DLC import actions. To free space used by a compiled build, use **Move build to ZIP** in the game’s settings. Choosing private internal storage again stops syncing to the selected folder. Previously copied archives remain available.
+Use **Move game files and DLC here** to move existing installs. Vita Native verifies each copy before freeing its old internal game files. **Use private internal storage** copies active game data back to the device. Bring the old drive online before switching back or moving to another drive.
+
+Compiled code, generated runtime images, active saves, prepared firmware, and temporary compiler files use internal storage. The selected folder can also keep build and save archives and a firmware copy. If the provider only supports archive storage, extracted game files and DLC stay internal. Use **Sync now** to retry a failed archive copy.
 
 ## Manage compiled builds
 

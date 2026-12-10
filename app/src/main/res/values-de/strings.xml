@@ -10,7 +10,13 @@
     <string name="setup_save_help">Vita Native kopiert beim Einrichten verknüpfte Spielstände in leere Spielstandordner.</string>
     <string name="setup_vita3k_read_only">Vita3K dient als schreibgeschützte Quelle. Vita Native kopiert die benötigten Dateien. Deine Spiele, Zusatzinhalte und Spielstände bleiben unverändert.</string>
     <string name="native_storage_title">Vita-Native-Speicher</string>
-    <string name="native_storage_help">Wähle einen Speicherort im internen Speicher, auf einer SD-Karte oder auf einem USB-Laufwerk. Vita Native erstellt dort einen eigenen Ordner mit geprüften Kopien von Builds, Spielständen, Zusatzinhalten und Firmware. Zum Erstellen und Spielen verwendet die App weiterhin private Arbeitsdateien im internen Speicher.</string>
+    <string name="native_storage_help">Wähle einen Speicherort für Vita Native. Mit dem Android-Zugriff auf alle Dateien laufen Spiele und Zusatzinhalte direkt aus dem gewählten Geräteordner. Kompilierter Code und aktive Spielstände bleiben im privaten internen Speicher. Ordner anderer Anbieter können Archive speichern.</string>
+    <string name="native_storage_allow_direct">Zugriff zum Spielen aus diesem Ordner erlauben</string>
+    <string name="native_storage_move_games">Spieldaten und Zusatzinhalte hierher verschieben</string>
+    <string name="native_storage_games_moved">Spieldaten und Zusatzinhalte sind im gewählten Ordner verfügbar.</string>
+    <string name="native_storage_move_failed">Spieldaten und Zusatzinhalte konnten nicht verschoben werden</string>
+    <string name="native_storage_permission_unavailable">Die Android-Einstellungen für den Zugriff auf alle Dateien sind nicht verfügbar.</string>
+    <string name="native_storage_disconnected">Verbinde das Laufwerk erneut und prüfe den Dateizugriff für Vita Native.</string>
     <string name="native_storage_choose">Vita-Native-Ordner wählen</string>
     <string name="native_storage_internal">Privater interner Speicher</string>
     <string name="native_storage_free">Vita-Native-Ordner · %1$s · %2$s frei</string>
