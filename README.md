@@ -4,7 +4,7 @@
 
 Vita Native is an experimental PS Vita game library and native build launcher for Android. With the on-device builder, it uses Project Nativ to recompile compatible games from your own decrypted files and run the resulting Android modules locally. It can also launch compatible standalone native ports.
 
-[Technical build guide](docs/building.md) · [Roadmap](TODO.md) · [Contributing](CONTRIBUTING.md)
+[Technical build guide](docs/building.md) · [Roadmap](TODO.md) · [Contributing](CONTRIBUTING.md) · [Join the Discord](https://discord.gg/zcxVEgkZR)
 
 ![Vita Native library on the Retroid Pocket 6, showing All, Built, and Unbuilt filters](docs/screenshots/library.png)
 
@@ -58,6 +58,10 @@ These screenshots were captured using signed release APKs on a **Retroid Pocket 
 *Muramasa Rebirth (US) during gameplay. Open the in-game sidebar and select **Toggle FPS overlay** to show frame rate and frame times.*
 
 RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rush, and Super Meat Boy. The library recognizes regional Vita title IDs. Build success, controls, graphics, and gameplay vary by title, region, version, and device.
+
+## Community
+
+Join the [Vita Native Discord](https://discord.gg/zcxVEgkZR) for setup help, release announcements, and compatibility reports. Please use [GitHub Issues](https://github.com/EyitoCODE/vita-native/issues) for reproducible bugs.
 
 ## Support Vita Native
 
