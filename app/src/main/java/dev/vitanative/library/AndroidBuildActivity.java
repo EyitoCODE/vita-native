@@ -9,8 +9,6 @@ import android.content.IntentFilter;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
@@ -110,11 +108,13 @@ public final class AndroidBuildActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         int padding = dp(20);
         page.setPadding(padding, padding, padding, padding);
-        page.setBackgroundColor(BG);
         buildScroll = new ScrollView(this);
         buildScroll.setFillViewport(true);
         buildScroll.addView(page);
-        setContentView(buildScroll);
+        android.widget.FrameLayout host = new android.widget.FrameLayout(this);
+        host.addView(new FloatingShapesView(this, true), new android.widget.FrameLayout.LayoutParams(-1, -1));
+        host.addView(buildScroll, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        setContentView(host);
         if (firmwareOnly) {
             firmwareCard(page);
             button(page, getString(R.string.back), false, this::finish);
@@ -528,14 +528,14 @@ public final class AndroidBuildActivity extends Activity {
 
         long freeBytes = getFilesDir().getUsableSpace();
         boolean enoughSpace = freeBytes >= REQUIRED_SPACE_BYTES;
-        storageCheck.setText((enoughSpace ? "Internal build space · " : "⚠ Internal build space · ")
+        storageCheck.setText((enoughSpace ? "Internal build space · " : "Low on build space · ")
                 + Formatter.formatShortFileSize(this, freeBytes) + " free (needs 2.0 GB)");
         storageCheck.setTextColor(enoughSpace ? MUTED : WARN);
 
         BatteryStatus battery = batteryStatus();
         if (battery.percent >= 0) {
             boolean lowUnplugged = !battery.charging && battery.percent < LOW_BATTERY_PERCENT;
-            batteryCheck.setText((lowUnplugged ? "⚠ Battery: " : "✓ Battery: ")
+            batteryCheck.setText((lowUnplugged ? "Low battery: " : "Battery: ")
                     + battery.percent + "% (" + (battery.charging ? "Charging" : "Not charging") + ")");
             batteryCheck.setTextColor(lowUnplugged ? WARN : MUTED);
             batteryCheck.setVisibility(View.VISIBLE);
@@ -626,13 +626,9 @@ public final class AndroidBuildActivity extends Activity {
     private LinearLayout card(LinearLayout parent) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(14);
+        int pad = dp(16);
         box.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(PANEL);
-        bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(1), OUTLINE);
-        box.setBackground(bg);
+        box.setBackground(VitaUi.card(this));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(12);
         parent.addView(box, params);
@@ -650,32 +646,16 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private Button button(LinearLayout parent, String label, boolean primary, Runnable action) {
-        Button button = new Button(this);
-        button.setAllCaps(false);
-        button.setText(label);
-        button.setTextColor(FG);
-        button.setTextSize(15);
+        Button button = VitaUi.button(this, label, primary ? VitaUi.Kind.PRIMARY : VitaUi.Kind.SECONDARY);
         button.setFocusable(true);
-        StateListDrawable states = new StateListDrawable();
-        GradientDrawable focused = rounded(primary ? FOCUS : ACCENT, OUTLINE);
-        GradientDrawable normal = rounded(primary ? ACCENT : BG, OUTLINE);
-        states.addState(new int[]{android.R.attr.state_focused}, focused);
-        states.addState(new int[]{android.R.attr.state_pressed}, focused);
-        states.addState(new int[]{}, normal);
-        button.setBackground(states);
-        button.setPadding(dp(14), dp(10), dp(14), dp(10));
+        button.setPadding(dp(16), dp(10), dp(16), dp(10));
         button.setOnClickListener(view -> action.run());
-        parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
+        slot.topMargin = dp(8);
+        parent.addView(button, slot);
         return button;
     }
 
-    private GradientDrawable rounded(int fill, int stroke) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(fill);
-        bg.setCornerRadius(dp(10));
-        bg.setStroke(dp(1), stroke);
-        return bg;
-    }
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);

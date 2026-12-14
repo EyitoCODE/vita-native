@@ -11,7 +11,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
@@ -73,6 +72,7 @@ public final class LibraryActivity extends Activity {
     private static final String[] OSD_CHOICES = {"Default", "Off", "Basic", "Full"};
     private static final String SHOULDER_NAV = "shoulder_navigation";
     private static final String STARTUP = "startup";
+    private static final String DESKTOP_CONTROLS = "desktop_controls";
     private enum Tab {
         LIBRARY("Library"), BUILDS("Builds"), STORAGE("Storage"), SETTINGS("Settings");
 
@@ -137,6 +137,7 @@ public final class LibraryActivity extends Activity {
     private Button buildPlay;
     private TextView availableSpace;
     private TextView connectedDisplay;
+    private final java.util.List<View> libraryCards = new java.util.ArrayList<>();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -288,13 +289,16 @@ public final class LibraryActivity extends Activity {
     private void showSetup() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BACKGROUND);
+        android.widget.FrameLayout host = new android.widget.FrameLayout(this);
+        host.addView(new FloatingShapesView(this, true), new android.widget.FrameLayout.LayoutParams(-1, -1));
+        host.addView(scroll, new android.widget.FrameLayout.LayoutParams(-1, -1));
         LinearLayout page = new LinearLayout(this);
         int padding = dp(24);
         page.setPadding(padding, padding, padding, padding);
         page.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(page);
-        heading(page, getString(R.string.setup_title), 26, TEXT).setAccessibilityHeading(true);
+        heading(page, getString(R.string.setup_title), 28, TEXT).setAccessibilityHeading(true);
+        page.addView(new View(this), new LinearLayout.LayoutParams(-1, dp(8)));
         switch (setupStep) {
             case SOURCE -> {
                 heading(page, getString(R.string.setup_source), 18, TEXT);
@@ -376,7 +380,7 @@ public final class LibraryActivity extends Activity {
         }
         status = heading(page, "", 15, TEXT);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        setContentView(scroll);
+        setContentView(host);
     }
 
     String nativeLocationLabel(VitaNativeStorage storage) {
@@ -556,14 +560,19 @@ public final class LibraryActivity extends Activity {
         sectionButton = null;
         int width = getResources().getConfiguration().screenWidthDp;
         boolean compactLibrary = active == Tab.LIBRARY && compactLibraryLayout();
-        int sidePadding = dp(width < 480 ? 12 : compactLibrary ? 18 : 32);
+        boolean navigation = showsNavigationBar();
+        int sidePadding = dp(width < 480 ? 16 : compactLibrary ? 18 : 28);
+        android.widget.FrameLayout host = new android.widget.FrameLayout(this);
+        host.addView(new FloatingShapesView(this, true),
+                new android.widget.FrameLayout.LayoutParams(-1, -1));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{BACKGROUND, BrandColors.PANEL, BrandColors.DEEP}));
-        buildToolbar(root, sidePadding);
+        host.addView(root, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        buildToolbar(root, sidePadding, navigation);
         ScrollView viewport = new ScrollView(this);
         viewport.setFillViewport(true);
+        viewport.setVerticalScrollBarEnabled(false);
+        viewport.setOverScrollMode(View.OVER_SCROLL_NEVER);
         root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -572,14 +581,17 @@ public final class LibraryActivity extends Activity {
 
         Button selectedTab = null;
         if (active == Tab.LIBRARY) {
+            HorizontalScrollView filterRail = new HorizontalScrollView(this);
+            filterRail.setHorizontalScrollBarEnabled(false);
+            filterRail.setClipToPadding(false);
             LinearLayout tabs = new LinearLayout(this);
-            tabs.setPadding(0, dp(compactLibrary ? 4 : 10), 0, dp(compactLibrary ? 8 : 18));
-            page.addView(tabs);
+            tabs.setPadding(0, dp(compactLibrary ? 2 : 6), 0, dp(compactLibrary ? 6 : 14));
+            filterRail.addView(tabs);
+            page.addView(filterRail);
             for (int i = 0; i < FILTERS.length; i++) {
                 int index = i;
-                Button item = button(getString(FILTERS[i]), i == filter);
+                Button item = VitaUi.chip(this, getString(FILTERS[i]), i == filter);
                 item.setTag("filter." + i);
-                item.setSelected(i == filter);
                 if (i == filter) selectedTab = item;
                 item.setOnClickListener(view -> selectFilter(index, !view.isInTouchMode()));
                 item.setOnKeyListener((view, key, event) -> {
@@ -587,9 +599,8 @@ public final class LibraryActivity extends Activity {
                     if (event.getAction() == KeyEvent.ACTION_DOWN) adjacentFilter(key == KeyEvent.KEYCODE_DPAD_RIGHT);
                     return true;
                 });
-                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
-                slot.rightMargin = dp(5);
-                item.setPadding(dp(3), 0, dp(3), 0);
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, dp(40));
+                slot.rightMargin = dp(8);
                 tabs.addView(item, slot);
             }
         }
@@ -602,46 +613,120 @@ public final class LibraryActivity extends Activity {
         status = heading(page, "", 15, TEXT);
         status.setPadding(0, dp(8), 0, 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if (navigation) buildNavigationBar(root);
         refreshPage();
-        setContentView(root);
+        setContentView(host);
         if (focusTab && selectedTab != null) selectedTab.requestFocusFromTouch();
     }
 
-    private void buildToolbar(LinearLayout root, int sidePadding) {
+    /** Phones and tall handhelds get a bottom bar for the main areas. A short landscape screen keeps its height for games. */
+    private boolean showsNavigationBar() {
+        return editingGame == null && getResources().getConfiguration().screenHeightDp >= 480;
+    }
+
+    private void buildNavigationBar(LinearLayout root) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER);
+        bar.setPadding(dp(8), dp(6), dp(8), dp(8));
+        GradientDrawable surface = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF20B1C42, 0xFA081430});
+        bar.setBackground(new android.graphics.drawable.LayerDrawable(new Drawable[]{surface,
+                VitaUi.shape(VitaUi.HAIRLINE, 0, 0, 0)}));
+        ((android.graphics.drawable.LayerDrawable) bar.getBackground()).setLayerHeight(1, dp(1));
+        ((android.graphics.drawable.LayerDrawable) bar.getBackground()).setLayerGravity(1, Gravity.TOP);
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        Tab[] tabs = {Tab.LIBRARY, Tab.BUILDS, Tab.STORAGE, Tab.SETTINGS};
+        int[] icons = {R.drawable.vn_library, R.drawable.vn_build, R.drawable.vn_storage, R.drawable.vn_settings};
+        for (int i = 0; i < tabs.length; i++) {
+            Tab tab = tabs[i];
+            boolean current = tab == active;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            item.setFocusable(true);
+            item.setClickable(true);
+            item.setTag("nav." + tab.name());
+            item.setContentDescription(tab.label);
+            item.setSelected(current);
+            item.setPadding(0, dp(4), 0, dp(2));
+            item.setBackground(VitaUi.control(this, android.graphics.Color.TRANSPARENT, dp(16), false));
+            item.setOnClickListener(view -> switchTab(tab, !view.isInTouchMode()));
+            android.widget.ImageView glyph = new android.widget.ImageView(this);
+            glyph.setImageDrawable(VitaUi.icon(this, icons[i], current ? BrandColors.DEEP : SUBTLE, 22));
+            glyph.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+            glyph.setBackground(current ? VitaUi.shape(FOCUS, dp(999), 0, 0) : null);
+            glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            item.addView(glyph, new LinearLayout.LayoutParams(dp(56), dp(30)));
+            TextView label = VitaUi.text(this, getString(switch (tab) {
+                case LIBRARY -> R.string.library;
+                case BUILDS -> R.string.builds;
+                case STORAGE -> R.string.storage;
+                case SETTINGS -> R.string.settings;
+            }), 12, current ? TEXT : SUBTLE, current ? 700 : 500);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, dp(3), 0, 0);
+            label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            item.addView(label, new LinearLayout.LayoutParams(-2, -2));
+            bar.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+    }
+
+    private void buildToolbar(LinearLayout root, int sidePadding, boolean navigation) {
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(sidePadding, dp(6), sidePadding, dp(6));
+        toolbar.setPadding(sidePadding - dp(4), dp(10), sidePadding - dp(4), dp(8));
+        toolbar.setMinimumHeight(dp(64));
         root.addView(toolbar);
-        Button back = button("←", false);
-        back.setTextSize(27);
-        back.setPadding(0, 0, 0, 0);
-        back.setContentDescription(getString(R.string.back));
-        back.setTag("back");
-        back.setOnClickListener(view -> onBackPressed());
-        LinearLayout.LayoutParams backSlot = new LinearLayout.LayoutParams(dp(48), dp(48));
-        backSlot.rightMargin = dp(12);
-        toolbar.addView(back, backSlot);
-        String label = getString(switch (active) {
+        boolean home = active == Tab.LIBRARY && editingGame == null;
+        if (!home && (editingGame != null || !navigation)) {
+            Button back = VitaUi.iconButton(this, R.drawable.vn_back, getString(R.string.back), false);
+            back.setTag("back");
+            back.setOnClickListener(view -> onBackPressed());
+            LinearLayout.LayoutParams backSlot = new LinearLayout.LayoutParams(dp(48), dp(48));
+            backSlot.rightMargin = dp(6);
+            toolbar.addView(back, backSlot);
+        } else {
+            toolbar.setPadding(sidePadding, dp(10), sidePadding - dp(4), dp(8));
+        }
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        toolbar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        String label = home ? "Vita Native" : getString(switch (active) {
             case LIBRARY -> R.string.library;
             case BUILDS -> R.string.builds;
             case STORAGE -> R.string.storage;
             case SETTINGS -> R.string.settings;
         });
+        String caption = home ? profiles.active().name() + " profile" : null;
         if (active == Tab.SETTINGS) {
-            label = editingGame == null ? getString(R.string.settings_category, sectionLabel(section))
-                    : gameSettingsOverview ? getString(R.string.game_settings) : editingGame.name() + " / " + gameSectionLabel(section);
+            if (editingGame == null) {
+                caption = profiles.active().name() + " profile";
+            } else if (gameSettingsOverview) {
+                label = getString(R.string.game_settings);
+                caption = editingGame.name();
+            } else {
+                label = gameSectionLabel(section);
+                caption = editingGame.name();
+            }
         }
-        TextView toolbarTitle = heading(toolbar, label, 22, TEXT);
+        TextView toolbarTitle = VitaUi.text(this, label, home ? 26 : 22, TEXT, 800);
+        toolbarTitle.setSingleLine(true);
+        toolbarTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         toolbarTitle.setAccessibilityHeading(true);
-        toolbarTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        Button settings = button("⚙", active == Tab.SETTINGS);
-        settings.setTextSize(27);
-        settings.setPadding(0, 0, 0, 0);
-        settings.setContentDescription(getString(R.string.settings));
-        settings.setTag("settings");
-        settings.setOnClickListener(view -> switchTab(Tab.SETTINGS, false));
-        toolbar.addView(settings, new LinearLayout.LayoutParams(dp(48), dp(48)));
-
+        titles.addView(toolbarTitle);
+        if (caption != null) {
+            TextView sub = VitaUi.text(this, caption, 13, SUBTLE, 500);
+            sub.setSingleLine(true);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            titles.addView(sub);
+        }
+        if (!navigation) {
+            Button settings = VitaUi.iconButton(this, R.drawable.vn_settings, getString(R.string.settings), true);
+            settings.setSelected(active == Tab.SETTINGS);
+            settings.setTag("settings");
+            settings.setOnClickListener(view -> switchTab(Tab.SETTINGS, false));
+            toolbar.addView(settings, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        }
     }
 
     private void switchTab(Tab tab, boolean focusTab) {
@@ -713,89 +798,198 @@ public final class LibraryActivity extends Activity {
             heading(page, getString(R.string.empty_filter), 22, SUBTLE);
             return;
         }
-        if (!matchesFilter(selected)) selected = visible.get(0).game();
+        if (visible.stream().noneMatch(entry -> entry.game().titleId().equals(selected.titleId()))) {
+            selected = visible.get(0).game();
+        }
         Button gameSettingsButton = buildLibraryFooter(root, sidePadding, compact);
-        HorizontalScrollView rail = new HorizontalScrollView(this);
-        rail.setHorizontalScrollBarEnabled(false);
+        libraryCards.clear();
+        android.content.res.Configuration size = getResources().getConfiguration();
+        // Portrait phones get a cover grid; landscape keeps one row of cards so the game panel stays in view.
+        boolean grid = size.screenWidthDp < size.screenHeightDp;
+        int columns = grid ? Math.max(2, Math.min(4, size.screenWidthDp / 170)) : 0;
+        int gap = dp(12);
+        int available = getResources().getDisplayMetrics().widthPixels - 2 * sidePadding;
+        int cardWidth = grid ? (available - gap * (columns - 1)) / columns : dp(compact ? 116 : 156);
         LinearLayout cards = new LinearLayout(this);
-        cards.setPadding(0, dp(compact ? 4 : 10), dp(8), dp(compact ? 4 : 12));
-        rail.addView(cards);
-        page.addView(rail);
+        if (grid) {
+            cards.setOrientation(LinearLayout.VERTICAL);
+            page.addView(cards);
+        } else {
+            HorizontalScrollView rail = new HorizontalScrollView(this);
+            rail.setHorizontalScrollBarEnabled(false);
+            rail.setClipToPadding(false);
+            cards.setPadding(0, dp(2), dp(8), dp(compact ? 4 : 12));
+            rail.addView(cards);
+            page.addView(rail);
+        }
+        LinearLayout row = null;
+        int placed = 0;
         for (LibraryFiles.Entry entry : libraryEntries) {
             Game game = entry.game();
             if (!matchesFilter(game)) continue;
-            LinearLayout tile = new LinearLayout(this);
-            tile.setOrientation(LinearLayout.VERTICAL);
-            Button card = button(game.name(), true);
-            card.setMaxLines(compact ? 1 : 2);
-            card.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            card.setContentDescription(game.name() + ", select game");
-            card.setTag("game." + game.titleId());
-            card.setTextSize(compact ? 15 : 20);
-            if (compact) card.setPadding(dp(8), dp(4), dp(8), dp(4));
-            if (entry.artwork() != null) {
-                Drawable artwork = entry.artwork();
-                int artSize = dp(compact ? 36 : 100);
-                artwork.setBounds(0, 0, artSize, artSize);
-                card.setCompoundDrawables(null, artwork, null, null);
-                card.setCompoundDrawablePadding(dp(compact ? 3 : 8));
-            } else addInstalledIcon(card, game, compact);
-            card.setOnFocusChangeListener((view, focused) -> {
-                if (focused) {
-                    updateSelection(game);
-                    status.setText("");
-                }
-            });
+            LinearLayout card = gameCard(entry, cardWidth, compact && !grid);
             card.setOnKeyListener((view, key, event) -> {
-                if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (grid || key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
                 // Move directly out of the scroll view before it handles Down as a scroll.
                 Button target = playButton.isEnabled() ? playButton : gameSettingsButton;
                 return target.requestFocus();
             });
-            card.setOnClickListener(view -> {
-                updateSelection(game);
-                playButton.requestFocus();
-            });
-            card.setOnLongClickListener(view -> {
-                updateSelection(game);
-                openGameSettings();
-                return true;
-            });
-            tile.setOnClickListener(view -> card.performClick());
-            tile.setOnLongClickListener(view -> card.performLongClick());
-            tile.setFocusable(false);
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(compact ? 152 : 210), dp(compact ? 86 : 210));
-            position.rightMargin = dp(10);
-            tile.addView(card, new LinearLayout.LayoutParams(-1, 0, 1));
-            heading(tile, gameStatus(game), compact ? 11 : 14, SUBTLE).setGravity(Gravity.CENTER);
-            cards.addView(tile, position);
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(cardWidth, -2);
+            if (grid) {
+                if (placed % columns == 0) {
+                    row = new LinearLayout(this);
+                    row.setBaselineAligned(false);
+                    LinearLayout.LayoutParams rowSlot = new LinearLayout.LayoutParams(-1, -2);
+                    rowSlot.bottomMargin = dp(16);
+                    cards.addView(row, rowSlot);
+                } else position.leftMargin = gap;
+                row.addView(card, position);
+            } else {
+                position.rightMargin = gap;
+                cards.addView(card, position);
+            }
+            placed++;
         }
+    }
+
+    /** One cover: square artwork (or a placeholder), the title and its state */
+    private LinearLayout gameCard(LibraryFiles.Entry entry, int width, boolean compact) {
+        Game game = entry.game();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setTag("game." + game.titleId());
+        card.setPadding(dp(4), dp(4), dp(4), dp(6));
+        // The artwork carries the focus and selection ring, so the card itself only shows a touch ripple.
+        card.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(VitaUi.PRESSED), null,
+                VitaUi.shape(android.graphics.Color.BLACK, dp(20), 0, 0)));
+        card.setContentDescription(game.name() + ", " + gameStatus(game) + ", select game");
+
+        android.widget.FrameLayout art = new android.widget.FrameLayout(this);
+        art.setDuplicateParentStateEnabled(true);
+        art.setBackground(VitaUi.shape(BrandColors.SURFACE, dp(16), VitaUi.HAIRLINE, dp(1)));
+        VitaUi.clipRounded(art, dp(16));
+        Drawable artwork = entry.artwork();
+        if (artwork == null) {
+            try {
+                artwork = getPackageManager().getApplicationIcon(game.nativePackage());
+            } catch (PackageManager.NameNotFoundException ignored) {
+                // Unbuilt titles use the placeholder below.
+            }
+        }
+        if (artwork != null) {
+            android.widget.ImageView image = new android.widget.ImageView(this);
+            image.setImageDrawable(artwork);
+            image.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            art.addView(image, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        } else {
+            art.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFF1C3F78, BrandColors.SURFACE, 0xFF0E2148}));
+            LinearLayout placeholder = new LinearLayout(this);
+            placeholder.setOrientation(LinearLayout.VERTICAL);
+            placeholder.setGravity(Gravity.CENTER);
+            android.widget.ImageView glyph = new android.widget.ImageView(this);
+            glyph.setImageDrawable(VitaUi.icon(this, R.drawable.vn_gamepad, 0x99ACC5E5, compact ? 26 : 34));
+            glyph.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+            placeholder.addView(glyph, new LinearLayout.LayoutParams(-2, -2));
+            if (!compact) {
+                TextView id = VitaUi.text(this, game.titleId(), 11, 0x99ACC5E5, 600);
+                id.setLetterSpacing(0.08f);
+                id.setPadding(0, dp(6), 0, 0);
+                placeholder.addView(id);
+            }
+            placeholder.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            art.addView(placeholder, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        }
+        View ring = new View(this);
+        ring.setDuplicateParentStateEnabled(true);
+        StateListDrawable ringStates = new StateListDrawable();
+        ringStates.addState(new int[]{android.R.attr.state_focused},
+                VitaUi.shape(android.graphics.Color.TRANSPARENT, dp(16), FOCUS, dp(3)));
+        ringStates.addState(new int[]{android.R.attr.state_selected},
+                VitaUi.shape(android.graphics.Color.TRANSPARENT, dp(16), FOCUS, dp(2)));
+        ring.setBackground(ringStates);
+        art.addView(ring, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        int artSize = width - dp(8);
+        card.addView(art, new LinearLayout.LayoutParams(-1, compact ? artSize * 3 / 4 : artSize));
+
+        TextView name = VitaUi.text(this, game.name(), compact ? 13 : 15, TEXT, 650);
+        name.setMaxLines(compact ? 1 : 2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(dp(2), dp(8), dp(2), 0);
+        card.addView(name);
+        String state = gameStatus(game);
+        TextView stateText = VitaUi.text(this, state, 12, SUBTLE, 500);
+        stateText.setSingleLine(true);
+        stateText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        stateText.setCompoundDrawablesRelative(VitaUi.dot(this, VitaUi.statusColor(state)), null, null, null);
+        stateText.setCompoundDrawablePadding(dp(6));
+        stateText.setPadding(dp(2), dp(3), dp(2), 0);
+        card.addView(stateText);
+
+        card.setOnFocusChangeListener((view, focused) -> {
+            if (focused) {
+                updateSelection(game);
+                status.setText("");
+            }
+        });
+        card.setOnClickListener(view -> {
+            updateSelection(game);
+            playButton.requestFocus();
+        });
+        card.setOnLongClickListener(view -> {
+            updateSelection(game);
+            openGameSettings();
+            return true;
+        });
+        card.setSelected(game.titleId().equals(selected.titleId()));
+        libraryCards.add(card);
+        return card;
     }
 
     private Button buildLibraryFooter(LinearLayout root, int sidePadding, boolean compact) {
         android.content.res.Configuration size = getResources().getConfiguration();
-        boolean wide = size.screenWidthDp >= 560 || compact && size.screenWidthDp >= 480;
         LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setBaselineAligned(false);
-        footer.setGravity(Gravity.BOTTOM);
-        footer.setPadding(sidePadding, dp(6), sidePadding, dp(compact ? 8 : 12));
-        root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+        footer.setBackground(VitaUi.shape(VitaUi.CARD_RAISED, dp(22), VitaUi.HAIRLINE, dp(1)));
+        footer.setElevation(dp(6));
+        footer.setPadding(dp(16), dp(compact ? 8 : 12), dp(compact ? 8 : 12), dp(compact ? 8 : 12));
+        LinearLayout.LayoutParams footerSlot = new LinearLayout.LayoutParams(-1, -2);
+        footerSlot.setMargins(sidePadding - dp(4), dp(4), sidePadding - dp(4), dp(compact ? 6 : 10));
+        root.addView(footer, footerSlot);
 
         LinearLayout selection = new LinearLayout(this);
         selection.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams selectionSlot = wide
-                ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2);
-        if (wide) selectionSlot.setMarginEnd(dp(16));
+        LinearLayout.LayoutParams selectionSlot = new LinearLayout.LayoutParams(0, -2, 1);
+        selectionSlot.setMarginEnd(dp(10));
         footer.addView(selection, selectionSlot);
-        title = heading(selection, "", compact ? 20 : 24, TEXT);
-        details = heading(selection, "", compact ? 13 : 15, SUBTLE);
+        title = VitaUi.text(this, "", compact ? 17 : 19, TEXT, 750);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        selection.addView(title);
+        details = VitaUi.text(this, "", 13, SUBTLE, 500);
+        details.setMaxLines(size.screenWidthDp < 400 ? 2 : 1);
+        details.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        selection.addView(details);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.END);
-        footer.addView(actions, new LinearLayout.LayoutParams(wide ? -2 : -1, -2));
-        gameSettingsButton = action(actions, getString(R.string.game_settings), false, this::openGameSettings);
-        playButton = action(actions, getString(R.string.play), true, () -> primaryGameAction(selected));
+        gameSettingsButton = VitaUi.iconButton(this, R.drawable.vn_tune, getString(R.string.game_settings), true);
+        gameSettingsButton.setTag("action." + getString(R.string.game_settings));
+        gameSettingsButton.setOnClickListener(view -> openGameSettings());
+        LinearLayout.LayoutParams settingsSlot = new LinearLayout.LayoutParams(dp(48), dp(48));
+        settingsSlot.setMarginEnd(dp(8));
+        footer.addView(gameSettingsButton, settingsSlot);
+        playButton = VitaUi.button(this, getString(R.string.play), VitaUi.Kind.PRIMARY);
+        playButton.setTag("action." + getString(R.string.play));
+        playButton.setSingleLine(true);
+        playButton.setMinWidth(dp(size.screenWidthDp < 360 ? 96 : 116));
+        playButton.setPadding(dp(18), 0, dp(22), 0);
+        playButton.setCompoundDrawablePadding(dp(6));
+        playButton.setOnClickListener(view -> primaryGameAction(selected));
+        footer.addView(playButton, new LinearLayout.LayoutParams(-2, dp(48)));
         View.OnKeyListener returnToCard = (view, key, event) -> {
             if (key != KeyEvent.KEYCODE_DPAD_UP || event.getAction() != KeyEvent.ACTION_DOWN) return false;
             View card = root.findViewWithTag("game." + selected.titleId());
@@ -806,8 +1000,9 @@ public final class LibraryActivity extends Activity {
         return gameSettingsButton;
     }
 
-    private void buildStatus(LinearLayout page) {
-        heading(page, selected.name(), 25, TEXT);
+    private void buildStatus(LinearLayout outer) {
+        LinearLayout page = card(outer);
+        heading(page, selected.name(), 23, TEXT);
         buildState = heading(page, "", 15, SUBTLE);
         if (hostedSetup(selected) != null) {
             if (!installed(selected)) heading(page, hostedBuildFor(selected).canBuild()
@@ -824,8 +1019,11 @@ public final class LibraryActivity extends Activity {
         action(page, "View build guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
     }
 
-    private void buildStorage(LinearLayout page) {
-        availableSpace = heading(page, "", 22, TEXT);
+    private void buildStorage(LinearLayout outer) {
+        LinearLayout space = card(outer);
+        space.addView(VitaUi.sectionLabel(this, "Free space"));
+        availableSpace = heading(space, "", 17, TEXT);
+        LinearLayout page = card(outer);
         heading(page, getString(R.string.native_storage_title), 18, TEXT);
         heading(page, getString(R.string.native_storage_help), 15, SUBTLE);
         addNativeStorageControls(page);
@@ -854,20 +1052,25 @@ public final class LibraryActivity extends Activity {
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(dp(140), -2);
             slot.rightMargin = dp(14);
             split.addView(navigation, slot);
-            heading(navigation, profiles.active().name() + " profile", 14, SUBTLE);
+            navigation.setPadding(dp(6), dp(6), dp(6), dp(6));
+            navigation.setBackground(VitaUi.card(this));
             for (Section entry : Section.values()) {
                 if (entry.ordinal() >= Section.DLC.ordinal()) continue;
-                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, dp(36));
-                position.topMargin = dp(3);
-                navigation.addView(settingsTab(entry), position);
+                Button tab = settingsTab(entry);
+                tab.setBackground(VitaUi.control(this, entry == section ? VitaUi.PRIMARY
+                        : android.graphics.Color.TRANSPARENT, dp(12), false));
+                tab.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                tab.setPadding(dp(14), 0, dp(8), 0);
+                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, dp(44));
+                position.topMargin = dp(2);
+                navigation.addView(tab, position);
             }
             body = new LinearLayout(this);
             body.setOrientation(LinearLayout.VERTICAL);
             split.addView(body, new LinearLayout.LayoutParams(0, -2, 1));
         } else {
-            heading(page, profiles.active().name() + " profile", 15, SUBTLE);
             buildSectionTabs(page);
-            page.addView(new View(this), new LinearLayout.LayoutParams(-1, dp(12)));
+            page.addView(new View(this), new LinearLayout.LayoutParams(-1, dp(8)));
         }
         buildSettingsSection(body, null);
     }
@@ -884,7 +1087,7 @@ public final class LibraryActivity extends Activity {
         gameCard.setOrientation(LinearLayout.VERTICAL);
         int padding = dp(spacious ? 14 : 10);
         gameCard.setPadding(padding, padding, padding, padding);
-        gameCard.setBackground(shape(SURFACE, false));
+        gameCard.setBackground(VitaUi.card(this));
         LinearLayout.LayoutParams cardLayout = new LinearLayout.LayoutParams(wide ? dp(spacious ? 210 : 160) : -1, -2);
         cardLayout.setMarginEnd(wide ? dp(14) : 0);
         cardLayout.bottomMargin = dp(12);
@@ -894,11 +1097,12 @@ public final class LibraryActivity extends Activity {
         if (artwork != null) {
             android.widget.ImageView art = new android.widget.ImageView(this);
             art.setImageDrawable(artwork);
-            art.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            art.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            VitaUi.clipRounded(art, dp(14));
             art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             gameCard.addView(art, new LinearLayout.LayoutParams(-1, dp(spacious && wide ? 120 : 48)));
         }
-        heading(gameCard, game.name(), spacious ? 22 : 20, TEXT).setAccessibilityHeading(true);
+        heading(gameCard, game.name(), spacious ? 22 : 20, TEXT).setPadding(0, artwork == null ? 0 : dp(10), 0, 0);
         heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()), spacious ? 14 : 13, SUBTLE);
         heading(gameCard, gameStatus(game), spacious ? 14 : 13, SUBTLE);
         action(gameCard, canBuild ? primaryLabel(game) : getString(R.string.play), true,
@@ -925,8 +1129,10 @@ public final class LibraryActivity extends Activity {
                 Section destination = destinations.get(i);
                 Button tile = button(gameSectionLabel(destination), false);
                 describeOption(tile, gameSectionLabel(destination), sections.get(destination));
-                tile.setMinHeight(dp(spacious ? (canBuild ? 64 : 72) : 56));
-                tile.setPadding(dp(12), dp(7), dp(12), dp(7));
+                tile.setBackground(VitaUi.control(this, VitaUi.CARD, dp(18), true));
+                tile.setCompoundDrawablesRelative(null, null, VitaUi.icon(this, R.drawable.vn_chevron, SUBTLE, 20), null);
+                tile.setMinHeight(dp(spacious ? (canBuild ? 64 : 72) : 60));
+                tile.setPadding(dp(16), dp(8), dp(10), dp(8));
                 tile.setOnClickListener(view -> openGameSection(destination, !view.isInTouchMode()));
                 if (destination == section) sectionButton = tile;
                 LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -2, 1);
@@ -999,8 +1205,11 @@ public final class LibraryActivity extends Activity {
     private Button settingRow(LinearLayout parent, String label, String value, Runnable handler) {
         Button row = action(parent, label, false, handler);
         describeOption(row, label, value);
-        row.setPadding(dp(14), dp(6), dp(14), dp(6));
-        row.setMinHeight(dp(48));
+        row.setBackground(VitaUi.control(this, VitaUi.ROW, dp(14), false));
+        row.setCompoundDrawablesRelative(null, null, VitaUi.icon(this, R.drawable.vn_chevron, SUBTLE, 20), null);
+        row.setTypeface(VitaUi.face(400));
+        row.setPadding(dp(16), dp(10), dp(10), dp(10));
+        row.setMinHeight(dp(56));
         row.getLayoutParams().height = -2;
         return row;
     }
@@ -1419,9 +1628,8 @@ public final class LibraryActivity extends Activity {
         for (int i = 0; i < groups.length; i++) {
             if (!showSettingsTab(game, groups[i])) continue;
             int index = i;
-            Button tab = button(groups[i], i == settingsPage);
+            Button tab = VitaUi.chip(this, groups[i], i == settingsPage);
             tab.setTag("settings-page-" + i);
-            tab.setSelected(i == settingsPage);
             tab.setOnClickListener(view -> {
                 boolean focus = !view.isInTouchMode();
                 settingsPage = index;
@@ -1429,15 +1637,18 @@ public final class LibraryActivity extends Activity {
                 View selected = getWindow().getDecorView().findViewWithTag("settings-page-" + index);
                 if (focus && selected != null) selected.requestFocusFromTouch();
             });
-            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, dp(44));
-            slot.rightMargin = dp(5);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, dp(36));
+            slot.rightMargin = dp(6);
+            tab.setTextSize(13);
+            tab.setMinHeight(dp(36));
+            tab.setMinimumHeight(dp(36));
             tabs.addView(tab, slot);
             if (i == settingsPage) tab.post(() -> groupRail.smoothScrollTo(tab.getLeft(), 0));
         }
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(12), dp(12), dp(12), dp(12));
-        panel.setBackground(shape(SURFACE, false));
+        panel.setPadding(dp(14), dp(14), dp(14), dp(14));
+        panel.setBackground(VitaUi.card(this));
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2);
         position.topMargin = dp(12);
         page.addView(panel, position);
@@ -1448,10 +1659,20 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    /** Keyboard and mouse pages appear with a connected keyboard or mouse, or when the player asks for them. */
+    private boolean showsDesktopControls() {
+        return switch (effectiveChoice(null, DESKTOP_CONTROLS)) {
+            case 1 -> true;
+            case 2 -> false;
+            default -> VitaUi.hasKeyboardOrMouse(this);
+        };
+    }
+
     private boolean showSettingsTab(Game game, String group) {
-        if (game == null) return true;
+        if (game == null) return !"Keyboard".equals(group) && !"Mouse".equals(group) || showsDesktopControls();
         return switch (group) {
             case "Navigation" -> false;
+            case "Keyboard", "Mouse" -> showsDesktopControls();
             case "Online", "Advanced" -> !runtimeOptions(game, group).isEmpty();
             default -> true;
         };
@@ -1491,7 +1712,7 @@ public final class LibraryActivity extends Activity {
         String[] additional = switch (section) {
             case CONSOLE -> new String[]{"launch"};
             case GRAPHICS -> new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "driver_uri"};
-            case CONTROLS -> new String[]{SHOULDER_NAV, "touch_controls"};
+            case CONTROLS -> new String[]{SHOULDER_NAV, "touch_controls", DESKTOP_CONTROLS};
             case SCREENS -> new String[]{"game_display"};
             case APP -> new String[]{STARTUP, "last_tab"};
             default -> new String[0];
@@ -1578,9 +1799,12 @@ public final class LibraryActivity extends Activity {
             }
             case GRAPHICS -> buildGraphicsSettings(page, game);
             case CONTROLS -> {
-                if (settingsPage == 0 && game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
-                        new String[]{"On", "Off"}, null);
-                if (settingsPage == 0) heading(page, "Use the D-pad to move, confirm to select, and Back to return. Hold a game tile for its configuration.", 15, SUBTLE);
+                if (settingsPage == 0 && game == null) {
+                    settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV, new String[]{"On", "Off"}, null);
+                    settingChoice(page, "Keyboard and mouse settings", DESKTOP_CONTROLS,
+                            new String[]{"When connected", "Always show", "Hide"}, null);
+                }
+                if (settingsPage == 0) heading(page, "Tap a game to select it and long-press it for its settings. With a controller, use the D-pad to move and L1/R1 to change filters.", 15, SUBTLE);
                 else if (settingsPage == 2) {
                     settingChoice(page, "Touch controls", "touch_controls",
                             new String[]{"Default", "Automatic", "Always show", "Hide"}, game);
@@ -1672,28 +1896,26 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    /** On a narrow screen the categories scroll sideways as chips instead of filling rows of buttons */
     private void buildSectionTabs(LinearLayout page) {
-        int columns = getResources().getConfiguration().screenWidthDp < 480 ? 3 : 5;
-        int count = Section.DLC.ordinal();
-        for (int first = 0; first < count; first += columns) {
-            LinearLayout row = new LinearLayout(this);
-            page.addView(row);
-            for (int index = first; index < first + columns; index++) {
-                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
-                slot.setMargins(0, dp(4), dp(5), 0);
-                if (index >= count) {
-                    row.addView(new View(this), slot);
-                    continue;
-                }
-                row.addView(settingsTab(Section.values()[index]), slot);
-            }
+        HorizontalScrollView rail = new HorizontalScrollView(this);
+        rail.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(0, dp(2), 0, dp(4));
+        rail.addView(row);
+        page.addView(rail);
+        for (int index = 0; index < Section.DLC.ordinal(); index++) {
+            Section entry = Section.values()[index];
+            Button chip = settingsTab(entry);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, dp(40));
+            slot.rightMargin = dp(8);
+            row.addView(chip, slot);
+            if (entry == section) chip.post(() -> rail.smoothScrollTo(Math.max(0, chip.getLeft() - dp(24)), 0));
         }
     }
 
     private Button settingsTab(Section entry) {
-        Button tab = button(sectionLabel(entry), entry == section);
-        tab.setPadding(dp(2), 0, dp(2), 0);
-        tab.setSelected(entry == section);
+        Button tab = VitaUi.chip(this, sectionLabel(entry), entry == section);
         if (entry == section) sectionButton = tab;
         tab.setOnClickListener(view -> switchSection(entry, !view.isInTouchMode()));
         return tab;
@@ -2082,8 +2304,13 @@ public final class LibraryActivity extends Activity {
         details.setText(game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()) + "  ·  "
                 + gameStatus(game));
         gameSettingsButton.setEnabled(canOpenGameSettings(game));
+        gameSettingsButton.setAlpha(gameSettingsButton.isEnabled() ? 1f : 0.4f);
         playButton.setText(primaryLabel(game));
         playButton.setEnabled(installed || hasBuildPath(game));
+        playButton.setCompoundDrawablesRelative(installed ? VitaUi.icon(this, R.drawable.vn_play, TEXT, 20)
+                : hasBuildPath(game) ? VitaUi.icon(this, R.drawable.vn_build, TEXT, 18) : null, null, null, null);
+        String tag = "game." + game.titleId();
+        for (View card : libraryCards) card.setSelected(tag.equals(card.getTag()));
     }
 
     private HostedBuild hostedBuildFor(Game game) {
@@ -2197,20 +2424,6 @@ public final class LibraryActivity extends Activity {
         else if (hostedSetup(game) != null) launchBuild(game, false);
         else if (hasBuildPath(game)) switchTab(Tab.BUILDS, false);
         else launchError(game.name() + " has no supported build in Vita Native.");
-    }
-
-    private void addInstalledIcon(Button card, Game game, boolean compact) {
-        try {
-            Drawable icon = getPackageManager().getApplicationIcon(game.nativePackage());
-            icon.setBounds(0, 0, dp(42), dp(42));
-            card.setCompoundDrawablesRelative(icon, null, null, null);
-            card.setCompoundDrawablePadding(dp(10));
-        } catch (PackageManager.NameNotFoundException ignored) {
-            Drawable placeholder = getDrawable(android.R.drawable.ic_menu_gallery);
-            int size = dp(compact ? 36 : 80);
-            placeholder.setBounds(0, 0, size, size);
-            card.setCompoundDrawables(null, placeholder, null, null);
-        }
     }
 
     // Consume title intents after resolving them so a later catalog refresh cannot launch the same game again.
@@ -2411,20 +2624,29 @@ public final class LibraryActivity extends Activity {
     }
 
     private TextView heading(LinearLayout parent, String value, int size, int color) {
-        TextView text = new TextView(this);
-        text.setText(value);
-        text.setTextSize(size);
-        text.setTextColor(color);
-        text.setTypeface(Typeface.DEFAULT, size > 19 ? Typeface.BOLD : Typeface.NORMAL);
+        TextView text = VitaUi.text(this, value, size, color, size > 19 ? 750 : size >= 17 ? 600 : 400);
+        if (size <= 15 && !value.isEmpty()) text.setPadding(0, dp(4), 0, dp(2));
         parent.addView(text, new LinearLayout.LayoutParams(-1, -2));
         return text;
     }
 
+    /** A content card for a page's group of controls */
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(16));
+        card.setBackground(VitaUi.card(this));
+        LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
+        slot.bottomMargin = dp(12);
+        parent.addView(card, slot);
+        return card;
+    }
+
     private Button action(LinearLayout parent, String label, boolean primary, Runnable handler) {
         Button button = actionButton(label, primary, handler);
-        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(
-                parent.getOrientation() == LinearLayout.VERTICAL ? -1 : -2, dp(54));
-        position.setMargins(0, dp(6), dp(8), 0);
+        boolean vertical = parent.getOrientation() == LinearLayout.VERTICAL;
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(vertical ? -1 : -2, dp(50));
+        position.setMargins(0, dp(8), vertical ? 0 : dp(8), 0);
         parent.addView(button, position);
         return button;
     }
@@ -2437,28 +2659,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private Button button(String label, boolean primary) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setTextSize(15);
-        button.setTextColor(TEXT);
-        button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(17), dp(4), dp(17), dp(4));
-        StateListDrawable state = new StateListDrawable();
-        state.addState(new int[]{-android.R.attr.state_enabled}, shape(BACKGROUND, false));
-        state.addState(new int[]{android.R.attr.state_focused}, shape(ACCENT, true));
-        state.addState(new int[]{android.R.attr.state_pressed}, shape(ACCENT, true));
-        state.addState(new int[0], shape(primary ? ACCENT : SURFACE, false));
-        button.setBackground(state);
-        return button;
-    }
-
-    private GradientDrawable shape(int color, boolean focused) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(dp(12));
-        if (focused) shape.setStroke(dp(3), FOCUS);
-        return shape;
+        return VitaUi.button(this, label, primary ? VitaUi.Kind.PRIMARY : VitaUi.Kind.SECONDARY);
     }
 
     private int dp(int value) {

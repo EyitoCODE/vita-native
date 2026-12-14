@@ -6,8 +6,6 @@ import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.StatFs;
@@ -88,15 +86,17 @@ final class LibrarySettings {
 
 
     void show(LinearLayout parent, Runnable existingSettings, Runnable reset) {
+        android.widget.HorizontalScrollView rail = new android.widget.HorizontalScrollView(activity);
+        rail.setHorizontalScrollBarEnabled(false);
         LinearLayout tabs = new LinearLayout(activity);
-        parent.addView(tabs);
+        rail.addView(tabs);
+        parent.addView(rail);
         for (int i = 0; i < TABS.length; i++) {
             int index = i;
-            TextView item = text(TABS[i], 15, FG, true);
-            item.setGravity(Gravity.CENTER);
-            item.setSelected(i == tab);
-            item.setBackground(states(i == tab ? BrandColors.ACCENT : PANEL));
-            item.setFocusable(true);
+            android.widget.Button item = VitaUi.chip(activity, TABS[i], i == tab);
+            item.setTextSize(13);
+            item.setMinHeight(dp(36));
+            item.setMinimumHeight(dp(36));
             item.setOnClickListener(view -> {
                 boolean fromController = !view.isInTouchMode();
                 tab = index;
@@ -106,8 +106,8 @@ final class LibrarySettings {
                 if (fromController && selected != null) selected.requestFocusFromTouch();
             });
             item.setTag("library-tab-" + index);
-            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(44), 1);
-            slot.rightMargin = dp(4);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, dp(36));
+            slot.rightMargin = dp(6);
             tabs.addView(item, slot);
         }
         feedback = text(message, 14, MUTED, false);
@@ -129,19 +129,19 @@ final class LibrarySettings {
         nativeStorageRow(panel);
         for (LibraryFiles.Kind kind : LibraryFiles.Kind.values()) {
             Uri uri = files.primary(kind);
-            row(panel, "▣", kind.label, uri == null ? folderPurpose(kind) : LibraryFiles.path(uri),
+            row(panel, R.drawable.vn_folder, kind.label, uri == null ? folderPurpose(kind) : LibraryFiles.path(uri),
                     "›", () -> chooseRoot(kind, true));
         }
-        row(panel, "+", "Add folder", "Register another location on internal storage or an SD card.",
+        row(panel, R.drawable.vn_add, "Add folder", "Register another location on internal storage or an SD card.",
                 "›", () -> {
                     LibraryFiles.Kind[] kinds = LibraryFiles.Kind.values();
                     String[] labels = java.util.Arrays.stream(kinds).map(kind -> kind.label).toArray(String[]::new);
                     new AlertDialog.Builder(activity).setTitle("Add folder").setItems(labels,
                             (dialog, index) -> chooseRoot(kinds[index], false)).setNegativeButton("Cancel", null).show();
                 });
-        row(panel, "□", "Folders", "View or disconnect registered folders.", "›", this::listFolders);
-        row(panel, "↻", "Rescan", "Read game and build folders again.", "›", () -> scanResults(null, null));
-        row(panel, "⌕", "Rescan a game", "Find source files for one title.", "›", this::pickGameToScan);
+        row(panel, R.drawable.vn_folder, "Folders", "View or disconnect registered folders.", "›", this::listFolders);
+        row(panel, R.drawable.vn_refresh, "Rescan", "Read game and build folders again.", "›", () -> scanResults(null, null));
+        row(panel, R.drawable.vn_search, "Rescan a game", "Find source files for one title.", "›", this::pickGameToScan);
         existingSettings.run();
     }
 
@@ -175,18 +175,18 @@ final class LibrarySettings {
 
     private void builds(LinearLayout parent) {
         LinearLayout panel = group(parent);
-        row(panel, "▰", "Only while charging", "Wait for charger power before starting queued builds.",
+        row(panel, R.drawable.vn_bolt, "Only while charging", "Wait for charger power before starting queued builds.",
                 state("charging"), () -> toggle("charging"));
-        row(panel, "◐", "Overnight", "Start queued builds during the time window below.",
+        row(panel, R.drawable.vn_night, "Overnight", "Start queued builds during the time window below.",
                 state("overnight"), () -> toggle("overnight"));
         timeRow(panel, "Overnight start", "start", 23 * 60);
         timeRow(panel, "Overnight end", "end", 7 * 60);
-        row(panel, "ⓘ", "Build queue", AndroidBuildService.pendingCount() + " active or queued", "", null);
+        row(panel, R.drawable.vn_info, "Build queue", AndroidBuildService.pendingCount() + " active or queued", "", null);
     }
 
     private void timeRow(LinearLayout panel, String label, String key, int defaultTime) {
         int value = build.getInt(key, defaultTime);
-        row(panel, "◷", label, String.format(Locale.ROOT, "%02d:%02d", value / 60, value % 60), "›",
+        row(panel, R.drawable.vn_clock, label, String.format(Locale.ROOT, "%02d:%02d", value / 60, value % 60), "›",
                 () -> new TimePickerDialog(activity, (picker, hour, minute) -> {
                     build.edit().putInt(key, hour * 60 + minute).apply();
                     AndroidBuildService.scheduleChanged();
@@ -205,24 +205,24 @@ final class LibrarySettings {
     private void space(LinearLayout parent) {
         LinearLayout panel = group(parent);
         nativeStorageRow(panel);
-        row(panel, "↓", "Link game files", "Choose a Vita PKG or extracted folder.", "›",
+        row(panel, R.drawable.vn_download, "Link game files", "Choose a Vita PKG or extracted folder.", "›",
                 () -> new AlertDialog.Builder(activity).setTitle("Link game files")
                         .setItems(new String[]{"Choose PKG", "Choose extracted folder"}, (dialog, which) -> {
                             if (which == 0) openPicker(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_FILE);
                             else pickTree(IMPORT_FOLDER);
                         }).setNegativeButton("Cancel", null).show());
-        row(panel, "×", "Free up space", "Review byte-identical PKGs and APKs before removing a copy.", "›",
+        row(panel, R.drawable.vn_delete, "Free up space", "Review byte-identical PKGs and APKs before removing a copy.", "›",
                 this::findDuplicates);
-        row(panel, "▤", "Storage", "See free space by volume and open Android Storage settings.", "›",
+        row(panel, R.drawable.vn_drive, "Storage", "See free space by volume and open Android Storage settings.", "›",
                 this::storageSummary);
-        row(panel, "↗", "Move a file", "Move one scanned PKG or APK between internal storage and SD.", "›",
+        row(panel, R.drawable.vn_move, "Move a file", "Move one scanned PKG or APK between internal storage and SD.", "›",
                 this::selectMove);
     }
 
     private void nativeStorageRow(LinearLayout panel) {
         VitaNativeStorage storage = new VitaNativeStorage(activity);
-        row(panel, "▣", activity.getString(R.string.native_storage_title), activity.nativeLocationLabel(storage),
+        row(panel, R.drawable.vn_folder, activity.getString(R.string.native_storage_title), activity.nativeLocationLabel(storage),
                 "›", activity::openNativeStorage);
     }
 
@@ -252,18 +252,18 @@ final class LibrarySettings {
     private void playtime(LinearLayout parent) {
         LinearLayout panel = group(parent);
         if (!LibraryPlaytime.hasAccess(activity)) {
-            row(panel, "◷", "Include standalone games", "Allow Android usage access to count standalone game sessions.", "›",
+            row(panel, R.drawable.vn_clock, "Include standalone games", "Allow Android usage access to count standalone game sessions.", "›",
                     () -> openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS));
         }
         List<Game> catalog = games.get();
         Map<Game, Long> totals = LibraryPlaytime.recent(activity, catalog);
         long total = totals.values().stream().mapToLong(Long::longValue).sum();
         long played = totals.values().stream().filter(time -> time > 0).count();
-        row(panel, "◷", "Played", LibraryPlaytime.format(total) + " across " + played
+        row(panel, R.drawable.vn_clock, "Played", LibraryPlaytime.format(total) + " across " + played
                 + (played == 1 ? " game" : " games") + " · last 7 days", "", null);
         for (Game game : catalog) {
             if (!totals.containsKey(game)) continue;
-            row(panel, "▣", game.name(), LibraryPlaytime.format(totals.getOrDefault(game, 0L)), "", null);
+            row(panel, R.drawable.vn_folder, game.name(), LibraryPlaytime.format(totals.getOrDefault(game, 0L)), "", null);
         }
     }
 
@@ -468,8 +468,8 @@ final class LibrarySettings {
     private LinearLayout group(LinearLayout parent) {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(7), dp(5), dp(7), dp(5));
-        panel.setBackground(shape(PANEL, OUTLINE));
+        panel.setPadding(dp(6), dp(6), dp(6), dp(6));
+        panel.setBackground(VitaUi.shape(VitaUi.ROW, dp(18), VitaUi.HAIRLINE, dp(1)));
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
         slot.topMargin = dp(8);
         slot.bottomMargin = dp(12);
@@ -477,25 +477,36 @@ final class LibrarySettings {
         return panel;
     }
 
-    private void row(LinearLayout panel, String icon, String title, String description, String trailing, Runnable action) {
+    private void row(LinearLayout panel, int icon, String title, String description, String trailing, Runnable action) {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(9), dp(9), dp(9), dp(9));
-        TextView marker = text(icon, 20, FG, true);
-        marker.setGravity(Gravity.CENTER);
+        row.setPadding(dp(10), dp(10), dp(8), dp(10));
+        row.setMinimumHeight(dp(60));
+        android.widget.ImageView marker = new android.widget.ImageView(activity);
+        marker.setImageDrawable(VitaUi.icon(activity, icon, BrandColors.HIGHLIGHT, 20));
+        marker.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        marker.setBackground(shape(BrandColors.OUTLINE, 0));
-        row.addView(marker, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        marker.setBackground(VitaUi.shape(0x2687E0FF, dp(12), 0, 0));
+        row.addView(marker, new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout labels = new LinearLayout(activity);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.setPadding(dp(11), 0, dp(7), 0);
-        labels.addView(text(title, 17, FG, true));
-        labels.addView(text(description, 14, MUTED, false));
+        labels.setPadding(dp(14), 0, dp(8), 0);
+        TextView heading = text(title, 16, FG, true);
+        labels.addView(heading);
+        labels.addView(text(description, 13, MUTED, false));
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!trailing.isEmpty()) row.addView(text(trailing, 16, MUTED, true));
+        if (!trailing.isEmpty()) {
+            if ("›".equals(trailing)) {
+                android.widget.ImageView chevron = new android.widget.ImageView(activity);
+                chevron.setImageDrawable(VitaUi.icon(activity, R.drawable.vn_chevron, MUTED, 20));
+                chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                row.addView(chevron, new LinearLayout.LayoutParams(-2, -2));
+            } else row.addView(text(trailing, 14, BrandColors.HIGHLIGHT, true));
+        }
         if (action != null) {
             row.setFocusable(true);
-            row.setBackground(states(PANEL));
+            row.setClickable(true);
+            row.setBackground(VitaUi.control(activity, android.graphics.Color.TRANSPARENT, dp(14), false));
             row.setOnClickListener(view -> action.run());
         }
         panel.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -510,21 +521,7 @@ final class LibrarySettings {
         return text;
     }
 
-    private GradientDrawable shape(int color, int edge) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(dp(12));
-        if (edge != 0) shape.setStroke(dp(1), edge);
-        return shape;
-    }
 
-    private StateListDrawable states(int color) {
-        StateListDrawable state = new StateListDrawable();
-        state.addState(new int[]{android.R.attr.state_focused}, shape(BrandColors.ACCENT, BrandColors.HIGHLIGHT));
-        state.addState(new int[]{android.R.attr.state_pressed}, shape(BrandColors.ACCENT, 0));
-        state.addState(new int[0], shape(color, 0));
-        return state;
-    }
 
     private int dp(int value) { return Math.round(value * activity.getResources().getDisplayMetrics().density); }
 }
