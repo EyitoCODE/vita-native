@@ -17,6 +17,16 @@ record Game(String titleId, String name, String version) {
         return FULLY_PLAYABLE.getOrDefault(titleId, Set.of()).contains(version);
     }
 
+    String region() {
+        return switch (titleId.charAt(3)) {
+            case 'A', 'E' -> "North America";
+            case 'B', 'F' -> "Europe";
+            case 'C', 'G' -> "Japan";
+            case 'D', 'H' -> "Asia";
+            default -> "Unknown region";
+        };
+    }
+
     String nativePackage() {
         return "local.nativ." + titleId.toLowerCase(java.util.Locale.ROOT);
     }
@@ -31,9 +41,9 @@ record Game(String titleId, String name, String version) {
     static Game restore(String titleId, String name, String version) {
         if (titleId == null || !titleId.matches("PCS[A-I][0-9]{5}")) return null;
         Game supported = find(titleId);
-        String fallbackName = supported == null ? titleId : supported.name();
+        String fallbackName = supported == null ? RegionalEditions.name(titleId,titleId) : supported.name();
         String fallbackVersion = supported == null ? "" : supported.version();
-        return new Game(titleId, name == null || name.isBlank() ? fallbackName : name,
-                version == null || version.isBlank() ? fallbackVersion : version);
+        return new Game(titleId, name == null || name.trim().isEmpty() ? fallbackName : name,
+                version == null || version.trim().isEmpty() ? fallbackVersion : version);
     }
 }

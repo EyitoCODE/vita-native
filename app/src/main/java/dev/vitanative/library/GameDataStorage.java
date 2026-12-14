@@ -173,6 +173,21 @@ public final class GameDataStorage {
     }
 
     private static void copyVerified(Path source, Path stage) throws IOException {
+        long available = stage.toFile().getUsableSpace();
+        if (available > 0) {
+            long remaining = available - (16L << 20);
+            try (var paths = Files.walk(source)) {
+                var files = paths.iterator();
+                while (files.hasNext()) {
+                    Path file = files.next();
+                    if (Files.isDirectory(file,NO_FOLLOW)) continue;
+                    if (!Files.isRegularFile(file,NO_FOLLOW)) throw new IOException("Unsupported game data link.");
+                    remaining -= Files.size(file);
+                    if (remaining < 0) throw new IOException("Not enough destination space for " +
+                            source.getFileName() + ". Free space and retry the move.");
+                }
+            }
+        }
         byte[] expected = new byte[64 * 1024];
         byte[] actual = new byte[expected.length];
         try (var paths = Files.walk(source)) {
@@ -196,9 +211,10 @@ public final class GameDataStorage {
         try (var input = Files.newInputStream(original); var output = Files.newInputStream(copied)) {
             int bytes;
             do {
-                bytes = input.readNBytes(expected, 0, expected.length);
-                if (output.readNBytes(actual, 0, actual.length) != bytes
-                        || !java.util.Arrays.equals(expected, 0, bytes, actual, 0, bytes)) {
+                bytes = StreamReads.read(input, expected, 0, expected.length);
+                if (StreamReads.read(output, actual, 0, actual.length) != bytes
+                        || !(bytes == expected.length ? java.util.Arrays.equals(expected, actual)
+                            : java.nio.ByteBuffer.wrap(expected, 0, bytes).equals(java.nio.ByteBuffer.wrap(actual, 0, bytes)))) {
                     throw new IOException("A game data file failed verification.");
                 }
             } while (bytes != 0);

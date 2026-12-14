@@ -18,23 +18,73 @@ APP = ROOT / "app" / "src" / "main"
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 PRODUCTION_ID = "dev.vitanative.library"
 RP6_DEV_ID = "dev.vitanative.releaseaudit"
+FIRMWARE_PREVIEW_ID = "dev.vitanative.firmwareqa"
 
 
 def run(*arguments):
     subprocess.run([str(argument) for argument in arguments], check=True, cwd=ROOT)
 
 
+def normalize_asset_names(apk):
+    # Windows AAPT2 can use backslashes inside nested asset paths. ZipFile
+    # rewrites only the directory during append. Keep both copies identical.
+    with apk.open("r+b") as raw, zipfile.ZipFile(raw) as archive:
+        seen = set()
+        for entry in archive.infolist():
+            name = entry.orig_filename.replace("\\", "/")
+            if name in seen or name.startswith("/") or ".." in name.split("/"):
+                raise ValueError(f"Invalid or duplicate APK member: {name}")
+            seen.add(name)
+            if name == entry.orig_filename:
+                continue
+            if entry.filename != name:
+                raise ValueError(f"Unsupported APK path: {entry.orig_filename}")
+            # The local file name follows the fixed 30-byte ZIP header.
+            raw.seek(entry.header_offset + 30)
+            original = entry.orig_filename.encode("utf-8" if entry.flag_bits & 0x800 else "cp437")
+            if raw.read(len(original)) != original:
+                raise ValueError(f"Inconsistent AAPT2 entry: {name}")
+            raw.seek(entry.header_offset + 30)
+            raw.write(original.replace(b"\\", b"/"))
+
+
+def check_firmware_preview(builder, application_id, release_unsigned):
+    if application_id != FIRMWARE_PREVIEW_ID or release_unsigned or builder is None:
+        raise ValueError("Firmware preview requires the isolated dev.vitanative.firmwareqa application ID")
+    marker = builder / "firmware-pup.txt"
+    if not marker.is_file() or marker.read_text(encoding="ascii").strip() != "3.74":
+        raise ValueError("Firmware preview needs explicitly packaged 3.74 extraction support")
+    if (builder / "game-license.txt").exists():
+        raise ValueError("Firmware preview must not enable the optional game-license path")
+    with zipfile.ZipFile(builder / "builder.zip") as archive:
+        names = archive.namelist()
+        boundary = "extractor-end.txt"
+        if len(names) != len(set(names)) or boundary not in names:
+            raise ValueError("Firmware preview toolkit has an invalid extractor boundary")
+        required = {"extract_firmware.sh", "nativ/decrypt/vitadecrypt/pup.py",
+                    "nativ/decrypt/vitadecrypt/fat16.py", "nativ/decrypt/vitadecrypt/sce_self.py",
+                    "nativ/decrypt/vitadecrypt/keys.py", "bindings/Crypto/__init__.py",
+                    "pycryptodome-license.txt"}
+        if not required.issubset(names[:names.index(boundary)]):
+            raise ValueError("Firmware preview toolkit lacks required extraction inputs")
+        if any(f"nativ/decrypt/vitadecrypt/{name}.py" in names for name in ("pkg", "pfs", "rif")):
+            raise ValueError("Firmware preview toolkit contains optional game-license tooling")
+
+
 def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None, builder=None,
-          profile=None, application_id=PRODUCTION_ID, keystore=None, *, rp6_dev=False, release_unsigned=False):
+          profile=None, application_id=PRODUCTION_ID, keystore=None, *, rp6_dev=False, release_unsigned=False,
+          test_game_patches=False, firmware_preview=False):
     if rp6_dev:
         if application_id != PRODUCTION_ID or release_unsigned:
             raise ValueError("The RP6 dev variant has a dedicated application ID")
         application_id = RP6_DEV_ID
+    if firmware_preview or application_id == FIRMWARE_PREVIEW_ID:
+        check_firmware_preview(builder, application_id, release_unsigned)
+    if test_game_patches and (application_id == PRODUCTION_ID or release_unsigned or not builder):
+        raise ValueError("Candidate game patches require an isolated builder APK")
     if release_unsigned:
         if application_id != PRODUCTION_ID or muramasa is not None or keystore is not None:
             raise ValueError("Use the production ID and sign the release APK separately. Legacy game exports are local builds.")
-        if builder and (builder / "game-license.txt").exists():
-            raise ValueError("Use a toolkit built without private game license support")
     suffix = ".exe" if os.name == "nt" else ""
     java = jdk / "bin" / ("java" + suffix)
     javac = jdk / "bin" / ("javac" + suffix)
@@ -91,6 +141,8 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         # Host-side Python tests can leave bytecode containing local source paths.
         shutil.copytree(APP / "assets", assets, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
+        if test_game_patches:
+            (assets / "test-game-patches.txt").write_text("1\n", encoding="ascii")
         # Test installs isolate Android app data while retaining the compiled Java class names.
         if application_id != PRODUCTION_ID:
             ns = f"{{{ANDROID_NS}}}"
@@ -114,12 +166,18 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
             "-d", classes, *sources, *sorted(generated.rglob("*.java")))
         run(java, "-cp", d8, "com.android.tools.r8.D8", "--lib", android,
             "--min-api", min_sdk, "--output", dex, *sorted(classes.rglob("*.class")))
+        normalize_asset_names(unsigned)
         with zipfile.ZipFile(unsigned, "a") as archive:
             for item in sorted(dex.glob("classes*.dex")):
                 archive.write(item, item.name, compress_type=zipfile.ZIP_DEFLATED)
             if native:
                 for item in sorted(native.glob("*.so")):
                     archive.write(item, f"lib/arm64-v8a/{item.name}", compress_type=zipfile.ZIP_STORED)
+        with zipfile.ZipFile(unsigned) as check:
+            # Opening each member checks the local name against the directory.
+            for entry in check.infolist():
+                with check.open(entry):
+                    pass
         aligned = tmp / "aligned.apk"
         run(zipalign, "-P", "16", "4", unsigned, aligned)
         if release_unsigned:
@@ -152,6 +210,8 @@ if __name__ == "__main__":
     parser.add_argument("--profile", type=Path, help="Hosted title metadata directory for --builder")
     parser.add_argument("--runtime", type=Path, help="ARM64 split runtime and driver libraries for --builder")
     parser.add_argument("--application-id", help="Use a separate package for device tests")
+    parser.add_argument("--test-game-patches", action="store_true", help="Allow candidate patches in an isolated builder APK")
+    parser.add_argument('--firmware-preview', action='store_true', help='Check firmware-only inputs for the isolated QA APK')
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--rp6-dev", action="store_true", help="Update the isolated RP6 dev package")
     variant.add_argument("--release-unsigned", action="store_true", help="Build an aligned production APK for separate signing")
@@ -180,4 +240,5 @@ if __name__ == "__main__":
                 builder=(args.builder or args.muramasa_builder).resolve() if args.builder or args.muramasa_builder else None,
                 profile=args.profile.resolve() if args.profile else None, application_id=args.application_id or PRODUCTION_ID,
                 keystore=args.keystore.resolve() if args.keystore else None,
-                rp6_dev=args.rp6_dev, release_unsigned=args.release_unsigned))
+                rp6_dev=args.rp6_dev, release_unsigned=args.release_unsigned, test_game_patches=args.test_game_patches,
+                firmware_preview=args.firmware_preview))

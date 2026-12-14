@@ -77,6 +77,7 @@ public final class HostedSaves {
                     throw new IOException("Save operation interrupted.", cancelled);
                 }
             }
+            GameUpdate.recover(root);
             if (Files.exists(recovery)) {
                 if (Files.exists(saves)) deleteTree(recovery);
                 else move(recovery, saves);
@@ -112,6 +113,26 @@ public final class HostedSaves {
     Path backupFile(String name) throws IOException {
         if (name == null || !name.matches("[a-zA-Z0-9_-]+\\.zip")) throw new IOException("Invalid backup name.");
         return backups.resolve(name);
+    }
+
+    public void requestAutomaticBackup() throws IOException {
+        Files.write(root.resolve(".auto-pending"), new byte[0]);
+    }
+
+    void finishAutomaticBackup() throws IOException {
+        Path pending = root.resolve(".auto-pending");
+        if (!Files.isRegularFile(pending)) return;
+        try (var session = openSession(3500)) {
+            if (!Files.isRegularFile(pending)) return;
+            String saved = snapshot("automatic");
+            Files.deleteIfExists(pending);
+            if (saved == null) return;
+            int keep = 4;
+            for (String name : backups()) {
+                if (!name.equals(saved) && name.contains("_" + title + "_automatic_") && keep-- <= 0)
+                    Files.deleteIfExists(backupFile(name));
+            }
+        }
     }
 
     String backup() throws IOException {
@@ -292,7 +313,7 @@ public final class HostedSaves {
             if (marker != null) {
                 try (InputStream input = zip.getInputStream(marker)) {
                     byte[] expected = title.getBytes(StandardCharsets.UTF_8);
-                    if (!java.util.Arrays.equals(expected, input.readNBytes(expected.length + 1))) {
+                    if (!java.util.Arrays.equals(expected, StreamReads.read(input, expected.length + 1))) {
                         throw new IOException("This backup is for a different game.");
                     }
                 }
@@ -379,9 +400,6 @@ public final class HostedSaves {
     }
 
     private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
-        try (var files = Files.walk(root)) {
-            for (Path file : files.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) Files.delete(file);
-        }
+        HostedBuild.remove(root);
     }
 }

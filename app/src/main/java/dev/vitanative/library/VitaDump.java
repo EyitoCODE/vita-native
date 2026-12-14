@@ -38,7 +38,7 @@ public final class VitaDump {
                 if (entries == 1) {
                     wrapped = name.startsWith("app0/") || name.equals(EXPORT_HEADER);
                     if (name.equals(EXPORT_HEADER)) {
-                        byte[] header = zip.readNBytes(1025);
+                        byte[] header = StreamReads.read(zip, 1025);
                         if (header.length > 1024 || !validHeader(header, title, expectedId)) {
                             throw new IOException("This Project Nativ export is for a different game or build.");
                         }

@@ -75,7 +75,7 @@ final class LibrarySettings {
             picking = java.util.Arrays.stream(LibraryFiles.Kind.values())
                     .filter(candidate -> candidate.name().equals(kind)).findFirst().orElse(null);
             primary = saved.getBoolean("library_primary");
-            moving = saved.getParcelable("library_moving", Uri.class);
+            moving = saved.getParcelable("library_moving");
         }
     }
 
@@ -284,10 +284,10 @@ final class LibrarySettings {
             for (LibraryFiles.Item item : result.items()) {
                 if (!item.titleId().isEmpty()) games.putIfAbsent(item.titleId(), item.titleId());
             }
-            List<String> ids = List.copyOf(games.keySet());
+            List<String> ids = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(games.keySet()));
             report("");
             new AlertDialog.Builder(activity).setTitle("Rescan a game")
-                    .setItems(games.values().toArray(String[]::new), (dialog, which) ->
+                    .setItems(games.values().toArray(new String[0]), (dialog, which) ->
                             scanResults(ids.get(which), games.get(ids.get(which))))
                     .setNegativeButton("Cancel", null).show();
         });

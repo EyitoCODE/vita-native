@@ -51,6 +51,7 @@ final class LibraryFiles {
     private final Context context;
     private final ContentResolver resolver;
     private final SharedPreferences storage;
+    private final Map<String,Uri> covers = new HashMap<>();
 
     LibraryFiles(Context context) {
         this.context = context.getApplicationContext();
@@ -256,11 +257,20 @@ final class LibraryFiles {
             if (!titleId.equals(readSfoTitleId(sfo)) || !contentId.matches("[A-Z0-9]{6}-" + titleId + "_[A-Z0-9]{2}-[A-Z0-9_]{16}")) {
                 return null;
             }
-            Uri licenses = directory(source.licenses(), titleId);
-            if (licenses == null) licenses = directory(directory(source.licenses(), "app"), titleId);
-            if (licenses == null) return null;
-            for (Child item : children(licenses)) {
-                if (!item.directory() && (contentId + ".rif").equalsIgnoreCase(item.name())) return item.uri();
+            boolean addon = "ac".equals(readSfoString(sfo, "CATEGORY"));
+            for (String group : List.of(addon ? "addcont" : "app", "")) {
+                Uri root = group.isEmpty() ? source.licenses() : directory(source.licenses(), group);
+                Uri licenses = directory(root, titleId);
+                if (licenses == null) continue;
+                for (Child item : children(licenses)) {
+                    if (!item.directory() && (contentId + ".rif").equalsIgnoreCase(item.name())) return item.uri();
+                    if (addon && item.directory() && contentId.endsWith("-" + item.name())) {
+                        for (Child nested : children(item.uri())) {
+                            if (!nested.directory() && (nested.name().equalsIgnoreCase("work.bin")
+                                    || nested.name().equalsIgnoreCase(contentId + ".rif"))) return nested.uri();
+                        }
+                    }
+                }
             }
         } catch (IOException | RuntimeException ignored) {
             // Manual license selection is available for inaccessible or nonstandard sources.
@@ -333,7 +343,7 @@ final class LibraryFiles {
                 unavailable++;
             }
         }
-        return new Scan(List.copyOf(found.values()), unavailable);
+        return new Scan(java.util.Collections.unmodifiableList(new java.util.ArrayList<>(found.values())), unavailable);
     }
 
     private static String identity(Uri uri) {
@@ -369,6 +379,9 @@ final class LibraryFiles {
                         unavailable++;
                     }
                 }
+            } else if (kind == Kind.GAME && name.matches("pcs[a-i][0-9]{5}\\.(png|jpg|jpeg|webp)")
+                    && child.size() <= 4194304) {
+                covers.putIfAbsent(name.substring(0,9).toUpperCase(Locale.ROOT),child.uri());
             } else if (kind == Kind.BUILD && name.endsWith(".apk")) {
                 add(found, new Item(child.uri(), child.name(), "", child.size(), false));
             } else if (kind == Kind.GAME && name.endsWith(".pkg")) {
@@ -419,6 +432,36 @@ final class LibraryFiles {
         throw new IOException("This file does not have a recognized Vita PKG header.");
     }
 
+    // PKG info entry 14 points to the plain SFO. Never load the game payload during a scan.
+    private byte[] packageSfo(Uri uri) throws IOException {
+        try (var fd = resolver.openFileDescriptor(uri, "r")) {
+            if (fd == null) return null;
+            try (var file = new java.io.RandomAccessFile("/proc/self/fd/" + fd.getFd(), "r")) {
+                if (file.readInt() != 0x7f504b47) return null;
+                file.seek(8);
+                long offset = Integer.toUnsignedLong(file.readInt());
+                int count = file.readInt();
+                if (count < 1 || count > 256) return null;
+                for (int i = 0; i < count && offset <= file.length() - 16; i++) {
+                    file.seek(offset);
+                    int type = file.readInt();
+                    long size = Integer.toUnsignedLong(file.readInt());
+                    if (type == 14 && size >= 8) {
+                        long start = Integer.toUnsignedLong(file.readInt());
+                        int length = file.readInt();
+                        if (length <= 0 || length > 131072 || start > file.length() - length) return null;
+                        byte[] data = new byte[length];
+                        file.seek(start);
+                        file.readFully(data);
+                        return data;
+                    }
+                    offset += 8 + size;
+                }
+            }
+        }
+        return null;
+    }
+
     static String readSfoTitleId(byte[] bytes) {
         return readSfoString(bytes, "TITLE_ID");
     }
@@ -452,17 +495,98 @@ final class LibraryFiles {
     record Entry(Game game, android.graphics.drawable.Drawable artwork, Uri source) {
         Entry(Game game, android.graphics.drawable.Drawable artwork) { this(game, artwork, null); }
     }
-    record Catalog(List<Entry> entries, int unavailable) {}
+    record Patch(Uri uri, String version) {}
+    record Catalog(List<Entry> entries, int unavailable, Map<String,Patch> updates) {}
+
+    private static int versionNumber(String value) {
+        if (value == null || !value.matches("[0-9]{1,4}\\.[0-9]{1,2}")) return -1;
+        String[] parts = value.split("\\.");
+        return Integer.parseInt(parts[0])*100 + Integer.parseInt(parts[1])*(parts[1].length()==1 ? 10 : 1);
+    }
+
+    private Entry enrich(Entry entry) {
+        Game game = entry.game();
+        String id = game.titleId();
+        if (!HostedBuild.validTitle(id)) return entry;
+        var meta = context.getSharedPreferences("local_catalog", Context.MODE_PRIVATE);
+        String label = game.name(), version = game.version();
+        if (label.equals(id) || label.isEmpty()) label = meta.getString(id+".title",id);
+        if (version.isEmpty()) version = meta.getString(id+".version","");
+        if (!label.equals(meta.getString(id+".title","")) || !version.equals(meta.getString(id+".version","")))
+            meta.edit().putString(id+".title",label).putString(id+".version",version).apply();
+        var art = entry.artwork();
+        Uri cover = covers.get(id);
+        if (cover != null) {
+            try (InputStream source = input(cover)) {
+                byte[] bytes = StreamReads.read(source,4194304);
+                var opts = new android.graphics.BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                if (opts.outWidth > 0 && opts.outHeight > 0 && opts.outWidth <= 8192 && opts.outHeight <= 8192) {
+                    opts.inJustDecodeBounds = false;
+                    opts.inSampleSize = 1;
+                    while (Math.max(opts.outWidth,opts.outHeight) / opts.inSampleSize > 256) opts.inSampleSize *= 2;
+                    var decoded = android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                    if (decoded != null) art = new android.graphics.drawable.BitmapDrawable(context.getResources(),decoded);
+                }
+            } catch (IOException | RuntimeException ignored) { /* Fall back to the embedded icon. */ }
+        }
+        var file = new java.io.File(context.getCacheDir(),id+"-cover.png");
+        try {
+            if (art instanceof android.graphics.drawable.BitmapDrawable image) {
+                var bitmap = image.getBitmap();
+                int hash = java.util.Arrays.hashCode(pixels(bitmap));
+                if (!file.isFile() || hash != meta.getInt(id+".pixels",0)) {
+                    var cache = new android.util.AtomicFile(file);
+                    var output = cache.startWrite();
+                    try {
+                        if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output))
+                            throw new IOException("Cover encoding failed");
+                        cache.finishWrite(output);
+                        meta.edit().putInt(id+".pixels",hash).apply();
+                    } catch (IOException | RuntimeException problem) {
+                        cache.failWrite(output);
+                    }
+                }
+            } else if (art == null && file.isFile()) {
+                var image = android.graphics.BitmapFactory.decodeFile(file.getPath());
+                if (image != null) art = new android.graphics.drawable.BitmapDrawable(context.getResources(),image);
+            }
+        } catch (IOException | RuntimeException ignored) { /* Cache is optional. */ }
+        return new Entry(new Game(id,label,version),art,entry.source());
+    }
+
+    private static int[] pixels(android.graphics.Bitmap b) {
+        int w = b.getWidth(), h = b.getHeight();
+        int[] data = new int[w*h];
+        b.getPixels(data,0,w,0,0,w,h);
+        return data;
+    }
 
     // Merge known titles, discovered sources, and installed experimental builds using title ID as the catalog key.
+    private final ThreadLocal<Map<Uri, List<Child>>> scanFolders = new ThreadLocal<>();
+
     Catalog catalog() {
+        scanFolders.set(new HashMap<>());
+        try {
+            return buildCatalog();
+        } finally {
+            scanFolders.remove();
+        }
+    }
+
+    private Catalog buildCatalog() {
+        RegionalEditions.load(context);
+        covers.clear();
         Scan scan = scan();
+        boolean packageSupport = AndroidBuildService.supportsGameLicense(context);
         Map<String, Entry> games = new LinkedHashMap<>();
         Map<String, Integer> scores = new HashMap<>();
+        Map<String,Patch> patches = new HashMap<>();
         for (Game game : Game.SUPPORTED) games.put(game.titleId(), new Entry(game, null));
         for (Item item : scan.items()) {
             if (item.titleId().isEmpty()) continue;
-            String name = item.name();
+            String name = RegionalEditions.name(item.titleId(),item.name());
             String version = "";
             android.graphics.drawable.Drawable artwork = null;
             if (item.directory()) {
@@ -473,8 +597,7 @@ final class LibraryFiles {
                             if (child.name().equalsIgnoreCase("param.sfo")) {
                                 try (InputStream input = input(child.uri())) {
                                     byte[] sfo = readPrefix(input, 128 * 1024);
-                                    String title = readSfoString(sfo, "TITLE")
-                                            .replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
+                                    String title = displayTitle(sfo);
                                     if (!title.isEmpty()) name = title;
                                     version = readSfoString(sfo, "APP_VER");
                                 }
@@ -501,6 +624,28 @@ final class LibraryFiles {
                     // Keep the entry if metadata became unavailable after scanning.
                 }
             }
+            if (!item.directory()) {
+                try {
+                    byte[] sfo = packageSfo(item.uri());
+                    if (sfo != null) {
+                        if (!item.titleId().equals(readSfoTitleId(sfo))) continue;
+                        String category = readSfoString(sfo, "CATEGORY");
+                        if ("gp".equals(category)) {
+                            String v = readSfoString(sfo,"APP_VER");
+                            Patch old = patches.get(item.titleId());
+                            if (versionNumber(v) > (old == null ? -1 : versionNumber(old.version())))
+                                patches.put(item.titleId(),new Patch(item.uri(),v));
+                            continue;
+                        }
+                        if ("ac".equals(category)) continue;
+                        String label = displayTitle(sfo);
+                        if (!label.isEmpty()) name = label;
+                        version = readSfoString(sfo, "APP_VER");
+                    }
+                } catch (IOException | SecurityException unavailable) {
+                    // A non-seekable document still has a usable header identity.
+                }
+            }
             Game supported = Game.find(item.titleId());
             if (supported != null) {
                 name = supported.name();
@@ -509,12 +654,25 @@ final class LibraryFiles {
             int score = (item.directory() ? 4 : 0) + (artwork != null ? 2 : 0) + (!name.equals(item.titleId()) ? 1 : 0);
             if (score > scores.getOrDefault(item.titleId(), -1)) {
                 games.put(item.titleId(), new Entry(new Game(item.titleId(), name, version), artwork,
-                        item.directory() ? item.uri() : null));
+                        item.directory() || packageSupport ? item.uri() : null));
                 scores.put(item.titleId(), score);
             }
         }
         includeInstalledExperiments(games);
-        return new Catalog(new ArrayList<>(games.values()), scan.inaccessible());
+        patches.entrySet().removeIf(pair -> {
+            Entry base = games.get(pair.getKey());
+            return base == null || versionNumber(base.game().version()) < 0 ||
+                    versionNumber(pair.getValue().version()) <= versionNumber(base.game().version());
+        });
+        games.replaceAll((id,entry) -> enrich(entry));
+        return new Catalog(new ArrayList<>(games.values()), scan.inaccessible(), patches);
+    }
+
+    private static String displayTitle(byte[] sfo) {
+        String title = readSfoString(sfo,"TITLE").trim();
+        for (int i=0; title.isEmpty() && i<30; i++)
+            title = readSfoString(sfo,"TITLE_" + (i < 10 ? "0" : "") + i).trim();
+        return title.replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
     }
 
     private void includeInstalledExperiments(Map<String, Entry> games) {
@@ -529,15 +687,29 @@ final class LibraryFiles {
                 games.putIfAbsent(id, new Entry(Game.restore(id, id, ""), null, null));
                 continue;
             }
-            if (!HostedBuild.canLaunchExperimental(context, id)) continue;
+            if (!build.experimental() || !build.ready()) continue;
             var metadata = new java.io.File(titleDirectory, "fs/app0/sce_sys/param.sfo");
             try (var input = new java.io.FileInputStream(metadata)) {
-                byte[] sfo = input.readNBytes(128 * 1024);
+                byte[] sfo = StreamReads.read(input, 128 * 1024);
                 if (!id.equals(readSfoTitleId(sfo))) continue;
-                String title = readSfoString(sfo, "TITLE").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
+                String title = displayTitle(sfo);
+                if (title.isEmpty()) title = RegionalEditions.name(id,id);
                 Game local = Game.restore(id, title, readSfoString(sfo, "APP_VER"));
                 Entry external = games.get(id);
-                games.put(id, new Entry(local, external == null ? null : external.artwork(),
+                android.graphics.drawable.Drawable art = external == null ? null : external.artwork();
+                var icon = new java.io.File(metadata.getParentFile(), "icon0.png");
+                if (icon.isFile() && icon.length() <= 4194304) {
+                    var opts = new android.graphics.BitmapFactory.Options();
+                    opts.inJustDecodeBounds = true;
+                    android.graphics.BitmapFactory.decodeFile(icon.getPath(), opts);
+                    if (opts.outWidth > 0 && opts.outHeight > 0 && opts.outWidth <= 2048 && opts.outHeight <= 2048) {
+                        opts.inJustDecodeBounds = false;
+                        opts.inSampleSize = Math.max(1, Math.max(opts.outWidth, opts.outHeight) / 256);
+                        var image = android.graphics.BitmapFactory.decodeFile(icon.getPath(), opts);
+                        if (image != null) art = new android.graphics.drawable.BitmapDrawable(context.getResources(), image);
+                    }
+                }
+                games.put(id, new Entry(local, art,
                         external == null ? null : external.source()));
             } catch (IOException ignored) {
                 // Keep the catalog entry if the installed metadata became unavailable.
@@ -546,6 +718,8 @@ final class LibraryFiles {
     }
 
     private List<Child> children(Uri directory) throws IOException {
+        var cache = scanFolders.get();
+        if (cache != null && cache.containsKey(directory)) return cache.get(directory);
         Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(directory, DocumentsContract.getDocumentId(directory));
         List<Child> found = new ArrayList<>();
         try (Cursor cursor = resolver.query(uri, new String[]{Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
@@ -556,7 +730,24 @@ final class LibraryFiles {
                         cursor.getString(1), cursor.getLong(3), Document.MIME_TYPE_DIR.equals(cursor.getString(2))));
             }
         }
+        if (cache != null && cache.size() < 256 && found.size() <= 128) cache.put(directory, found);
         return found;
+    }
+
+    String displayName(Uri source) {
+        try (Cursor cursor = resolver.query(treeDocument(source), new String[]{OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) return "";
+            String name = cursor.getString(0);
+            if (name == null) return "";
+            name = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
+                    .replaceAll("[\\p{Cc}\\p{Cf}]", " ").trim();
+            return name.codePointCount(0, name.length()) > 180
+                    ? name.substring(0, name.offsetByCodePoints(0, 177)) + "\u2026" : name;
+        } catch (RuntimeException unavailable) {
+            // A readable document need not provide a display name. Never substitute a path or URI.
+            return "";
+        }
     }
 
     private Child metadata(Uri uri) throws IOException {
@@ -581,13 +772,12 @@ final class LibraryFiles {
     void copyTree(Uri source, java.nio.file.Path destination, long limit, int entryLimit,
                   java.util.function.LongConsumer progress) throws IOException {
         Uri root = isTreeSelection(source) ? treeDocument(source) : source;
-        copyDirectory(root, destination, 0, new long[2], limit, entryLimit, progress);
+        copyDirectory(root, destination, 0, new long[2], limit, entryLimit, progress, new byte[64 * 1024]);
     }
 
     private void copyDirectory(Uri source, java.nio.file.Path destination, int depth, long[] totals, long limit,
-                               int entryLimit, java.util.function.LongConsumer progress) throws IOException {
+                               int entryLimit, java.util.function.LongConsumer progress, byte[] buffer) throws IOException {
         if (depth > 32) throw new IOException("The selected folder is nested too deeply.");
-        byte[] buffer = new byte[64 * 1024];
         for (Child entry : children(source)) {
             if (++totals[0] > entryLimit) throw new IOException("Too many entries in the selected folder.");
             String name = entry.name();
@@ -596,7 +786,7 @@ final class LibraryFiles {
             java.nio.file.Path output = destination.resolve(name);
             if (entry.directory()) {
                 java.nio.file.Files.createDirectory(output);
-                copyDirectory(entry.uri(), output, depth + 1, totals, limit, entryLimit, progress);
+                copyDirectory(entry.uri(), output, depth + 1, totals, limit, entryLimit, progress, buffer);
             } else {
                 try (InputStream contents = input(entry.uri());
                      OutputStream sink = java.nio.file.Files.newOutputStream(output,
@@ -623,12 +813,17 @@ final class LibraryFiles {
             for (Child file : children(folder.uri())) {
                 if (file.name().equalsIgnoreCase("param.sfo") && !file.directory()) {
                     try (InputStream metadata = input(file.uri())) {
-                        return metadata.readNBytes(128 * 1024);
+                        return StreamReads.read(metadata, 128 * 1024);
                     }
                 }
             }
         }
         throw new IOException(context.getString(R.string.build_game_metadata_missing));
+    }
+
+    boolean buildFolder(Uri source) throws IOException {
+        return isTreeSelection(source) || (android.provider.DocumentsContract.isTreeUri(source)
+                && !metadata(source).name().toLowerCase(Locale.ROOT).endsWith(".pkg"));
     }
 
     VitaExecutable checkBuildFolder(Uri source, String title, boolean canPrepareSelf) throws IOException {
@@ -640,6 +835,7 @@ final class LibraryFiles {
             throw new IOException(context.getString(R.string.build_game_wrong_title, foundTitle, title));
         }
         if (directory(contents, "sce_pfs") != null) {
+            if (canPrepareSelf) return VitaExecutable.PFS;
             throw new IOException(context.getString(R.string.build_game_pfs));
         }
         VitaExecutable executable = VitaExecutable.inspect(name -> {
@@ -668,7 +864,7 @@ final class LibraryFiles {
                 // Keep DLC from the other locations if the Vita3K source is disconnected.
             }
         }
-        return List.copyOf(found.values());
+        return java.util.Collections.unmodifiableList(new java.util.ArrayList<>(found.values()));
     }
 
     private void scanDlc(Uri directory, String titleId, int depth, Map<String, DlcSource> found) {
@@ -676,7 +872,7 @@ final class LibraryFiles {
             if (protectedPath(directory)) return;
             String name = VitaAddons.matchingId(folderMetadata(directory), titleId);
             if (name != null) {
-                found.putIfAbsent(identity(directory), new DlcSource(directory, name, true));
+                found.putIfAbsent(name, new DlcSource(directory, name, true));
                 return;
             }
         } catch (IOException | RuntimeException ignored) {
@@ -693,8 +889,8 @@ final class LibraryFiles {
                             var entry = zip.getEntry("sce_sys/param.sfo");
                             if (entry == null || entry.getSize() > 128 * 1024) continue;
                             try (InputStream contents = zip.getInputStream(entry)) {
-                                String name = VitaAddons.matchingId(contents.readNBytes(128 * 1024), titleId);
-                                if (name != null) found.putIfAbsent(identity(child.uri()),
+                                String name = VitaAddons.matchingId(StreamReads.read(contents, 128 * 1024), titleId);
+                                if (name != null) found.putIfAbsent(name,
                                         new DlcSource(child.uri(), name, false));
                             }
                         }

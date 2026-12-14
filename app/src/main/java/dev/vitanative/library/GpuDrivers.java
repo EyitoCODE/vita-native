@@ -41,6 +41,21 @@ final class GpuDrivers {
 
     String revision(String uri) { return store.getString("revision." + uri, ""); }
 
+    String compatibility(Driver driver) {
+        String name = driver.label().toLowerCase(java.util.Locale.ROOT);
+        boolean adreno = name.contains("turnip") || name.contains("adreno") || name.contains("qualcomm");
+        if (adreno && !GraphicsPolicy.qualcomm()) return "Adreno hardware unconfirmed";
+        if (name.contains("mali") && GraphicsPolicy.qualcomm()) return "GPU family mismatch";
+        if (adreno) return "Adreno candidate · game unverified";
+        return "GPU family unknown";
+    }
+
+    boolean candidate(Driver driver) {
+        String label = driver.label().toLowerCase(java.util.Locale.ROOT);
+        return GraphicsPolicy.qualcomm() && !label.contains("mali") && !driver.revision().isEmpty()
+                && (label.contains("turnip") || label.contains("adreno") || label.contains("qualcomm"));
+    }
+
     // Check metadata and the ELF header without loading native code during library import.
     Driver inspect(Uri uri) throws Exception {
         InputStream source = context.getContentResolver().openInputStream(uri);

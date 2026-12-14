@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.ZipInputStream;
 
-/** Stages decrypted add-on data before moving it into a hosted game's add-on directory. */
+/** Stage and prepare add-ons without writing to the linked source. */
 final class VitaAddons {
     private static final Pattern NAME = Pattern.compile("[A-Z0-9_]{1,16}");
     private static final long MAX_BYTES = 2L * 1024 * 1024 * 1024;
@@ -38,6 +38,47 @@ final class VitaAddons {
     }
 
     String add(Uri uri, boolean directory) throws IOException {
+        try (var tools = new AddonTools()) {
+            return add(uri, directory, tools);
+        }
+    }
+
+    String addMissing(List<LibraryFiles.DlcSource> pending) throws IOException {
+        var failures = new java.util.ArrayList<String>();
+        try (var tools = new AddonTools()) {
+            for (var source : pending) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("DLC import interrupted.");
+                try { add(source.uri(), source.directory(), tools); }
+                catch (IOException | SecurityException failure) {
+                    failures.add(source.name() + " · " + failure.getMessage());
+                }
+            }
+        }
+        return "Installed " + (pending.size() - failures.size()) + " of " + pending.size()
+                + (failures.isEmpty() ? "." : "\n" + String.join("\n", failures));
+    }
+
+    // Unpack the Python runtime once per batch. Keep each license scoped to one add-on.
+    private final class AddonTools implements java.io.Closeable {
+        private Path folder;
+        Path directory() throws IOException {
+            if (folder == null) {
+                Path temp = Files.createTempDirectory(context.getCacheDir().toPath(), "addon-");
+                try {
+                    new FirmwareStore(context).unpackExtractor(temp);
+                    folder = temp;
+                } finally {
+                    if (folder == null) HostedBuild.remove(temp);
+                }
+            }
+            return folder;
+        }
+        @Override public void close() throws IOException {
+            if (folder != null) HostedBuild.remove(folder);
+        }
+    }
+
+    private String add(Uri uri, boolean directory, AddonTools tools) throws IOException {
         try (var session = new HostedSaves(context.getFilesDir(), build.titleId).openSession()) {
             requireBuilt();
             Path destinationFolder = GameDataStorage.addonDirectoryLocked(context, build);
@@ -47,7 +88,7 @@ final class VitaAddons {
                 else unfold(uri, stage);
                 Path metadata = stage.resolve("sce_sys/param.sfo");
                 if (!Files.isRegularFile(metadata) || Files.size(metadata) > 128 * 1024) {
-                    throw new IOException("Choose decrypted DLC containing sce_sys/param.sfo.");
+                    throw new IOException("Choose DLC containing sce_sys/param.sfo.");
                 }
                 byte[] sfo = Files.readAllBytes(metadata);
                 String name = matchingId(sfo, build.titleId);
@@ -55,12 +96,60 @@ final class VitaAddons {
                         + " (" + build.titleId + ").");
                 Path destination = destinationFolder.resolve(name);
                 if (Files.exists(destination)) throw new IOException("This add-on is already installed.");
+                if (Files.exists(stage.resolve("sce_pfs"))) prepareAddon(stage, sfo, tools);
+                Files.deleteIfExists(stage.resolve("sce_sys/package/work.bin"));
+                Files.deleteIfExists(stage.resolve("work.bin"));
+                Files.deleteIfExists(stage.resolve(LibraryFiles.readSfoString(sfo, "CONTENT_ID") + ".rif"));
                 HostedBuild.move(stage, destination);
                 new VitaNativeStorage(context).syncAddonsLocked(build);
                 return name;
             } finally {
                 HostedBuild.remove(stage);
             }
+        }
+    }
+
+    private void prepareAddon(Path stage, byte[] sfo, AddonTools tools) throws IOException {
+        if (!AndroidBuildService.supportsGameLicense(context))
+            throw new IOException("Use a license-enabled builder for encrypted DLC.");
+        LibraryFiles library = new LibraryFiles(context);
+        Uri linked = library.vita3kLicense(sfo, build.titleId);
+        Path work = tools.directory();
+        Path license = work.resolve("license");
+        try {
+            if (linked != null) {
+                try (var input = library.input(linked)) {
+                    byte[] data = StreamReads.read(input, 8193);
+                    if (data.length > 8192) throw new IOException("Invalid DLC license size.");
+                    Files.write(license, data);
+                }
+            }
+            String runner = context.getApplicationInfo().nativeLibraryDir + "/libvita_python.so";
+            ProcessBuilder command = new ProcessBuilder(runner, "-B", "prepare_game.py",
+                    stage.toString(), build.titleId, license.toString(), "--addon");
+            command.directory(work.toFile()).redirectErrorStream(true).redirectOutput(work.resolve("result").toFile());
+            command.environment().put("PYTHONHOME", work.resolve("python").toString());
+            command.environment().put("PYTHONPATH", work.resolve("bindings") + ":" + work.resolve("nativ/decrypt"));
+            command.environment().put("LD_LIBRARY_PATH", work.resolve("python/lib").toString());
+            command.environment().put("TMPDIR", work.toString());
+            Process process = command.start();
+            try {
+                if (!process.waitFor(15, java.util.concurrent.TimeUnit.MINUTES))
+                    throw new IOException("DLC preparation timed out. Check available storage.");
+                if (process.exitValue() != 0)
+                    throw new IOException("Could not open DLC. Check the matching add-on license in the linked license/addcont folder and free space.");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                throw new IOException("DLC preparation interrupted.", stopped);
+            } finally {
+                if (process.isAlive()) {
+                    process.destroyForcibly();
+                    try { process.waitFor(); }
+                    catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                }
+            }
+        } finally {
+            Files.deleteIfExists(license);
         }
     }
 

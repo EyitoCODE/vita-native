@@ -55,6 +55,61 @@ final class RuntimeSettings {
         return keys;
     }
 
+    void capture(Activity owner, SharedPreferences prefs, Game game, Runnable redraw) {
+        var buttons = group("CONTROLS", "Button mapping");
+        String[] labels = buttons.stream().map(o -> o.optString("label")).toArray(String[]::new);
+        new android.app.AlertDialog.Builder(owner).setTitle("Choose a Vita action").setItems(labels, (d, index) -> {
+            var selected = buttons.get(index);
+            String name = selected.optString("key");
+            var dialog = new android.app.AlertDialog.Builder(owner).setTitle(labels[index])
+                    .setMessage("Press a controller button. If already assigned, the two bindings will swap. For analog triggers, use the manual list.")
+                    .setNegativeButton("Cancel", null).create();
+            dialog.setOnKeyListener((current, code, event) -> {
+                if (!event.isFromSource(android.view.InputDevice.SOURCE_GAMEPAD)
+                        && !event.isFromSource(android.view.InputDevice.SOURCE_DPAD)) return false;
+                String binding = switch (code) {
+                    case android.view.KeyEvent.KEYCODE_BUTTON_A -> "south";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_B -> "east";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_X -> "west";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_Y -> "north";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_START -> "start";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_SELECT -> "back";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_L1 -> "left_shoulder";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_R1 -> "right_shoulder";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_L2 -> "left_trigger";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_R2 -> "right_trigger";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_THUMBL -> "left_stick";
+                    case android.view.KeyEvent.KEYCODE_BUTTON_THUMBR -> "right_stick";
+                    case android.view.KeyEvent.KEYCODE_DPAD_UP -> "dpad_up";
+                    case android.view.KeyEvent.KEYCODE_DPAD_DOWN -> "dpad_down";
+                    case android.view.KeyEvent.KEYCODE_DPAD_LEFT -> "dpad_left";
+                    case android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> "dpad_right";
+                    default -> null;
+                };
+                if (binding == null) return false;
+                if (event.getAction() != android.view.KeyEvent.ACTION_UP || event.isCanceled()) return true;
+                var changes = prefs.edit();
+                String previous = bindingValue(prefs, game, selected);
+                for (var other : buttons) {
+                    if (other != selected && binding.equals(bindingValue(prefs, game, other))) {
+                        changes.putString(key(game, other.optString("key")), previous);
+                        previous = "none";
+                    }
+                }
+                changes.putString(key(game, name), binding).apply();
+                current.dismiss();
+                redraw.run();
+                return true;
+            });
+            dialog.show();
+        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static String bindingValue(SharedPreferences prefs, Game game, JSONObject option) {
+        String set = effective(prefs, game, option.optString("key"));
+        return set.isEmpty() ? contextual(prefs, game, option).optString("default") : set;
+    }
+
     static JSONObject frameRates(JSONObject option, java.util.function.Predicate<String> supported) {
         try {
             JSONObject filtered = new JSONObject(option.toString());
@@ -94,7 +149,25 @@ final class RuntimeSettings {
         changes.apply();
     }
 
+    void controllerSlot(SharedPreferences prefs, Game game, int slot, boolean save) {
+        String prefix = "mapping." + slot + ".";
+        var edit = prefs.edit();
+        for (JSONObject option : definitions) {
+            String name = option.optString("key");
+            if (!name.startsWith("pad_bind_")) continue;
+            if (save) {
+                String value = effective(prefs,game,name);
+                edit.putString(prefix+name,value.isEmpty() ? option.optString("default") : value);
+            } else if (prefs.contains(prefix+name)) {
+                edit.putString(key(game,name),prefs.getString(prefix+name,""));
+            }
+        }
+        if (save) edit.putBoolean(prefix+"used",true);
+        edit.apply();
+    }
+
     static String effective(SharedPreferences preferences, Game game, String name) {
+        if ("frame_rate".equals(name)) return preferences.getString(key(game, name), "");
         return preferences.getString(key(game, name), preferences.getString(key(null, name), ""));
     }
 
@@ -102,14 +175,19 @@ final class RuntimeSettings {
         option = contextual(preferences, game, option);
         String value = effective(preferences, game, option.optString("key"));
         if (value.isEmpty()) value = option.optString("default");
+        boolean frameRate = "frame_rate".equals(option.optString("key"));
         String label = value;
         JSONArray values = option.optJSONArray("values");
         JSONArray labels = option.optJSONArray("labels");
         if (values != null) {
             for (int i = 0; i < values.length(); i++) if (value.equals(values.optString(i))) label = labels.optString(i);
         }
+        if (frameRate && label.equals(value)) {
+            JSONArray names = option.optJSONArray("labels");
+            return settingValue(names.optString(0), true, false);
+        }
         return settingValue(label, isDefault(value, option),
-                game != null && !preferences.contains(key(game, option.optString("key"))));
+                !frameRate && game != null && !preferences.contains(key(game, option.optString("key"))));
     }
 
     static String settingValue(String label, boolean defaultValue, boolean inherited) {
@@ -149,19 +227,20 @@ final class RuntimeSettings {
             return;
         }
         List<String> labels = new ArrayList<>();
-        if (game != null) labels.add("Use global default");
+        boolean inherits = game != null && !"frame_rate".equals(option.optString("key"));
+        if (inherits) labels.add("Use global default");
         JSONArray names = option.optJSONArray("labels");
         for (int i = 0; i < names.length(); i++) labels.add(names.optString(i)
                 + (isDefault(values.optString(i), option) ? " (default)" : ""));
-        int offset = game == null ? 0 : 1;
+        int offset = inherits ? 1 : 0;
         String current = preferences.getString(key, "");
         if (current.isEmpty()) current = option.optString("default");
         int checked = 0;
         for (int i = 0; i < values.length(); i++) if (current.equals(values.optString(i))) checked = i + offset;
-        if (game != null && !preferences.contains(key)) checked = 0;
+        if (inherits && !preferences.contains(key)) checked = 0;
         new AlertDialog.Builder(activity).setTitle(option.optString("label"))
                 .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
-                    if (game != null && index == 0) preferences.edit().remove(key).apply();
+                    if (inherits && index == 0) preferences.edit().remove(key).apply();
                     else preferences.edit().putString(key, values.optString(index - offset)).apply();
                     dialog.dismiss();
                     redraw.run();
@@ -203,13 +282,14 @@ final class RuntimeSettings {
     }
 
     // Send effective values in the launch intent. The separate game process validates them against its own schema.
-    String serialize(SharedPreferences preferences, Game game) {
+    String serialize(SharedPreferences preferences, Game game, java.util.Set<String> frameRates) {
         JSONObject settings = new JSONObject();
         try {
             for (JSONObject option : definitions) {
                 String name = option.getString("key");
                 String value = effective(preferences, game, name);
                 if (value.isEmpty()) value = contextual(preferences, game, option).optString("default");
+                if ("frame_rate".equals(name) && !frameRates.contains(value)) value = GameFrameRates.OWN;
                 settings.put(name, value);
             }
         } catch (Exception error) {

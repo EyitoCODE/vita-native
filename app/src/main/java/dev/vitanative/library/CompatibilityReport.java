@@ -23,7 +23,7 @@ final class CompatibilityReport {
     private static void preview(Activity activity, String title, String name, String version, String outcome) {
         String subject = "Vita Native compatibility · " + title + " · " + name;
         String summary = "Game: " + name + "\nTitle ID: " + title
-                + "\nVersion: " + (version.isBlank() ? "Unknown" : version)
+                + "\nVersion: " + (version.trim().isEmpty() ? "Unknown" : version)
                 + "\nDevice: " + Build.MODEL + "\nAndroid: " + Build.VERSION.RELEASE
                 + "\nResult: " + outcome;
         EditText notes = new EditText(activity);

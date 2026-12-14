@@ -9,7 +9,7 @@ import java.nio.file.Path;
 
 /** Checks only executable headers. The builder validates the full input again after copying. */
 enum VitaExecutable {
-    RAW_ELF("eboot.bin"), SIDECAR_ELF("eboot.bin.elf"), MISSING(null), SELF(null), INVALID(null);
+    RAW_ELF("eboot.bin"), SIDECAR_ELF("eboot.bin.elf"), MISSING(null), SELF(null), PFS(null), INVALID(null);
 
     final String fileName;
 
@@ -30,7 +30,7 @@ enum VitaExecutable {
 
     private static byte[] header(OpenFile files, String name) throws IOException {
         try (var input = files.open(name)) {
-            return input == null ? null : input.readNBytes(52);
+            return input == null ? null : StreamReads.read(input, 52);
         }
     }
 

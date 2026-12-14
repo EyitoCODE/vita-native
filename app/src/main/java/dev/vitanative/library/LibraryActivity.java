@@ -34,6 +34,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -42,6 +43,7 @@ import java.util.List;
 /** Renders setup, the catalog, and profile settings. File imports and native execution are delegated to their owners. */
 public final class LibraryActivity extends Activity {
     private static final String PLAY = "dev.vitanative.library.PLAY";
+    private java.util.Map<String, LibraryFiles.Patch> localUpdates = java.util.Map.of();
     private static final String RETURN_TO_LIBRARY = "dev.vitanative.library.RETURN_TO_LIBRARY";
     private static final String TITLE_ID = "title_id";
     private static final int IMPORT_USER = 3;
@@ -55,6 +57,12 @@ public final class LibraryActivity extends Activity {
     private static final int MOVE_BUILD = 26;
     private static final int CHOOSE_NATIVE_STORAGE = 27;
     private static final int MANAGE_GAME_FILES = 28;
+    private static final int IMPORT_LSFG = 29;
+    private static final int IMPORT_GRAPHICS = 40;
+    private static final int EXPORT_GRAPHICS = 41;
+    private static final int EXPORT_FRONTEND = 42;
+    private String frontendText;
+    private String graphicsTitle, graphicsProfile;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int TEXT = BrandColors.TEXT;
@@ -86,7 +94,7 @@ public final class LibraryActivity extends Activity {
     private enum Section {
         LIBRARY("Library"), CONSOLE("Console"), GRAPHICS("Graphics"), CONTROLS("Controls"),
         SCREENS("Screens"), SAVES("Saves"), USERS("Users"), APP("App"), HELP("Help"), DEVELOPER("Developer"),
-        ABOUT("About"), DLC("DLC"), BUILD_FILES("Build files");
+        ABOUT("About"), DLC("DLC"), BUILD_FILES("Build files"), GAME_TOOLS("More tools");
 
         final String label;
 
@@ -140,7 +148,9 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        RegionalEditions.load(this);
         runtimeSettings = new RuntimeSettings(this);
+        if (state != null) frontendText = state.getString("frontend_text");
         appUpdates = new AppUpdates(this, () -> {
             if (active == Tab.SETTINGS && section == Section.ABOUT && settingsPage == 3) refreshSettings(false);
         });
@@ -170,11 +180,13 @@ public final class LibraryActivity extends Activity {
             gameSettingsFromLibrary = state.getBoolean("game_settings_from_library");
             gameSettingsOverview = state.getBoolean("game_settings_overview");
             driverScope = state.getString("driver_scope");
+            graphicsTitle = state.getString("graphics_title");
+            graphicsProfile = state.getString("graphics_profile");
             savePickerTitle = state.getString("save_picker_title");
             buildPickerTitle = state.getString("build_picker_title");
             savePickerBackup = state.getString("save_picker_backup");
             dlcPickerTitle = state.getString("dlc_picker_title");
-            pendingVita3kUser = state.getParcelable("pending_user", Uri.class);
+            pendingVita3kUser = state.getParcelable("pending_user");
             String step = state.getString("setup_step");
             if (step != null) setupStep = SetupStep.valueOf(step);
             setupSaveSummary = state.getString("setup_save_summary", "");
@@ -202,6 +214,7 @@ public final class LibraryActivity extends Activity {
                 if (isDestroyed() || isFinishing()) return;
                 List<LibraryFiles.Entry> previousEntries = libraryEntries;
                 libraryEntries = discovered.entries();
+                localUpdates = discovered.updates();
                 catalogLoaded = true;
                 unavailableLocations = discovered.unavailable();
                 if (active == Tab.SETTINGS && editingGame == null && section == Section.SAVES
@@ -218,13 +231,36 @@ public final class LibraryActivity extends Activity {
                     scanAgain = false;
                     refreshLibrary();
                 }
-                if (setupStep == null && PLAY.equals(getIntent().getAction())) handleLaunch(getIntent());
+                if (setupStep == null && (PLAY.equals(getIntent().getAction())
+                        || Intent.ACTION_VIEW.equals(getIntent().getAction()))) handleLaunch(getIntent());
             });
         }, "vita-library-scan").start();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        SAVE_WORKER.execute(() -> {
+            var roots = new java.io.File(getFilesDir(), "games").listFiles();
+            if (roots == null) return;
+            for (var root : roots) {
+                if (!HostedBuild.validTitle(root.getName())) continue;
+                try {
+                    var saves = new HostedSaves(getFilesDir(), root.getName());
+                    if (new java.io.File(root, ".update").isDirectory() && !AndroidBuildService.building(root.getName())) {
+                        try (var recovered = saves.openSession()) {
+                            runOnUiThread(() -> {
+                                if (isDestroyed() || isFinishing()) return;
+                                hostedBuilds.clear();
+                                refreshLibrary();
+                            });
+                        }
+                    }
+                    saves.finishAutomaticBackup();
+                }
+                catch (IOException failure) { android.util.Log.w("VitaNative", "Backup deferred until next resume", failure); }
+            }
+        });
+        hostedBuilds.clear();
         if (setupStep != null) {
             showSetup();
             return;
@@ -252,6 +288,7 @@ public final class LibraryActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
+        state.putString("frontend_text",frontendText);
         state.putString("selected", selected.titleId());
         state.putString("selected_name", selected.name());
         state.putString("selected_version", selected.version());
@@ -267,6 +304,8 @@ public final class LibraryActivity extends Activity {
         state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
         state.putBoolean("game_settings_overview", gameSettingsOverview);
         if (driverScope != null) state.putString("driver_scope", driverScope);
+        state.putString("graphics_title", graphicsTitle);
+        state.putString("graphics_profile", graphicsProfile);
         state.putString("save_picker_title", savePickerTitle);
         state.putString("build_picker_title", buildPickerTitle);
         state.putString("save_picker_backup", savePickerBackup);
@@ -295,6 +334,7 @@ public final class LibraryActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(page);
         heading(page, getString(R.string.setup_title), 26, TEXT).setAccessibilityHeading(true);
+        action(page, "Step-by-step setup", false, () -> SetupGuide.show(this, 0));
         switch (setupStep) {
             case SOURCE -> {
                 heading(page, getString(R.string.setup_source), 18, TEXT);
@@ -391,6 +431,10 @@ public final class LibraryActivity extends Activity {
     private void addNativeStorageControls(LinearLayout page) {
         VitaNativeStorage storage = new VitaNativeStorage(this);
         heading(page, nativeLocationLabel(storage), 15, TEXT);
+        action(page,"Check and recover game storage",false,() ->
+                runFileTask("Storage recovery failed",storage::recover,this::nativeStorageResult));
+        if (storage.interrupted()) action(page,"Resume interrupted game data move",false,() ->
+                runFileTask("Cannot resume migration",storage::resumeMove,this::nativeStorageResult));
         action(page, getString(R.string.native_storage_choose), true, this::pickNativeStorage);
         if (storage.location() != null) {
             if (GameDataStorage.supportsDirectFiles(storage.location())) {
@@ -449,9 +493,18 @@ public final class LibraryActivity extends Activity {
             saveResult(getString(R.string.native_storage_needs_access));
             return;
         }
+        new AlertDialog.Builder(this)
+                .setTitle(LibraryFiles.path(LibraryFiles.treeDocument(tree)))
+                .setMessage(R.string.native_storage_mode)
+                .setPositiveButton(R.string.native_storage_reuse, (dialog, which) -> configureStorage(tree, true))
+                .setNeutralButton(R.string.native_storage_create, (dialog, which) -> configureStorage(tree, false))
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void configureStorage(Uri tree, boolean reuse) {
         status.setText(getString(R.string.native_storage_copying));
         runFileTask(getString(R.string.native_storage_failed), () -> {
-            new VitaNativeStorage(this).configure(tree);
+            new VitaNativeStorage(this).configure(tree, reuse);
             return getString(R.string.native_storage_synced);
         }, this::nativeStorageResult);
     }
@@ -710,7 +763,16 @@ public final class LibraryActivity extends Activity {
         List<LibraryFiles.Entry> visible = libraryEntries.stream()
                 .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
         if (visible.isEmpty()) {
-            heading(page, getString(R.string.empty_filter), 22, SUBTLE);
+            int emptyMessage = switch (filter) {
+                case 1 -> R.string.empty_built_games;
+                case 2 -> R.string.empty_unbuilt_games;
+                default -> R.string.empty_filter;
+            };
+            heading(page, getString(emptyMessage), 22, SUBTLE).setAccessibilityHeading(true);
+            if (filter != 0) {
+                action(page, getString(R.string.show_all_games), true,
+                        () -> selectFilter(0, !page.isInTouchMode()));
+            }
             return;
         }
         if (!matchesFilter(selected)) selected = visible.get(0).game();
@@ -721,12 +783,12 @@ public final class LibraryActivity extends Activity {
         cards.setPadding(0, dp(compact ? 4 : 10), dp(8), dp(compact ? 4 : 12));
         rail.addView(cards);
         page.addView(rail);
-        for (LibraryFiles.Entry entry : libraryEntries) {
+        var badges = CommunityReports.badges(this);
+        for (LibraryFiles.Entry entry : visible) {
             Game game = entry.game();
-            if (!matchesFilter(game)) continue;
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
-            Button card = button(game.name(), true);
+            Button card = button(editionLabel(game), true);
             card.setMaxLines(compact ? 1 : 2);
             card.setEllipsize(android.text.TextUtils.TruncateAt.END);
             card.setContentDescription(game.name() + ", select game");
@@ -764,12 +826,26 @@ public final class LibraryActivity extends Activity {
             tile.setOnClickListener(view -> card.performClick());
             tile.setOnLongClickListener(view -> card.performLongClick());
             tile.setFocusable(false);
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(compact ? 152 : 210), dp(compact ? 86 : 210));
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(compact ? 152 : 210), dp(compact ? 106 : 234));
             position.rightMargin = dp(10);
             tile.addView(card, new LinearLayout.LayoutParams(-1, 0, 1));
             heading(tile, gameStatus(game), compact ? 11 : 14, SUBTLE).setGravity(Gravity.CENTER);
+            String rating = game.verifiedPlayable() ? "Verified · Playable"
+                    : "Reports · " + badges.getOrDefault(game.titleId(), "Unknown");
+            var badge = heading(tile, rating, compact ? 11 : 13, TEXT);
+            badge.setGravity(Gravity.CENTER);
+            badge.setOnClickListener(v -> new CommunityReports(this, game.titleId()));
+            card.setContentDescription(game.name() + ", " + game.region() + ", " + game.titleId() + ", " + rating);
             cards.addView(tile, position);
         }
+    }
+
+    private String editionLabel(Game game) {
+        for (var item : libraryEntries) {
+            if (RegionalEditions.related(game,item.game()))
+                return game.titleId() + " · " + game.name();
+        }
+        return game.name();
     }
 
     private Button buildLibraryFooter(LinearLayout root, int sidePadding, boolean compact) {
@@ -826,6 +902,7 @@ public final class LibraryActivity extends Activity {
 
     private void buildStorage(LinearLayout page) {
         availableSpace = heading(page, "", 22, TEXT);
+        action(page, "Storage breakdown", false, () -> showUsage(null));
         heading(page, getString(R.string.native_storage_title), 18, TEXT);
         heading(page, getString(R.string.native_storage_help), 15, SUBTLE);
         addNativeStorageControls(page);
@@ -837,12 +914,25 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    private void showUsage(Game game) {
+        runFileTask("Could not measure storage",
+                () -> new StorageUsage(this).report(game == null ? null : game.titleId()), report ->
+                        new AlertDialog.Builder(this).setTitle(game == null ? "Hosted storage" : game.name())
+                                .setMessage(report).setNeutralButton("Refresh", (dialog, which) -> showUsage(game))
+                                .setPositiveButton("Close", null).show());
+    }
+
     private void buildSettings(LinearLayout page) {
         Game game = editingGame;
         if (game != null) {
             if (gameSettingsOverview) buildGameOverview(page, game);
             else buildSettingsSection(page, game);
             return;
+        }
+        // A game-only page must not become the global settings screen on back or activity recreation.
+        if (section.ordinal() >= Section.DLC.ordinal()) {
+            section = Section.LIBRARY;
+            settingsPage = 0;
         }
         boolean rail = getResources().getConfiguration().screenWidthDp >= 650;
         LinearLayout body = page;
@@ -899,33 +989,68 @@ public final class LibraryActivity extends Activity {
             gameCard.addView(art, new LinearLayout.LayoutParams(-1, dp(spacious && wide ? 120 : 48)));
         }
         heading(gameCard, game.name(), spacious ? 22 : 20, TEXT).setAccessibilityHeading(true);
-        heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()), spacious ? 14 : 13, SUBTLE);
+        heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : " · " + game.version()),
+                spacious ? 14 : 13, SUBTLE);
+        if (!game.region().isEmpty()) heading(gameCard, game.region(), spacious ? 14 : 13, SUBTLE);
         heading(gameCard, gameStatus(game), spacious ? 14 : 13, SUBTLE);
-        action(gameCard, canBuild ? primaryLabel(game) : getString(R.string.play), true,
-                () -> primaryGameAction(game)).setEnabled(installed(game) || canBuild);
+        var editions = libraryEntries.stream().map(LibraryFiles.Entry::game)
+                .filter(other -> RegionalEditions.related(game,other))
+                .collect(java.util.stream.Collectors.toList());
+        if (!editions.isEmpty()) action(gameCard,"Other regional editions",false,() ->
+                new AlertDialog.Builder(this).setTitle("Separate builds and saves")
+                        .setItems(editions.stream().map(other -> other.region() + " · " + other.titleId()
+                                + "\n" + other.name() + " · " + gameStatus(other)).toArray(String[]::new),
+                                (dialog,index) -> {
+                                    selected = editions.get(index);
+                                    editingGame = selected;
+                                    gameSettingsOverview = true;
+                                    filter = 0;
+                                    showPage(false);
+                                }).setNegativeButton(android.R.string.cancel,null).show());
+        action(gameCard, canBuild || gameStorageUnavailable(game) ? primaryLabel(game) : getString(R.string.play), true,
+                () -> primaryGameAction(game)).setEnabled(installed(game) || canBuild || gameStorageUnavailable(game));
 
         LinearLayout areas = new LinearLayout(this);
         areas.setOrientation(LinearLayout.VERTICAL);
         layout.addView(areas, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
-        var sections = new java.util.LinkedHashMap<Section, String>();
-        sections.put(Section.GRAPHICS, "Image, performance and GPU driver");
-        sections.put(Section.CONSOLE, "Launch, timing, language and audio");
-        sections.put(Section.CONTROLS, "Touch, sticks and button mapping");
-        sections.put(Section.SCREENS, "Screen, picture fit and HUD");
-        sections.put(Section.SAVES, "Back up, restore and transfer saves");
-        if (hostedSetup(game) != null) sections.put(Section.DLC, "Manage installed add-ons");
-        var destinations = new java.util.ArrayList<>(sections.keySet());
-        int columns = wide ? 2 : 1;
-        int count = destinations.size();
-        for (int first = 0; first < count; first += columns) {
+        int columns = wide || layoutSize.screenWidthDp >= 400 ? 2 : 1;
+        var play = new java.util.LinkedHashMap<Section, Integer>();
+        play.put(Section.CONSOLE, R.string.game_menu_options_summary);
+        play.put(Section.CONTROLS, R.string.game_menu_controls_summary);
+        play.put(Section.GRAPHICS, R.string.game_menu_graphics_summary);
+        play.put(Section.SCREENS, R.string.game_menu_display_summary);
+        addGameSectionGroup(areas, R.string.game_menu_play, play, columns);
+
+        var data = new java.util.LinkedHashMap<Section, Integer>();
+        data.put(Section.SAVES, R.string.game_menu_saves_summary);
+        if (hostedSetup(game) != null) data.put(Section.DLC, R.string.game_menu_dlc_summary);
+        if (canBuild) data.put(Section.BUILD_FILES, R.string.game_menu_build_summary);
+        addGameSectionGroup(areas, R.string.game_menu_data, data, columns);
+
+        var more = new java.util.LinkedHashMap<Section, Integer>();
+        more.put(Section.GAME_TOOLS, R.string.game_menu_tools_summary);
+        addGameSectionGroup(areas, 0, more, 1);
+    }
+
+    private void addGameSectionGroup(LinearLayout parent, int title,
+                                     java.util.LinkedHashMap<Section, Integer> entries, int columns) {
+        if (title != 0) {
+            TextView label = heading(parent, getString(title), 15, SUBTLE);
+            label.setAccessibilityHeading(true);
+            label.setPadding(0, 0, 0, dp(6));
+        }
+        var destinations = new java.util.ArrayList<>(entries.keySet());
+        for (int first = 0; first < destinations.size(); first += columns) {
             LinearLayout row = new LinearLayout(this);
             row.setBaselineAligned(false);
-            areas.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            for (int i = first; i < Math.min(first + columns, count); i++) {
+            parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            for (int i = first; i < Math.min(first + columns, destinations.size()); i++) {
                 Section destination = destinations.get(i);
-                Button tile = button(gameSectionLabel(destination), false);
-                describeOption(tile, gameSectionLabel(destination), sections.get(destination));
-                tile.setMinHeight(dp(spacious ? (canBuild ? 64 : 72) : 56));
+                String label = gameSectionLabel(destination);
+                Button tile = button(label, false);
+                tile.setTag("game-section." + destination.name());
+                describeOption(tile, label, getString(entries.get(destination)));
+                tile.setMinHeight(dp(56));
                 tile.setPadding(dp(12), dp(7), dp(12), dp(7));
                 tile.setOnClickListener(view -> openGameSection(destination, !view.isInTouchMode()));
                 if (destination == section) sectionButton = tile;
@@ -935,18 +1060,148 @@ public final class LibraryActivity extends Activity {
                 row.addView(tile, slot);
             }
         }
-        if (canBuild) {
-            String label = getString(R.string.build_files);
-            Button details = button(label, false);
-            details.setTag("action." + label);
-            details.setOnClickListener(view -> openGameSection(Section.BUILD_FILES, !view.isInTouchMode()));
-            details.setMinHeight(dp(40));
-            areas.addView(details, new LinearLayout.LayoutParams(-1, -2));
-            int actionColumns = spacious ? 4 : layoutSize.screenWidthDp >= 360 ? 2 : 1;
-            buildFileActions(areas, game, actionColumns);
+    }
+
+    private void gameToolsHeading(LinearLayout parent, int label) {
+        TextView title = heading(parent, getString(label), 15, SUBTLE);
+        title.setAccessibilityHeading(true);
+        title.setPadding(0, dp(12), 0, 0);
+    }
+
+    private void buildGameTools(LinearLayout areas, Game game) {
+        if (hostedSetup(game) != null) {
+            gameToolsHeading(areas, R.string.game_tools_storage);
+            action(areas, "Storage breakdown", false, () -> showUsage(game));
+            action(areas, "Shader cache", false, () ->
+                runFileTask("Shader cache", () -> ShaderCache.describe(this, game.titleId()), summary ->
+                        new AlertDialog.Builder(this).setTitle(game.name() + " · Shader cache")
+                                .setMessage(summary).setNegativeButton("Keep", null)
+                                .setPositiveButton("Clear cache", (dialog, which) ->
+                                        runFileTask("Cannot clear cache", () -> ShaderCache.clear(this, game.titleId()),
+                                                message -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show()))
+                                .show()));
         }
+        if (installed(game)) {
+            gameToolsHeading(areas, R.string.game_tools_shortcuts);
+            action(areas, "Add to home screen", false, () -> pinGame(game));
+            action(areas, "ES-DE · Daijishō · Beacon", false, () -> {
+                String id = game.titleId();
+                String link = "vitanative://play/" + id;
+                String component = getComponentName().flattenToString();
+                String args = "-n " + component + " -a " + PLAY + " --es title_id ";
+                String[] values = {link, component, args + id,
+                        "%ACTION%=" + PLAY + " %EXTRA_title_id%=%BASENAME%",
+                        args + "{tags.vita_game_id}",
+                        "am start -n " + component + " -a android.intent.action.VIEW -d {file_uri} --es vita_path {file_path}"};
+                new AlertDialog.Builder(this).setTitle("Frontend shortcuts")
+                        .setItems(new String[]{"Copy VIEW link · " + link, "Copy activity component",
+                                "Copy intent arguments", "ES-DE · copy command suffix", "Daijishō · copy player arguments",
+                                "Beacon · copy custom launch", "Export ES-DE / Beacon marker (.psvita)",
+                                "Export Daijishō template (.dpt)"}, (d,i) -> {
+                            if (i < values.length) {
+                                getSystemService(android.content.ClipboardManager.class)
+                                        .setPrimaryClip(ClipData.newPlainText(game.name(), values[i]));
+                                Toast.makeText(this,"Copied launcher setting",Toast.LENGTH_SHORT).show();
+                            } else {
+                                frontendText = i == 7 ? "# Daijishou Player Template\n[vita_game_id] " + id + "\n" : link + "\n";
+                                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+                                        .putExtra(Intent.EXTRA_TITLE,id + (i == 7 ? ".dpt" : ".psvita")),EXPORT_FRONTEND);
+                            }
+                        })
+                        .setNegativeButton(android.R.string.cancel,null).show();
+            });
+            action(areas, "Copy launcher intent", false, () -> {
+                getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                        ClipData.newPlainText(game.name(), gameLink(game).toUri(Intent.URI_INTENT_SCHEME)));
+                Toast.makeText(this, "Android launch intent copied", Toast.LENGTH_SHORT).show();
+            });
+        }
+        gameToolsHeading(areas, R.string.game_tools_graphics);
+        action(areas, "Export graphics settings", false, () -> graphicsFile(game, false));
+        action(areas, "Import graphics settings", false, () -> graphicsFile(game, true));
+        gameToolsHeading(areas, R.string.game_tools_support);
+        action(areas, "Trophy progress", false, () -> runFileTask("Trophy progress",
+                () -> TrophyProgress.summary(this, game.titleId()), report ->
+                        new AlertDialog.Builder(this).setTitle(game.name() + " · Trophies")
+                                .setMessage(report).setPositiveButton("Close", null).show()));
+        action(areas, "Local compatibility and recommendations", false, () -> localCompatibility(game));
+        action(areas, "Community compatibility", false, () -> new CommunityReports(this, game.titleId()));
         action(areas, getString(R.string.report_compatibility), false,
                 () -> CompatibilityReport.open(this, game.titleId(), game.name(), game.version()));
+    }
+
+    private Intent gameLink(Game game) {
+        return new Intent(this, LibraryActivity.class).setAction(PLAY).putExtra(TITLE_ID, game.titleId());
+    }
+
+    private void localCompatibility(Game game) {
+        String prefix = key(game, "compat." + game.version() + ".");
+        String[] statusLabels = {"Unknown", "Does not boot", "Menus only", "In game", "Playable"};
+        int rating = preferences.getInt(prefix + "rating", 0);
+        boolean saved = preferences.contains(prefix + "render_scale");
+        String note = switch (game.titleId()) {
+            case "PCSE00240" -> "Muramasa · Monitor frame pacing during movement.";
+            case "PCSD00005" -> "WipEout · Check timing at the original frame rate.";
+            case "PCSF00024", "PCSA00011" -> "Gravity Rush · Start with original timing and calibrate motion controls.";
+            default -> "Start with native resolution and original timing.";
+        };
+        new AlertDialog.Builder(this).setTitle(game.name() + " · " + game.version())
+                .setMessage("My rating · " + statusLabels[rating] + "\n" + note + "\n\n"
+                        + (saved ? "Restore the graphics settings saved for this version."
+                        : "Suggested baseline · 1× resolution, recorded pipelines and frame generation off."))
+                .setNeutralButton("Rate", (d,i) -> new AlertDialog.Builder(this).setTitle("My compatibility rating")
+                        .setSingleChoiceItems(statusLabels,rating,(picker,index) -> {
+                            preferences.edit().putInt(prefix+"rating",index).apply();
+                            picker.dismiss();
+                        }).show())
+                .setNegativeButton("Save current", (d,i) -> GamePreferences.snapshot(preferences,game,prefix,false))
+                .setPositiveButton(saved ? "Restore" : "Apply baseline", (d,i) -> {
+                    if (saved) GamePreferences.snapshot(preferences,game,prefix,true);
+                    else GamePreferences.preset(preferences,game,1);
+                    refreshSettings(false);
+                }).show();
+    }
+
+    private void pinGame(Game game) {
+        var shortcuts = getSystemService(android.content.pm.ShortcutManager.class);
+        if (shortcuts == null || !shortcuts.isRequestPinShortcutSupported()) {
+            Toast.makeText(this, "This launcher does not support pinned shortcuts.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        var icon = android.graphics.drawable.Icon.createWithResource(this, getApplicationInfo().icon);
+        for (var entry : libraryEntries) {
+            if (!entry.game().titleId().equals(game.titleId()) || entry.artwork() == null) continue;
+            Drawable artwork = entry.artwork();
+            var bounds = new android.graphics.Rect(artwork.getBounds());
+            int edge = Math.max(1, Math.min(256, shortcuts.getIconMaxWidth()));
+            var image = android.graphics.Bitmap.createBitmap(edge, edge, android.graphics.Bitmap.Config.ARGB_8888);
+            try {
+                artwork.setBounds(0, 0, edge, edge);
+                artwork.draw(new android.graphics.Canvas(image));
+                icon = android.graphics.drawable.Icon.createWithBitmap(image);
+            } finally {
+                artwork.setBounds(bounds);
+            }
+            break;
+        }
+        var item = new android.content.pm.ShortcutInfo.Builder(this, "play-" + game.titleId())
+                .setShortLabel(editionLabel(game)).setIcon(icon).setIntent(gameLink(game)).build();
+        if (!shortcuts.requestPinShortcut(item, null))
+            Toast.makeText(this, "Shortcut request unavailable.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void graphicsFile(Game game, boolean importing) {
+        Intent picker = new Intent(importing ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(importing ? "*/*" : "application/json");
+        if (!importing) picker.putExtra(Intent.EXTRA_TITLE, game.titleId() + "-graphics.json");
+        graphicsTitle = game.titleId();
+        graphicsProfile = profiles.active().id();
+        try { startActivityForResult(picker, importing ? IMPORT_GRAPHICS : EXPORT_GRAPHICS); }
+        catch (android.content.ActivityNotFoundException missing) {
+            graphicsTitle = graphicsProfile = null;
+            Toast.makeText(this, "Android file picker unavailable.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void openGameSection(Section destination, boolean controller) {
@@ -954,11 +1209,13 @@ public final class LibraryActivity extends Activity {
         section = destination;
         settingsPage = 0;
         showPage(false);
-        if (!controller) return;
+        if (!controller || editingGame == null) return;
         String focus = switch (destination) {
             case SAVES -> "action.Back up saves";
             case DLC -> "action.Import DLC";
             case BUILD_FILES -> "action." + getString(R.string.build_files_export);
+            case GAME_TOOLS -> hostedSetup(editingGame) != null ? "action.Storage breakdown"
+                    : installed(editingGame) ? "action.Add to home screen" : "action.Export graphics settings";
             default -> "settings-page-0";
         };
         View target = getWindow().getDecorView().findViewWithTag(focus);
@@ -973,6 +1230,7 @@ public final class LibraryActivity extends Activity {
             case CONSOLE -> getString(R.string.game_options);
             case SCREENS -> getString(R.string.display);
             case BUILD_FILES -> getString(R.string.build_files);
+            case GAME_TOOLS -> getString(R.string.game_menu_tools);
             default -> sectionLabel(entry);
         };
     }
@@ -1032,6 +1290,12 @@ public final class LibraryActivity extends Activity {
         }
         HostedSaves saves = hostedSaves(game);
         heading(page, "Quit the game before managing saves.", 14, SUBTLE);
+        var autoPrefs = getSharedPreferences("automatic-backups", MODE_PRIVATE);
+        boolean auto = autoPrefs.getBoolean(game.titleId(), false);
+        settingRow(page, "Automatic backups", auto ? "On · keep five local copies after returning to the library" : "Off", () -> {
+            autoPrefs.edit().putBoolean(game.titleId(), !auto).apply();
+            refreshSettings(false);
+        });
         settingRow(page, getString(R.string.back_up_saves), "Keep a local copy and optionally export a ZIP",
                 () -> runSaveTask(() -> {
                     String name = saves.backup();
@@ -1087,7 +1351,7 @@ public final class LibraryActivity extends Activity {
             return;
         }
         heading(page, "Quit the game before changing DLC.", 14, SUBTLE);
-        settingRow(page, "Import DLC", "Choose a decrypted ZIP or add-on folder", () ->
+        settingRow(page, "Import DLC", "Choose ZIP or folder · matching linked licenses are used automatically", () ->
                 new AlertDialog.Builder(this).setTitle("Import DLC")
                         .setItems(new String[]{"Choose ZIP", "Choose add-on folder"},
                                 (dialog, which) -> chooseDlc(game, which == 1))
@@ -1113,6 +1377,10 @@ public final class LibraryActivity extends Activity {
                 List<LibraryFiles.DlcSource> sources = new LibraryFiles(this).dlcSources(game.titleId());
                 runOnUiThread(() -> {
                     if (!available.isAttachedToWindow() || isFinishing()) return;
+                    var pending = sources.stream().filter(item -> !names.contains(item.name()))
+                            .collect(java.util.stream.Collectors.toList());
+                    if (!pending.isEmpty()) settingRow(available, "Import all missing DLC", pending.size() + " linked add-ons",
+                            () -> runFileTask("DLC import failed", () -> addons.addMissing(pending), this::dlcResult));
                     for (LibraryFiles.DlcSource source : sources) {
                         if (!names.contains(source.name())) settingRow(available, source.name(),
                                 source.directory() ? "Install from DLC folder" : "Install ZIP from DLC folder",
@@ -1307,6 +1575,12 @@ public final class LibraryActivity extends Activity {
         move.setEnabled(ready && idle);
         restore.setEnabled(!ready && idle && build.hasData());
         delete.setEnabled(ready && idle);
+        if (build.hasData() && HostedBuild.experimentalEnabled(this) && AndroidBuildService.supportsGameLicense(this)) {
+            var patch = localUpdates.get(build.titleId);
+            if (patch != null) action(parent, "Review local update · " + patch.version(), false,
+                    () -> startActivity(build.intent().putExtra("local_update", patch.uri())));
+            action(parent, "Install game update", false, () -> startActivity(build.intent().putExtra("choose_update", true)));
+        }
         Button[] actions = {export, move, restore, delete};
         for (int first = 0; first < actions.length; first += columns) {
             LinearLayout row = new LinearLayout(this);
@@ -1378,6 +1652,10 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildSettingsSection(LinearLayout page, Game game) {
+        if (section == Section.GAME_TOOLS && game != null) {
+            buildGameTools(page, game);
+            return;
+        }
         if (section == Section.BUILD_FILES && game != null) {
             showBuildFiles(page, game);
             return;
@@ -1459,7 +1737,8 @@ public final class LibraryActivity extends Activity {
 
     private List<org.json.JSONObject> runtimeOptions(Game game, String group) {
         return runtimeSettings.group(section.name(), group).stream()
-                .filter(option -> game == null || option.optString("requires").isEmpty()
+                .filter(option -> "frame_rate".equals(option.optString("key")) ? game != null && installed(game)
+                        : game == null || option.optString("requires").isEmpty()
                         || supportsRuntimeOption(game, option.optString("requires")))
                 .collect(java.util.stream.Collectors.toList());
     }
@@ -1467,10 +1746,25 @@ public final class LibraryActivity extends Activity {
     private void buildRuntimeOptions(LinearLayout page, Game game, String group) {
         List<org.json.JSONObject> options = runtimeOptions(game, group);
         if (options.isEmpty()) return;
+        if (section == Section.CONTROLS && "Button mapping".equals(group)) {
+            settingRow(page, "Map by pressing a button", game == null ? "Profile defaults" : game.name(),
+                    () -> runtimeSettings.capture(this, preferences, game, () -> refreshSettings(false)));
+            heading(page, "Bind R2 for the rear touch cursor and L2 for the front. Adjust stick dead zones under Sticks.", 14, SUBTLE);
+        }
+        if (section == Section.CONTROLS && "Sticks".equals(group)) {
+            settingRow(page, "Set both dead zones", "Apply to the left and right sticks", () ->
+                    new AlertDialog.Builder(this).setTitle("Stick dead zones")
+                            .setItems(new String[]{"0%", "5%", "10%", "15%", "20%", "25%", "30%"}, (d, i) -> {
+                                String value = Float.toString(i / 20f);
+                                preferences.edit().putString(key(game, "runtime.stick_l_dead"), value)
+                                        .putString(key(game, "runtime.stick_r_dead"), value).apply();
+                                refreshSettings(false);
+                            }).show());
+        }
         if (section != Section.GRAPHICS) heading(page, "Applies on next launch", 15, SUBTLE);
         for (org.json.JSONObject definition : options) {
-            org.json.JSONObject option = game != null && definition.optString("key").equals("frame_rate")
-                    ? RuntimeSettings.frameRates(definition, rate -> supportsRuntimeOption(game, "frame_rate_" + rate))
+            org.json.JSONObject option = definition.optString("key").equals("frame_rate")
+                    ? RuntimeSettings.frameRates(definition, supportedFrameRates(game)::contains)
                     : definition;
             String label = option.optString("label");
             String current = RuntimeSettings.label(preferences, game, option);
@@ -1486,12 +1780,32 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    private java.util.Set<String> supportedFrameRates(Game game) {
+        Display output = getDisplay();
+        if (effectiveChoice(game, "game_display") == 1) {
+            ActivityManager manager = getSystemService(ActivityManager.class);
+            Intent launch = buildIntent(game);
+            for (Display display : secondaryDisplays()) {
+                if (launch != null && manager.isActivityStartAllowedOnDisplay(this, display.getDisplayId(), launch)) {
+                    output = display;
+                    break;
+                }
+            }
+        }
+        return GameFrameRates.supported(this, hostedSetup(game) == null ? null : hostedBuildFor(game), output);
+    }
+
     private List<String> sectionPreferenceKeys() {
         java.util.ArrayList<String> keys = new java.util.ArrayList<>(runtimeSettings.keys(section.name()));
         String[] additional = switch (section) {
             case CONSOLE -> new String[]{"launch"};
-            case GRAPHICS -> new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "driver_uri"};
-            case CONTROLS -> new String[]{SHOULDER_NAV, "touch_controls"};
+            case GRAPHICS -> new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "driver_uri",
+                    "exact_half", "trial60", "lsfg", "shader_build", "shader_warmup", "pipelines", "adaptive_fg",
+                    "guest_lto", "guest_profile", "cpu_hint", "dynamic_scale", "zero_scale", "fg_quality", "fg_multiplier", "fg_cuts", "fg_flow",
+                    "hud_position", "hud_size", "hud_opacity", "hud_mask", "ratio_w", "ratio_h",
+                    "output_w", "output_h", "fsr_input", "fsr_sharp", "protect_text", "power_guard",
+                    "preferred_driver", "preferred_revision", "preferred_device", "avoid_revision"};
+            case CONTROLS -> new String[]{SHOULDER_NAV, "touch_controls","rear_speed","rear_axis","gyro_calibrate"};
             case SCREENS -> new String[]{"game_display"};
             case APP -> new String[]{STARTUP, "last_tab"};
             default -> new String[0];
@@ -1578,10 +1892,35 @@ public final class LibraryActivity extends Activity {
             }
             case GRAPHICS -> buildGraphicsSettings(page, game);
             case CONTROLS -> {
+                if (settingsPage == 0) {
+                    for (int i=1; i<=3; i++) {
+                        final int slot = i;
+                        String label = "Controller mapping " + slot;
+                        boolean used = preferences.getBoolean("mapping."+slot+".used",false);
+                        action(page,label + (used ? "" : " · empty"),false,() -> {
+                            var picker = new AlertDialog.Builder(this).setTitle(label)
+                                    .setMessage("Save the current button bindings for use across games in this user profile.")
+                                    .setNegativeButton(android.R.string.cancel,null)
+                                    .setNeutralButton(used ? "Overwrite" : "Save", (d,n) -> {
+                                        runtimeSettings.controllerSlot(preferences,game,slot,true);
+                                        refreshSettings(false);
+                                    });
+                            if (used) picker.setPositiveButton("Apply", (d,n) -> {
+                                runtimeSettings.controllerSlot(preferences,game,slot,false);
+                                refreshSettings(false);
+                            });
+                            picker.show();
+                        });
+                    }
+                    settingChoice(page,"Calibrate gyro at launch","gyro_calibrate",GRAPHICS_TOGGLE,game);
+                    heading(page,"Hold the controller still for two seconds when motion input starts. Calibration is repeated after a controller disconnect.",15,SUBTLE);
+                }
                 if (settingsPage == 0 && game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
                         new String[]{"On", "Off"}, null);
                 if (settingsPage == 0) heading(page, "Use the D-pad to move, confirm to select, and Back to return. Hold a game tile for its configuration.", 15, SUBTLE);
                 else if (settingsPage == 2) {
+                    settingChoice(page,"Rear cursor speed","rear_speed",new String[]{"Default","Normal","Half","1.5×","Double"},game);
+                    settingChoice(page,"Rear cursor axes","rear_axis",new String[]{"Default","Standard","Invert X","Invert Y","Invert both"},game);
                     settingChoice(page, "Touch controls", "touch_controls",
                             new String[]{"Default", "Automatic", "Always show", "Hide"}, game);
                     heading(page, "Swipe in from the left edge, press Back, or press the controller Guide button to open the game sidebar.", 15, SUBTLE);
@@ -1621,6 +1960,10 @@ public final class LibraryActivity extends Activity {
                     action(page, "GitHub issues", false, () -> openWeb(PROJECT + "/issues"));
                     break;
                 }
+                action(page, "Step-by-step setup", false, () -> SetupGuide.show(this, 0));
+                action(page, "Community compatibility", false, () -> new CommunityReports(this, ""));
+                action(page, "Device compatibility", false, () -> showDeviceReport(false));
+                action(page, "Recent crash report", false, () -> showDeviceReport(true));
                 action(page, "Build and setup guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
             }
             case DEVELOPER -> {
@@ -1631,6 +1974,7 @@ public final class LibraryActivity extends Activity {
                     break;
                 }
                 String diagnostics = diagnostics(target);
+                action(page, "Recent crash report", false, () -> showDeviceReport(true));
                 heading(page, diagnostics, 15, SUBTLE);
                 action(page, "Copy diagnostics", false, () -> {
                     getSystemService(ClipboardManager.class).setPrimaryClip(
@@ -1735,10 +2079,125 @@ public final class LibraryActivity extends Activity {
         if (settingsPage == 3) return;
         if (settingsPage == 1) {
             settingChoice(page, "FPS overlay", "fps_overlay", OSD_CHOICES, game);
-            heading(page, "Set game timing under Console → Game. Higher frame-rate limits depend on the game's build.", 15, SUBTLE);
+            if (game == null || hostedSetup(game) != null) {
+                settingChoice(page, "ARM64 build optimization", "guest_lto",
+                        new String[]{"Default", "Standard", "Whole module · ThinLTO"}, game);
+                settingChoice(page, "Profile-guided layout", "guest_profile",
+                        new String[]{"Default", "Off", "Collect on next build", "Optimize on next build"}, game);
+                heading(page, "Build with Collect, play representative scenes, then rebuild with Optimize. Collection adds CPU overhead. Profiles stay in the local cache.", 15, SUBTLE);
+                settingChoice(page, "Snapdragon thread scheduling", "cpu_hint", GRAPHICS_TOGGLE, game);
+                settingChoice(page, "Dynamic render scale", "dynamic_scale",
+                        new String[]{"Default", "Off", "Target 30 FPS", "Target 60 FPS"}, game);
+                heading(page, "Uses the starting render scale as a ceiling. Choose 2× or higher for dynamic scaling.", 15, SUBTLE);
+                heading(page, "ThinLTO optimizes across generated files on the next build. It needs more memory and may increase build time.", 15, SUBTLE);
+                settingChoice(page, "Build-time shaders", "shader_build",
+                        new String[]{"Default", "Fast build", "Balanced", "Maximum precompilation"}, game);
+                heading(page, "Fast skips precompilation. Balanced allows 32 MB of shaders and 16 MB of textures. Maximum allows 128 MB of shaders and 64 MB of textures. Unmatched assets load during play.", 15, SUBTLE);
+                settingChoice(page, "Shader warm-up", "shader_warmup",
+                        new String[]{"Default", "Light", "Balanced", "Aggressive"}, game);
+                settingChoice(page, "Vulkan pipeline precompilation", "pipelines",
+                        new String[]{"Default", "On demand", "Recorded pipelines", "Recorded + predicted"}, game);
+                heading(page, "Recorded pipelines reuse previous sessions. Prediction also prepares likely combinations on the active driver and may add load.", 15, SUBTLE);
+                heading(page, "Controls background shader work during play. Aggressive warm-up may increase CPU load.", 15, SUBTLE);
+                action(page, "Full overlay metrics", false, () -> chooseMetrics(game));
+                settingChoice(page, "Overlay position", "hud_position",
+                        new String[]{"Default", "Top left", "Top right", "Bottom left", "Bottom right"}, game);
+                settingChoice(page, "Overlay size", "hud_size",
+                        new String[]{"Default", "Small", "Medium", "Large"}, game);
+                settingChoice(page, "Overlay opacity", "hud_opacity",
+                        new String[]{"Default", "55%", "85%", "100%"}, game);
+            }
+            if (FrameGeneration.available(this) && (game == null || hostedSetup(game) != null)) {
+                boolean ready = FrameGeneration.ready(this);
+                boolean zero = FrameGeneration.zeroAvailable(this);
+                int suggestion = GraphicsPolicy.recommend(this);
+                String advice = suggestion == 3 ? "ZeroFG 2×" : suggestion == 2 ? "Lossless Scaling 2×" : "Off";
+                heading(page, "Suggested for this device · " + advice
+                        + ". Based on display refresh, Vulkan support, memory, power and available engines."
+                        + (suggestion == 1 ? "" : " Applies Performance quality and adaptive pacing."), 15, SUBTLE);
+                action(page, "Apply suggestion · " + advice, false, () -> {
+                    var edit = preferences.edit().putInt(key(game, "lsfg"), suggestion);
+                    if (suggestion != 1) edit.putInt(key(game, "fg_multiplier"), 1)
+                            .putInt(key(game, "adaptive_fg"), 2).putInt(key(game, "fg_quality"), 1);
+                    edit.apply();
+                    showPage(false);
+                });
+                settingChoice(page, "Battery and thermal guard", "power_guard", GRAPHICS_TOGGLE, game);
+                heading(page, "Temporarily use 1× rendering and pause interpolation in battery saver, at 20% or less while unplugged, or during severe thermal pressure.", 15, SUBTLE);
+                settingChoice(page, "Protect HUD and subtitles", "protect_text", GRAPHICS_TOGGLE, game);
+                heading(page, "Skips interpolation when sharp text-like edges change near the screen borders. Adds CPU sampling.", 15, SUBTLE);
+                settingChoice(page, "Frame generation · experimental", "lsfg",
+                        new String[]{"Default", "Off", ready ? "Lossless Scaling" : "Lossless Scaling · import DLL first",
+                                zero ? "ZeroFG" : "ZeroFG · unavailable in this build"}, game);
+                if (zero) heading(page, "ZeroFG uses Vulkan 1.3 and needs no DLL.", 15, SUBTLE);
+                settingChoice(page, "Interpolation quality", "fg_quality",
+                        new String[]{"Default", "Performance", "Quality"}, game);
+                settingChoice(page, "Output multiplier", "fg_multiplier",
+                        new String[]{"Default", "2×", "3×", "4×"}, game);
+                heading(page, "Quality uses ZeroFG’s layered model or the standard Lossless Scaling model. Higher multipliers require more GPU memory.", 15, SUBTLE);
+                settingChoice(page, "ZeroFG interpolation resolution", "zero_scale",
+                        new String[]{"Default", "100%", "75%", "50%"}, game);
+                settingChoice(page, "Lossless Scaling motion resolution", "fg_flow",
+                        new String[]{"Default", "Follow quality", "25%", "50%", "75%", "100%"}, game);
+                heading(page, "Motion estimation runs at 50% in Performance and 100% in Quality unless overridden. Game resolution stays unchanged.", 15, SUBTLE);
+                settingChoice(page, "Frame generation pacing", "adaptive_fg",
+                        new String[]{"Default", "Fixed", "Adaptive"}, game);
+                heading(page, "Adaptive pauses interpolation when game FPS approaches the display limit or processing falls behind. It retries when there is room.", 15, SUBTLE);
+                settingChoice(page, "Scene change detection", "fg_cuts", GRAPHICS_TOGGLE, game);
+                heading(page, "Skip intermediate frames across abrupt scene changes. Reading frame samples can add overhead.", 15, SUBTLE);
+                action(page, ready ? "Replace Lossless.dll shaders" : "Import Lossless.dll", false, () ->
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_LSFG));
+                heading(page, "Use your own Steam Lossless Scaling DLL. Only converted shaders are kept. "
+                        + "Interpolation may add latency and visual artifacts. Applies on next hosted launch.", 15, SUBTLE);
+            }
+            if (game != null && installed(game) && GameFrameRates.offersTrial(this, hostedBuildFor(game))) {
+                String trial = key(game, "trial60");
+                boolean enabled = preferences.getBoolean(trial, false);
+                settingRow(page, "Experimental 60 FPS", enabled ? "Enabled for matching profiles" : "Off", () -> {
+                    if (enabled) {
+                        preferences.edit().remove(trial).apply();
+                        refreshSettings(false);
+                    } else new AlertDialog.Builder(this).setTitle("Allow experimental 60 FPS?")
+                            .setMessage("Only available after rebuilding with a matching timing profile and a compatible display. Animation, audio or game speed may be wrong. Choose the rate under Game options → Game.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Allow", (dialog, which) -> {
+                                preferences.edit().putBoolean(trial, true).apply();
+                                refreshSettings(false);
+                            }).show();
+                });
+            }
+            heading(page, "Choose the frame rate under Game options → Game. Available rates depend on the build and display.", 15, SUBTLE);
             return;
         }
+        settingRow(page, "Performance profile", GamePreferences.current(preferences, game), () ->
+                new AlertDialog.Builder(this).setTitle("Performance profile")
+                        .setItems(GamePreferences.NAMES, (dialog, which) ->
+                                new AlertDialog.Builder(this).setTitle(GamePreferences.NAMES[which])
+                                        .setMessage(GamePreferences.DESCRIPTIONS[which]
+                                                + " This turns off frame generation. Adjust individual settings to customize the profile.")
+                                        .setNegativeButton("Cancel", null).setPositiveButton("Apply", (confirm, button) -> {
+                                            GamePreferences.preset(preferences, game, which);
+                                            refreshSettings(false);
+                                        }).show()).show());
+        settingRow(page, "Mali and low-power preset", "System driver · native resolution · anti-aliasing off", () -> {
+            preferences.edit().putString(key(game, "driver_uri"), "")
+                    .putInt(key(game, "render_scale"), 1).putInt(key(game, "post_aa"), 1)
+                    .putString(key(game, "runtime.sharpen"), "0").apply();
+            refreshSettings(false);
+        });
+        settingChoice(page, "Precise shader conversion", "exact_half", GRAPHICS_TOGGLE, game);
+        heading(page, "Try On for broken lighting or shader glitches on Mali. This can reduce performance.", 14, SUBTLE);
         settingChoice(page, "Render scale", "render_scale", RENDER_SCALES, game);
+        if (game == null || hostedSetup(game) != null) {
+            dimensions(page, game, "ratio", "Custom aspect ratio");
+            dimensions(page, game, "output", "Output resolution");
+            heading(page, "Aspect overrides require a widescreen-compatible game. Match the output buffer to the display shape to avoid stretching.", 15, SUBTLE);
+            settingChoice(page, "FSR input scale", "fsr_input",
+                    new String[]{"Default", "Game setting", "Quality · one scale lower", "Performance · half scale"}, game);
+            settingChoice(page, "FSR sharpening", "fsr_sharp",
+                    new String[]{"Default", "Game setting", "Off", "Light", "Medium", "Strong"}, game);
+            heading(page, "Requires active FSR in a supported game. Upscaling requires at least 2× render scale. Custom sharpening replaces final CAS during FSR.", 15, SUBTLE);
+        }
         settingChoice(page, "Anti-aliasing", "post_aa", GRAPHICS_TOGGLE, game);
 
     }
@@ -1758,17 +2217,130 @@ public final class LibraryActivity extends Activity {
         return DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download");
     }
 
+    private void dimensions(LinearLayout page, Game game, String prefix, String label) {
+        String x = prefix + "_w", y = prefix + "_h";
+        boolean ratio = prefix.equals("ratio");
+        int w = effectiveChoice(game, x), h = effectiveChoice(game, y);
+        String current = w == 0 ? "Automatic" : w + (ratio ? ":" : " × ") + h;
+        action(page, label + " · " + current, false, () -> {
+            var field = new android.widget.EditText(this);
+            field.setSingleLine(true);
+            field.setHint(ratio ? "21:9" : "1920x1080");
+            if (w > 0) field.setText(w + (ratio ? ":" : "x") + h);
+            var builder = new AlertDialog.Builder(this).setTitle(label).setView(field)
+                    .setNegativeButton("Automatic", (d,i) -> {
+                        preferences.edit().putInt(key(game,x),0).putInt(key(game,y),0).apply();
+                        showPage(false);
+                    }).setPositiveButton("Save", null);
+            if (game != null) builder.setNeutralButton("Use global", (d,i) -> {
+                preferences.edit().remove(key(game,x)).remove(key(game,y)).apply();
+                showPage(false);
+            });
+            var dialog = builder.show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String value = field.getText().toString().trim();
+                if (value.matches("[0-9]{1,4}\\s*[:xX×]\\s*[0-9]{1,4}")) {
+                    String[] parts = value.split("\\s*[:xX×]\\s*");
+                    int a = Integer.parseInt(parts[0]), b = Integer.parseInt(parts[1]);
+                    if (ratio ? b > 0 && a >= 1.324*b && a <= 4.41*b : GraphicsPolicy.valid(a,b)) {
+                        preferences.edit().putInt(key(game,x),a).putInt(key(game,y),b).apply();
+                        dialog.dismiss();
+                        showPage(false);
+                        return;
+                    }
+                }
+                field.setError(ratio ? "Use a ratio between 4:3 and 4.41:1" : "Use even dimensions from 320×240 to 3840×2160");
+            });
+        });
+    }
+
+    private void chooseMetrics(Game game) {
+        String[] labels = {"FPS", "Frame graph", "1% low", "Frame time", "GPU", "CPU clock",
+                "Temperature", "Power", "Battery", "Game memory", "RAM", "Driver"};
+        int mask = effectiveChoice(game, "hud_mask");
+        boolean[] picked = new boolean[labels.length];
+        for (int i=0; i<picked.length; i++) picked[i] = mask == 0 || (mask & (1 << i)) != 0;
+        var picker = new AlertDialog.Builder(this).setTitle("Full overlay metrics")
+                .setMultiChoiceItems(labels, picked, (d,i,on) -> picked[i] = on)
+                .setNeutralButton(game == null ? "All" : "Use global", (d,i) ->
+                        preferences.edit().remove(key(game,"hud_mask")).apply())
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton("Save", null).show();
+        picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int bits = 0;
+            for (int j=0; j<picked.length; j++) if (picked[j]) bits |= 1 << j;
+            if (bits == 0) {
+                Toast.makeText(this, "Select a metric or turn off the FPS overlay.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            preferences.edit().putInt(key(game,"hud_mask"),bits).apply();
+            picker.dismiss();
+        });
+    }
+
     private void driverSettings(LinearLayout page, Game game) {
         String uri = driverUri(game);
         GpuDrivers drivers = new GpuDrivers(this);
         heading(page, drivers.label(uri), 23, TEXT);
+        String saved = preferences.getString(key(game,"preferred_driver"), null);
+        String avoided = preferences.getString(key(game,"avoid_revision"), "");
+        List<GpuDrivers.Driver> choices = drivers.all();
+        boolean usable = saved != null && (saved.isEmpty() || (!drivers.revision(saved).isEmpty()
+                && android.os.Build.FINGERPRINT.equals(preferences.getString(key(game,"preferred_device"), ""))
+                && !drivers.revision(saved).equals(avoided)
+                && drivers.revision(saved).equals(preferences.getString(key(game,"preferred_revision"), ""))));
+        String recommended = usable ? saved : "";
+        heading(page, "Suggested · " + drivers.label(recommended) + (usable
+                ? " · saved preference for this profile"
+                : GraphicsPolicy.qualcomm() ? " · baseline until you confirm a specific Adreno driver"
+                : " · custom Adreno drivers require compatible Qualcomm hardware"), 15, SUBTLE);
+        if (saved != null && !usable) heading(page, "Saved revision unavailable, flagged or device software changed. Review the driver before saving again.", 15, SUBTLE);
+        if (!usable) {
+            for (GpuDrivers.Driver item : choices) {
+                if (drivers.candidate(item) && !item.revision().equals(avoided)) {
+                    heading(page, "Alternative for this GPU family · " + item.label()
+                            + ". Based on ZIP metadata only. Confirm game compatibility before saving.", 15, SUBTLE);
+                    break;
+                }
+            }
+        }
+        if (!recommended.equals(uri)) action(page, "Apply suggested driver", false, () -> {
+            preferences.edit().putString(key(game,"driver_uri"), recommended).apply();
+            showPage(false);
+        });
+        if (game != null) {
+            action(page, "Remember current driver for this game", false, () -> {
+                var edit = preferences.edit().putString(key(game,"preferred_driver"),uri)
+                        .putString(key(game,"preferred_device"),android.os.Build.FINGERPRINT)
+                        .putString(key(game,"preferred_revision"),drivers.revision(uri));
+                if (avoided.equals(drivers.revision(uri))) edit.remove(key(game,"avoid_revision"));
+                edit.apply();
+                showPage(false);
+            });
+            if (!drivers.revision(uri).isEmpty()) action(page, "Flag this revision and use system driver", false, () -> {
+                preferences.edit().putString(key(game,"avoid_revision"),drivers.revision(uri))
+                        .putString(key(game,"driver_uri"),"").apply();
+                showPage(false);
+            });
+            if (!avoided.isEmpty()) action(page, "Clear flagged revision", false, () -> {
+                preferences.edit().remove(key(game,"avoid_revision")).apply();
+                showPage(false);
+            });
+            if (saved != null) action(page, "Forget driver preference", false, () -> {
+                preferences.edit().remove(key(game,"preferred_driver")).remove(key(game,"preferred_revision"))
+                        .remove(key(game,"preferred_device")).apply();
+                showPage(false);
+            });
+        }
         action(page, "Select GPU driver", false, () -> {
             List<GpuDrivers.Driver> available = drivers.all();
             String[] labels = new String[available.size() + 1];
             labels[0] = "System GPU driver (default)";
             int checked = 0;
             for (int i = 0; i < available.size(); i++) {
-                labels[i + 1] = available.get(i).label();
+                var item = available.get(i);
+                labels[i + 1] = item.label() + "\n" + (!avoided.isEmpty() && avoided.equals(item.revision())
+                        ? "Flagged for this game" : drivers.compatibility(item));
                 if (available.get(i).uri().equals(uri)) checked = i + 1;
             }
             new AlertDialog.Builder(this).setTitle("Select GPU driver")
@@ -1833,6 +2405,15 @@ public final class LibraryActivity extends Activity {
         } catch (PackageManager.NameNotFoundException error) {
             return "";
         }
+    }
+
+    private void showDeviceReport(boolean history) {
+        String heading = history ? "Recent crash report" : "Device compatibility";
+        runFileTask(heading, () -> "Vita Native " + version() + "\n" + DeviceReport.describe(this, history),
+                message -> new AlertDialog.Builder(this).setTitle(heading).setMessage(message)
+                        .setNeutralButton("Copy", (d, i) -> getSystemService(ClipboardManager.class)
+                                .setPrimaryClip(ClipData.newPlainText(heading, message)))
+                        .setPositiveButton("Close", null).show());
     }
 
     private String diagnostics(Game game) {
@@ -2002,7 +2583,11 @@ public final class LibraryActivity extends Activity {
 
     private int defaultChoice(String name) {
         return switch (name) {
-            case "render_scale", "fps_overlay", "touch_controls" -> 1;
+            case "rear_speed","rear_axis","gyro_calibrate" -> 1;
+            case "fsr_input", "fsr_sharp", "power_guard", "protect_text" -> 1;
+            case "render_scale", "fps_overlay", "touch_controls", "lsfg" -> 1;
+            case "hud_position", "guest_lto", "guest_profile", "cpu_hint", "dynamic_scale", "zero_scale", "fg_quality", "fg_multiplier", "fg_cuts", "fg_flow" -> 1;
+            case "shader_build", "shader_warmup", "pipelines", "adaptive_fg", "hud_size", "hud_opacity" -> 2;
             case "post_aa" -> 2;
             default -> 0;
         };
@@ -2029,6 +2614,17 @@ public final class LibraryActivity extends Activity {
             int checked = override && !preferences.contains(preference) ? 0 : stored - first + (override ? 1 : 0);
             new AlertDialog.Builder(this).setTitle(label)
                     .setSingleChoiceItems(choices.toArray(new String[0]), checked, (dialog, index) -> {
+                        if ("lsfg".equals(name)) {
+                            int engine = index - (override ? 1 : 0) + first;
+                            if (engine == 2 && !FrameGeneration.ready(this)) {
+                                Toast.makeText(this, "Import Lossless.dll first.", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            if (engine == 3 && !FrameGeneration.zeroAvailable(this)) {
+                                Toast.makeText(this, "This build does not include ZeroFG.", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                        }
                         if (override && index == 0) preferences.edit().remove(preference).apply();
                         else preferences.edit().putInt(preference, index - (override ? 1 : 0) + first).apply();
                         rememberTab();
@@ -2045,7 +2641,8 @@ public final class LibraryActivity extends Activity {
         if (active == Tab.BUILDS) {
             buildState.setText(gameStatus(selected));
             buildPlay.setText(primaryLabel(selected));
-            buildPlay.setEnabled(installed(selected) || hostedBuildFor(selected).canBuild() || hostedSetup(selected) != null);
+            buildPlay.setEnabled(gameStorageUnavailable(selected) || installed(selected)
+                    || hostedBuildFor(selected).canBuild() || hostedSetup(selected) != null);
         }
         if (active == Tab.STORAGE) {
             long free = new StatFs(getFilesDir().getPath()).getAvailableBytes();
@@ -2079,11 +2676,11 @@ public final class LibraryActivity extends Activity {
         selected = game;
         boolean installed = installed(game);
         title.setText(game.name());
-        details.setText(game.titleId() + (game.version().isEmpty() ? "" : "  ·  " + game.version()) + "  ·  "
+        details.setText(game.titleId() + " · " + game.region() + (game.version().isEmpty() ? "" : "  ·  " + game.version()) + "  ·  "
                 + gameStatus(game));
         gameSettingsButton.setEnabled(canOpenGameSettings(game));
         playButton.setText(primaryLabel(game));
-        playButton.setEnabled(installed || hasBuildPath(game));
+        playButton.setEnabled(gameStorageUnavailable(game) || installed || hasBuildPath(game));
     }
 
     private HostedBuild hostedBuildFor(Game game) {
@@ -2107,23 +2704,27 @@ public final class LibraryActivity extends Activity {
     }
 
     // A packaged title can enter hosted setup before its data is present. Experimental titles need a complete local build.
+    private String bundledTitle;
+
     private Intent hostedSetup(Game game) {
+        if ("".equals(bundledTitle)) return null;
         Intent setup = new Intent().setClassName(getPackageName(), "org.projectnativ.app.SetupActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("hosted_title", game.titleId());
-        try {
-            Bundle metadata = getPackageManager().getActivityInfo(setup.getComponent(),
-                    PackageManager.GET_META_DATA).metaData;
-            String title = metadata == null ? HostedBuild.TITLE
-                    : metadata.getString("dev.vitanative.hosted_title", HostedBuild.TITLE);
-            if (game.titleId().equals(title)) return setup;
-            HostedBuild build = hostedBuildFor(game);
-            if (build.experimental() && build.ready()) {
-                return setup.putExtra("experimental_title", game.titleId()).putExtra("game_name", game.name());
+        if (bundledTitle == null) {
+            try {
+                Bundle metadata = getPackageManager().getActivityInfo(setup.getComponent(),
+                        PackageManager.GET_META_DATA).metaData;
+                bundledTitle = metadata == null ? HostedBuild.TITLE
+                        : metadata.getString("dev.vitanative.hosted_title", HostedBuild.TITLE);
+            } catch (PackageManager.NameNotFoundException missing) {
+                bundledTitle = "";
+                return null;
             }
-            return null;
-        } catch (PackageManager.NameNotFoundException missing) {
-            return null;
         }
+        HostedBuild build = hostedBuildFor(game);
+        if (build.experimental() && build.ready())
+            return setup.putExtra("experimental_title", game.titleId()).putExtra("game_name", game.name());
+        return game.titleId().equals(bundledTitle) ? setup : null;
     }
 
     private boolean hasBuildPath(Game game) {
@@ -2158,8 +2759,12 @@ public final class LibraryActivity extends Activity {
         return false;
     }
 
+    private boolean gameStorageUnavailable(Game game) {
+        return GameDataStorage.unavailable(hostedBuildFor(game));
+    }
+
     private String gameStatus(Game game) {
-        if (GameDataStorage.unavailable(hostedBuildFor(game))) return getString(R.string.native_storage_disconnected);
+        if (gameStorageUnavailable(game)) return getString(R.string.game_storage_unavailable);
         if (game.verifiedPlayable()) return "Fully playable";
         if (installed(game)) {
             if (hostedBuildFor(game).experimental()) return "Experimental build";
@@ -2172,6 +2777,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private String primaryLabel(Game game) {
+        if (gameStorageUnavailable(game)) return getString(R.string.open_storage_settings);
         if (installed(game)) return getString(R.string.play);
         if (AndroidBuildService.building(game.titleId()) || AndroidBuildService.queued(game.titleId())) return getString(R.string.view_build);
         return hasBuildPath(game) ? getString(R.string.build) : getString(R.string.unavailable);
@@ -2179,8 +2785,9 @@ public final class LibraryActivity extends Activity {
 
     // The same tile action opens an installed game or passes a discovered source URI to the build screen.
     private void primaryGameAction(Game game) {
-        if (GameDataStorage.unavailable(hostedBuildFor(game))) {
-            saveResult(getString(R.string.native_storage_disconnected));
+        if (gameStorageUnavailable(game)) {
+            openNativeStorage();
+            status.setText(R.string.native_storage_disconnected);
             return;
         }
         if (installed(game)) play(game);
@@ -2223,12 +2830,32 @@ public final class LibraryActivity extends Activity {
             switchTab(Tab.LIBRARY, false);
             return;
         }
-        if (!PLAY.equals(intent.getAction())) return;
-        String id = intent.getStringExtra(TITLE_ID);
+        String id;
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) {
+            Uri data = intent.getData();
+            if (data == null || !data.isHierarchical()) return;
+            if ("vitanative".equals(data.getScheme()) && "play".equals(data.getHost())
+                    && data.getPathSegments().size() == 1) id = data.getLastPathSegment();
+            else if ("content".equals(data.getScheme()) || "file".equals(data.getScheme())) {
+                String path = intent.getStringExtra("vita_path");
+                if (path == null || !path.toLowerCase(java.util.Locale.ROOT).endsWith(".psvita"))
+                    path = data.getLastPathSegment();
+                if (path == null) return;
+                id = path.substring(path.lastIndexOf('/')+1).replaceFirst("(?i)\\.(psvita|vita|vitanative)$","");
+            } else return;
+        } else if (PLAY.equals(intent.getAction())) id = intent.getStringExtra(TITLE_ID);
+        else return;
+        if (id != null && id.matches("(?i)PCS[A-I]-?[0-9]{5}"))
+            id = id.replace("-","").toUpperCase(java.util.Locale.ROOT);
+        if (id == null || !HostedBuild.validTitle(id)) {
+            setIntent(new Intent(Intent.ACTION_MAIN));
+            launchError("Pass a Vita title ID or vitanative://play/TITLE_ID.");
+            return;
+        }
         Game requested = libraryGame(id);
         boolean alreadyInstalled = requested != null && installed(requested);
         // An external launch for an unbuilt title needs the catalog's linked game folder.
-        if (requested != null && !catalogLoaded && !alreadyInstalled) return;
+        if (!catalogLoaded && !alreadyInstalled) return;
         setIntent(new Intent(Intent.ACTION_MAIN));
         if (requested == null || !alreadyInstalled && !hasBuildPath(requested)) {
             launchError("This game has no supported native build.");
@@ -2289,13 +2916,44 @@ public final class LibraryActivity extends Activity {
             launchError("Install the native Android build for " + game.name() + " first.");
             return;
         }
+        if (hosted != null) {
+            launch.putExtra("vita_profile", profiles.active().id());
+            launch.putExtra("vita_cache_version", game.version());
+            for (String key : new String[]{"hud_position", "hud_size", "hud_opacity"}) {
+                int choice = applyGraphics ? effectiveChoice(game, key) : 0;
+                launch.putExtra("vita_" + key, choice == 0 ? defaultChoice(key) : choice);
+            }
+            launch.putExtra("vita_cache_driver", "system");
+            for (String option : new String[]{"rear_speed","rear_axis","gyro_calibrate",
+                    "ratio_w","ratio_h","output_w","output_h","hud_mask",
+                    "fsr_input","fsr_sharp","protect_text","power_guard"})
+                launch.putExtra("vita_" + option, applyGraphics ? effectiveChoice(game, option) : 0);
+            for (String option : new String[]{"dynamic_scale", "cpu_hint", "zero_scale"})
+                launch.putExtra("vita_" + option, applyGraphics ? effectiveChoice(game, option) : 1);
+            launch.putExtra("vita_warmup", applyGraphics ? effectiveChoice(game, "shader_warmup") : 2);
+            launch.putExtra("vita_pipelines", applyGraphics ? effectiveChoice(game, "pipelines") : 2);
+            launch.putExtra("vita_adaptive_fg", effectiveChoice(game, "adaptive_fg") != 1);
+            launch.putExtra("vita_fg_quality", effectiveChoice(game, "fg_quality") == 2);
+            launch.putExtra("vita_fg_flow", effectiveChoice(game, "fg_flow"));
+            launch.putExtra("vita_fg_cuts", effectiveChoice(game, "fg_cuts") == 2);
+            launch.putExtra("vita_fg_multiplier", Math.max(2, Math.min(4, effectiveChoice(game, "fg_multiplier") + 1)));
+            launch.putExtra("vita_lsfg", applyGraphics && effectiveChoice(game, "lsfg") == 2
+                    && FrameGeneration.available(this) && FrameGeneration.ready(this));
+            launch.putExtra("vita_zerofg", applyGraphics && effectiveChoice(game, "lsfg") == 3
+                    && FrameGeneration.zeroAvailable(this));
+            launch.putExtra("vita_backup", getSharedPreferences("automatic-backups", MODE_PRIVATE)
+                    .getBoolean(game.titleId(), false));
+        }
         if (applyGraphics && supportsGraphics(launch)) {
             Bundle graphics = new Bundle();
             for (String key : new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "touch_controls"}) {
                 int value = effectiveChoice(game, key);
                 graphics.putInt(key, value == 0 ? defaultChoice(key) : value);
             }
-            graphics.putString("runtime_settings", runtimeSettings.serialize(preferences, game));
+            graphics.putBoolean("exact_half", effectiveChoice(game, "exact_half") == 2);
+            graphics.putBoolean("trial60", preferences.getBoolean(key(game, "trial60"), false));
+            graphics.putString("runtime_settings", runtimeSettings.serialize(preferences, game,
+                    hosted == null ? java.util.Set.of(GameFrameRates.OWN) : supportedFrameRates(game)));
             launch.putExtra(NATIVE_GRAPHICS, graphics);
             String driver = systemDriver ? "" : driverUri(game);
             if (!driver.isEmpty()) {
@@ -2311,6 +2969,8 @@ public final class LibraryActivity extends Activity {
                 }
                 graphics.putString("driver_uri", driver);
                 graphics.putString("driver_revision", new GpuDrivers(this).revision(driver));
+                if (hosted != null) launch.putExtra("vita_driver_name", new GpuDrivers(this).label(driver));
+                if (hosted != null) launch.putExtra("vita_cache_driver", driver + "\n" + graphics.getString("driver_revision"));
                 launch.setClipData(ClipData.newRawUri("GPU driver", uri));
                 launch.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             }
@@ -2338,6 +2998,57 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == EXPORT_FRONTEND) {
+            String content = frontendText;
+            frontendText = null;
+            if (result == RESULT_OK && data != null && data.getData() != null && content != null)
+                runFileTask("Launcher export failed", () -> {
+                    try (var out = getContentResolver().openOutputStream(data.getData(),"wt")) {
+                        if (out == null) throw new IOException("Cannot write shortcut");
+                        out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    return "Launcher file exported";
+                }, message -> Toast.makeText(this,message,Toast.LENGTH_SHORT).show());
+            return;
+        }
+        if (request == IMPORT_GRAPHICS || request == EXPORT_GRAPHICS) {
+            String id = graphicsTitle, profile = graphicsProfile;
+            graphicsTitle = graphicsProfile = null;
+            if (result != RESULT_OK || data == null || data.getData() == null || id == null) return;
+            Game game = libraryGame(id);
+            if (game == null || !profiles.active().id().equals(profile)) {
+                Toast.makeText(this, "Reopen the game in the original profile.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            var prefs = preferences;
+            Uri uri = data.getData();
+            if (request == EXPORT_GRAPHICS) {
+                runFileTask("Could not export graphics settings", () -> GamePreferences.export(this, uri, prefs, game),
+                        message -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show());
+            } else {
+                runFileTask("Could not import graphics settings", () -> GamePreferences.read(this, uri, game), choices ->
+                        new AlertDialog.Builder(this).setTitle("Import settings for " + game.name() + "?")
+                                .setMessage("Replace " + choices.size() + " graphics options for this game. Your driver stays unchanged.")
+                                .setNegativeButton("Cancel", null).setPositiveButton("Import", (dialog, which) -> {
+                                    if (!profiles.active().id().equals(profile)) return;
+                                    var editor = prefs.edit();
+                                    choices.forEach(editor::putInt);
+                                    editor.apply();
+                                    refreshSettings(false);
+                                }).show());
+            }
+            return;
+        }
+        if (request == IMPORT_LSFG) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                saveResult("Converting and verifying shaders…");
+                runFileTask("Shader import failed", () -> FrameGeneration.install(this, data.getData()), message -> {
+                    showPage(false);
+                    saveResult(message);
+                });
+            }
+            return;
+        }
         if (request == MANAGE_GAME_FILES) {
             if (android.os.Environment.isExternalStorageManager()) moveGameData();
             else showPage(false);

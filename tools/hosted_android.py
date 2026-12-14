@@ -1,6 +1,7 @@
 """Stage the shared Android runtime, title metadata, and hosted activities."""
 
 from pathlib import Path, PurePosixPath
+import mmap
 import re
 import shutil
 import subprocess
@@ -56,6 +57,16 @@ def stage_builder(staging, runtime, toolkit, profile):
     native.mkdir()
     for name in LIBS:
         shutil.copyfile(runtime / name, native / name)
+    if (runtime / 'liblsfg-android.so').is_file():
+        shutil.copyfile(runtime / 'liblsfg-android.so', native / 'liblsfg-android.so')
+        with (native / 'liblsfg-android.so').open('rb') as stream:
+            with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+                if image.find(b'Java_com_lsfg_android_session_NativeBridge_initZero') >= 0:
+                    (nativ / 'zerofg.txt').write_text('1\n', encoding='ascii')
+    with (native / "libmain.so").open("rb") as stream:
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as runtime_image:
+            if runtime_image.find(b"VITA_NATIVE_FPS_CONTROL") >= 0:
+                (nativ / "fps-control.txt").write_text("1\n", encoding="ascii")
     for name in ('libvita_python.so', 'libvita_zig.so'):
         shutil.copyfile(toolkit / name, native / name)
     shutil.copyfile(toolkit / 'builder.zip', assets / 'builder.zip')
@@ -103,7 +114,37 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
             if (getIntent().hasExtra("dev.vitanative.graphics.v1")) vitaNativeStart();
             else play();
         });''')
-    java = replace(java, '        startActivity(game);', '        startActivity(game);\n        finish();')
+    java = replace(java, '        startActivity(game);', '''        game.putExtra("vita_profile", getIntent().getStringExtra("vita_profile"));
+        game.putExtra("vita_backup", getIntent().getBooleanExtra("vita_backup", false));
+        game.putExtra("vita_lsfg", getIntent().getBooleanExtra("vita_lsfg", false));
+        game.putExtra("vita_zerofg", getIntent().getBooleanExtra("vita_zerofg", false));
+        game.putExtra("vita_cache_driver", getIntent().getStringExtra("vita_cache_driver"));
+        game.putExtra("vita_driver_name", getIntent().getStringExtra("vita_driver_name"));
+        game.putExtra("vita_cache_version", getIntent().getStringExtra("vita_cache_version"));
+        game.putExtra("vita_warmup", getIntent().getIntExtra("vita_warmup", 2));
+        game.putExtra("vita_dynamic_scale", getIntent().getIntExtra("vita_dynamic_scale", 1));
+        game.putExtra("vita_cpu_hint", getIntent().getIntExtra("vita_cpu_hint", 1));
+        game.putExtra("vita_zero_scale", getIntent().getIntExtra("vita_zero_scale", 1));
+        for (String name : new String[] { "output_w", "output_h", "ratio_w", "ratio_h", "fsr_input",
+                "fsr_sharp", "hud_mask", "protect_text", "power_guard", "rear_speed", "rear_axis", "gyro_calibrate" })
+            game.putExtra("vita_" + name, getIntent().getIntExtra("vita_" + name, 0));
+        game.putExtra("vita_pipelines", getIntent().getIntExtra("vita_pipelines", 2));
+        game.putExtra("vita_adaptive_fg", getIntent().getBooleanExtra("vita_adaptive_fg", true));
+        game.putExtra("vita_fg_multiplier", getIntent().getIntExtra("vita_fg_multiplier", 2));
+        game.putExtra("vita_fg_quality", getIntent().getBooleanExtra("vita_fg_quality", false));
+        game.putExtra("vita_fg_flow", getIntent().getIntExtra("vita_fg_flow", 1));
+        game.putExtra("vita_fg_cuts", getIntent().getBooleanExtra("vita_fg_cuts", false));
+        for (String option : new String[]{"vita_hud_position", "vita_hud_size", "vita_hud_opacity"})
+            game.putExtra(option, getIntent().getIntExtra(option, option.equals("vita_hud_position") ? 1 : 2));
+        Bundle graphicsRequest = getIntent().getBundleExtra("dev.vitanative.graphics.v1");
+        Bundle forwarded = game.getBundleExtra("dev.vitanative.graphics.v1");
+        if (graphicsRequest != null && forwarded != null) {
+            forwarded.putBoolean("exact_half", graphicsRequest.getBoolean("exact_half", false));
+            forwarded.putBoolean("trial60", graphicsRequest.getBoolean("trial60", false));
+            game.putExtra("dev.vitanative.graphics.v1", forwarded);
+        }
+        startActivity(game);
+        finish();''')
     java = java.replace('getApplicationInfo().loadLabel(getPackageManager())', 'getTitle()')
     java = replace(java, 'pick.setText("Choose the game\'s data file");', 'pick.setText("Choose game ZIP");')
     java = replace(java, r'''            text.setText(title + "\n\nThe game's files are not here yet. Copy " + info.get("file")
@@ -181,7 +222,9 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
                 getIntent().getStringExtra("experimental_title"))) {
             File data = new File(getFilesDir(), "games/" + hostedTitle());
             File images = new File(data, "modules");
-            String moduleName = "libvitanative_" + hostedTitle().toLowerCase(java.util.Locale.ROOT) + ".so";
+            rateVariant = dev.vitanative.library.GameFrameRates.variant(this, hostedTitle());
+            String prefix = rateVariant == null ? "" : rateVariant.prefix();
+            String moduleName = prefix + "libvitanative_" + hostedTitle().toLowerCase(java.util.Locale.ROOT) + ".so";
             android.system.Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);
             Os.setenv("VITANATIVE_GAME_MODULE", new File(images, moduleName).getAbsolutePath(), true);
             String label = getIntent().getStringExtra("game_name");
@@ -189,7 +232,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
                 setTitle(label);
                 Os.setenv("RECOMP_GAME_NAME", label, true);
             }
-            readLaunch(new java.io.FileInputStream(new File(images, "launch.txt")), images, data);
+            readLaunch(new java.io.FileInputStream(new File(images, prefix + "launch.txt")), images, data);
             return;
         }
 ''' + f'        File data = new File(getFilesDir(), "games/{title}");')
@@ -231,6 +274,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
 
     @Override
     public void onPause() {{
+        if (vitaCapture != null) vitaCapture.pause();
         if (playtime != null) playtime.pause();
         super.onPause();
     }}
@@ -238,8 +282,19 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     @Override
     public void loadLibraries() {{
         try {{
-            saveSession = new dev.vitanative.library.HostedSaves(getFilesDir(), hostedTitle()).openSession();
+            var saves = new dev.vitanative.library.HostedSaves(getFilesDir(), hostedTitle());
+            saveSession = saves.openSession();
+            dev.vitanative.library.TrophyProgress.mount(this, hostedTitle(), getIntent().getStringExtra("vita_profile"));
+            if (getIntent().getBooleanExtra("vita_backup", false)) {{
+                try {{ saves.requestAutomaticBackup(); }}
+                catch (java.io.IOException unavailable) {{ Log.w(TAG, "Could not queue backup", unavailable); }}
+            }}
+            try {{
+                getSystemService(android.app.ActivityManager.class).setProcessStateSummary(
+                        hostedTitle().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }} catch (RuntimeException ignored) {{ Log.w(TAG, "Exit history unavailable"); }}
         }} catch (java.io.IOException error) {{
+            if (saveSession != null) try {{ saveSession.close(); }} catch (java.io.IOException ignored) {{}}
             throw new IllegalStateException(error.getMessage(), error);
         }}
         super.loadLibraries();
@@ -248,18 +303,28 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     @Override
     protected void onDestroy() {{''')
     java = replace(java, '        super.onDestroy();', '''        super.onDestroy();
+        if (vitaCapture != null) vitaCapture.close();
         if (saveSession != null) {
             try { saveSession.close(); }
             catch (java.io.IOException error) { Log.w(TAG, "Could not close the save session", error); }
         }''')
     java = replace(java, 'import android.content.res.AssetManager;',
                    'import android.content.Intent;\nimport android.content.res.AssetManager;')
-    java = replace(java, '"Capture frame", "Exit to library"', '"Capture frame", "Export session logs", "Exit to library"')
+    java = replace(java, '"Capture frame", "Exit to library"',
+                   '"Capture frame", "Export session logs", "Export performance CSV", "Screenshot to gallery · Ctrl+F9", "Start / stop silent clip · Ctrl+F10 (5 min)", "Exit to library"')
     java = replace(java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
                    '                else if (action == 4) exportSessionLogs();\n'
-                   '                else if (action == 5) new android.app.AlertDialog.Builder(this)')
+                   '                else if (action == 5 && gameHud != null) gameHud.export(EXPORT_HUD);\n'
+                   '                else if (action == 6 || action == 7) captureTools().capture(action == 7);\n'
+                   '                else if (action == 8) new android.app.AlertDialog.Builder(this)')
     java = java.rstrip()[:-1] + '''
     private static final int EXPORT_SESSION_LOGS = 201;
+    private static final int EXPORT_HUD = 202;
+    private dev.vitanative.library.GameCapture vitaCapture;
+    private dev.vitanative.library.GameCapture captureTools() {
+        if (vitaCapture == null) vitaCapture = new dev.vitanative.library.GameCapture(this);
+        return vitaCapture;
+    }
 
     private void exportSessionLogs() {
         File data = new File(getFilesDir(), "games/" + hostedTitle());
@@ -280,6 +345,10 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     @Override
     protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
+        if (request == EXPORT_HUD && result == RESULT_OK && intent != null && intent.getData() != null && gameHud != null) {
+            gameHud.save(intent.getData());
+            return;
+        }
         if (request != EXPORT_SESSION_LOGS || result != RESULT_OK || intent == null || intent.getData() == null) return;
         File data = new File(getFilesDir(), "games/" + hostedTitle());
         new Thread(() -> {
@@ -303,14 +372,81 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     java = replace(java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");
                             if (library != null) startActivity(library);
-''', '''                            android.content.Intent library = new android.content.Intent("dev.vitanative.library.RETURN_TO_LIBRARY")
+                            finish();
+''', '''                            if (!vitaExitPending) {
+                                vitaExitPending = true;
+                                vitaExitWhenIdle(android.os.SystemClock.uptimeMillis() + 3000);
+                            }
+''')
+    java = java.rstrip()[:-1] + '''
+    private static native boolean vitaParkWindow(boolean cancel);
+    private boolean vitaExitPending;
+
+    private void vitaExitWhenIdle(long deadline) {
+        if (isFinishing() || isDestroyed()) return;
+        boolean timeout = android.os.SystemClock.uptimeMillis() >= deadline;
+        try {
+            if (!vitaParkWindow(timeout)) {
+                if (timeout) {
+                    vitaExitPending = false;
+                    Log.w(TAG, "Window thread did not acknowledge exit");
+                    Toast.makeText(this, "Game is busy. Try exiting again.", Toast.LENGTH_SHORT).show();
+                } else {
+                    getWindow().getDecorView().postDelayed(() -> vitaExitWhenIdle(deadline), 16);
+                }
+                return;
+            }
+            Log.i(TAG, "Renderer parked before exit");
+        } catch (UnsatisfiedLinkError legacy) {
+            Log.w(TAG, "Older runtime lacks the window exit handshake");
+        }
+        android.content.Intent library = new android.content.Intent("dev.vitanative.library.RETURN_TO_LIBRARY")
                                     .setClassName(getPackageName(), "dev.vitanative.library.LibraryActivity")
                                     .putExtra("title_id", hostedTitle())
                                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                             | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                             | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                            startActivity(library);
-''')
+        startActivity(library);
+        finish();
+    }
+}
+'''
+    java = replace(java, '        prepareDriver();', '''        try { dev.vitanative.library.GameFrameRates.apply(this, rateVariant); }
+        catch (Exception error) { Log.w(TAG, "Could not apply the game frame rate", error); }
+        prepareDriver();
+        if (Log.isLoggable("VitaPace", Log.DEBUG)) {
+            try { Os.setenv("VITA_PACE_LOG", "1", true); }
+            catch (android.system.ErrnoException error) { Log.w(TAG, "Timing log unavailable", error); }
+        }
+        dev.vitanative.library.ShaderCache.configure(this, hostedTitle());''')
+    java = replace(java, '    private void prepareDriver() {', '''    private dev.vitanative.library.GameFrameRates.Variant rateVariant;
+
+    private void prepareDriver() {''')
+    java = replace(java, '        super.onCreate(state);', '''        super.onCreate(state);
+        if (!isFinishing()) gameHud = new dev.vitanative.library.GameHud(this);''')
+    java = replace(java, '    private void prepareDriver() {', '''    private dev.vitanative.library.GameHud gameHud;
+    private void prepareDriver() {''')
+    java = replace(java, 'else if (action == 2) vitaKey(android.view.KeyEvent.KEYCODE_F1);',
+                   'else if (action == 2 && gameHud != null) gameHud.cycle();')
+    java = replace(java, 'applyChoice(options, "fps_overlay", "RECOMP_OSD", "0", "1", "2");',
+                   'Os.setenv("RECOMP_OSD", "0", true);')
+    import re as capture_re
+    dispatch = capture_re.search(r'public\s+boolean\s+dispatchKeyEvent\(\s*(?:android\.view\.)?KeyEvent\s+(\w+)\s*\)\s*\{', java)
+    if dispatch:
+        at = dispatch.end()
+        event = dispatch.group(1)
+        java = java[:at] + f'''
+        if (({event}.getKeyCode() == android.view.KeyEvent.KEYCODE_F9 || {event}.getKeyCode() == android.view.KeyEvent.KEYCODE_F10)
+                && captureTools().key({event})) return true;
+''' + java[at:]
+    else:
+        java = java.rstrip()[:-1] + '''
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if ((event.getKeyCode() == android.view.KeyEvent.KEYCODE_F9 || event.getKeyCode() == android.view.KeyEvent.KEYCODE_F10)
+                && captureTools().key(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+}'''
     activity.write_text(java, encoding='utf-8')
 
     sdl_java = staging / 'sdl-java'
@@ -324,6 +460,19 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
                     shutil.copyfileobj(contents, output)
     if not (sdl_java / 'SDLActivity.java').is_file():
         raise ValueError('Expected the SDL3-3.4.16 source archive used by nativ-SP')
+    surface = sdl_java / 'SDLSurface.java'
+    code = replace(surface.read_text(encoding='utf-8'), 'return getHolder().getSurface();',
+                   'return dev.vitanative.library.FrameGeneration.input(this, getHolder().getSurface());')
+    code = replace(code, 'SDLActivity.onNativeSurfaceDestroyed();',
+                   'SDLActivity.onNativeSurfaceDestroyed(); dev.vitanative.library.FrameGeneration.stop(this);')
+    at = code.rindex('}')
+    code = code[:at] + '''
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        dev.vitanative.library.GraphicsPolicy.surface(this);
+    }
+''' + code[at:]
+    surface.write_text(code, encoding='utf-8')
     return sorted(android.glob('*.java')) + sorted(sdl_java.glob('*.java')), android / 'runtime-options.json'
 
 

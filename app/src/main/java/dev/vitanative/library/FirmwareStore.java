@@ -41,7 +41,7 @@ final class FirmwareStore {
 
     FirmwareArchive read() throws IOException {
         try (var input = Files.newInputStream(archive)) {
-            return FirmwareArchive.readStoredZip(input);
+            return FirmwareArchive.readZip(input);
         }
     }
 
@@ -131,7 +131,7 @@ final class FirmwareStore {
             Path inputs = Files.createDirectory(work.resolve("modules-in"));
             for (var spec : OFFICIAL_MODULES.entrySet()) {
                 try (var input = files.input(modules.get(spec.getKey()))) {
-                    byte[] data = input.readNBytes(2 * 1024 * 1024 + 1);
+                    byte[] data = StreamReads.read(input, 2 * 1024 * 1024 + 1);
                     var digest = MessageDigest.getInstance("SHA-256").digest(data);
                     if (!spec.getValue().equals(hex(digest))) {
                         throw new IOException("Linked firmware differs from PS Vita 3.74. Download the official update.");
@@ -184,12 +184,14 @@ final class FirmwareStore {
         store(FirmwareArchive.fromExtracted(output));
     }
 
-    private void unpackExtractor(Path work) throws IOException {
+    void unpackExtractor(Path work) throws IOException {
         try (var zip = new ZipInputStream(context.getAssets().open("builder.zip"))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
+                if ("extractor-end.txt".equals(name)) break;
                 if (!(name.startsWith("python/lib/") || name.startsWith("bindings/Crypto/")
-                        || name.startsWith("nativ/decrypt/vitadecrypt/") || name.equals("extract_firmware.sh"))) continue;
+                        || name.startsWith("nativ/decrypt/vitadecrypt/") || name.equals("extract_firmware.sh")
+                        || name.equals("prepare_game.py"))) continue;
                 Path file = work.resolve(name).normalize();
                 if (!file.startsWith(work)) throw new IOException("Invalid firmware toolkit.");
                 if (entry.isDirectory()) continue;

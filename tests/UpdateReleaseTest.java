@@ -22,6 +22,12 @@ public final class UpdateReleaseTest {
         require(UpdateRelease.newest(feed.toString(), "0.10.0") == null, "Reject same or earlier versions");
         JSONArray prerelease = new JSONArray().put(release("0.10.0-rc.11", false, DIGEST, "github.com"));
         require(UpdateRelease.newest(prerelease.toString(), "0.10.0-rc.9") != null, "Compare RC numbers numerically");
+        JSONArray old = new JSONArray().put(release("0.12.0", false, DIGEST, "github.com"));
+        require(UpdateRelease.newest(old.toString(), "0.2") == null, "Never offer build 19 to build 20");
+        old.put(release("0.2", false, DIGEST, "github.com"));
+        require(UpdateRelease.newest(old.toString(), "0.12.0").version().equals("0.2"), "Recognize build 20");
+        old.put(release("0.13.0", false, DIGEST, "github.com"));
+        require(UpdateRelease.newest(old.toString(), "0.2") != null, "Accept later releases");
         System.out.println("Update release selection tests passed.");
     }
 

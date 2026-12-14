@@ -52,7 +52,7 @@ final class HostedBuildArchive {
             byte[] expected = header(identity);
             ZipEntry header = zip.getNextEntry();
             if (header == null || !HEADER.equals(header.getName())) throw invalid();
-            if (!MessageDigest.isEqual(expected, zip.readNBytes(expected.length + 1))) {
+            if (!MessageDigest.isEqual(expected, StreamReads.read(zip, expected.length + 1))) {
                 throw new IOException("This build belongs to a different game or game version.");
             }
             sign(mac, HEADER, digest().digest(expected));
@@ -62,7 +62,7 @@ final class HostedBuildArchive {
             for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
                 if (SIGNATURE.equals(name)) {
-                    byte[] actual = zip.readNBytes(33);
+                    byte[] actual = StreamReads.read(zip, 33);
                     if (names.isEmpty() || actual.length != 32 || zip.getNextEntry() != null) throw invalid();
                     if (!MessageDigest.isEqual(mac.doFinal(), actual)) {
                         throw new IOException("This build ZIP was changed or came from another app installation.");

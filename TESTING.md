@@ -1,0 +1,93 @@
+# Release testing handoff
+
+**On hold.** No current candidate has passed. Wait for explicit authorization and the final pre-release window. Run all affected features together on the same candidate. Repeat affected checks if it changes.
+
+## Evidence to collect
+
+Record the candidate revision and APK hash, runtime and builder versions, device, OS, driver revision, game region and update, settings, scene, observations and unresolved failures. Keep sensitive logs local. Mark unavailable devices unverified.
+
+## Six release test batches
+
+Use one frozen release candidate for all six batches in the authorized pre-release window. Package the updated builder and regenerate guest modules first. Record the exact source snapshot including local changes. Stop dependent work on a blocker. If the candidate changes, record the new hash and repeat affected batches and their dependent checks before release.
+
+| Batch | Scope | Suggested automation and manual review |
+| --- | --- | --- |
+| 1. Host and package | Run tests/test_compile_guest.py and the BuildArchiveTest, HostedSavesTest, FirmwareArchiveTest, BuildFeedbackTest, UpdateReleaseTest and VitaDumpTest Java programs. Check package contents, ABI, signature and alignment. | Wrap existing programs and package checks in a local runner. Stop on failures or missing prerequisites. |
+| 2. ARM64 correctness | Cover the item 41 cases below, normal and ThinLTO builds, training, profile reuse and cold versus incremental builds. | Add generated fixtures comparing optimized and reference CPU state, memory and dispatch. Record which fast paths were actually emitted. |
+| 3. Storage and builds | Use disposable data for existing and new storage roots, imports, firmware, licenses, regional editions, updates, DLC, queue recovery, backup and restore. | Script fixture setup and file comparisons. Manually exercise Android folder grants, cancellation and disconnected storage. |
+| 4. Library and gameplay | Cover frontends, covers, profiles, save isolation, input, audio, gyro, capture and lifecycle. | Automate launch intents and crash collection. Check physical controls, sound, motion and recorded media on the handheld. |
+| 5. Graphics and pacing | Repeat a fixed RP6 scene with identical driver and power settings. Start with interpolation off, then each engine. Cover cold and warm shaders, scaling, overlay, driver fallback and sustained load. | Script timing summaries and thermal sampling. Separate real and presented frames. Manually judge hitching, artifacts and responsiveness. |
+| 6. Release review | Check clean installation and upgrade with disposable saves, offline restart, recovery and the linked release checklist. | Compare hashes and results, flag missing hardware coverage and review failures. Keep publication separate and explicitly authorized. |
+
+## Local runner
+
+[release_checks.py](tools/release_checks.py) and [release_arm64.py](tools/release_arm64.py) are the final-release runner. Run the device batches only after explicit authorization; preflight diagnostics do not replace the final run. Use a trusted, signed production APK already installed on a disposable device profile with no personal saves. Pass the non-owner Android user ID with `--user`. For batches 3–6 that user must be in the foreground. The runner does not install, uninstall, clear data, switch Android users or publish. Batches 1 and 2 push temporary test code to the shell scratch directory and remove their own files afterward. Batch 4 launches the selected title; batches 4 and 5 require separate gameplay authorization and `--allow-gameplay`.
+
+Use Python 3.11+, JDK 17 and adb on PATH, recent Android build tools with 16 KiB alignment support, the build's android.jar and Android NDK clang. Set the environment variables below to the APK path, device serial, build-tools version directory, android.jar file and clang executable. Run one batch at a time from the repository. The example uses Muramasa.
+
+~~~powershell
+$common = @('--authorized-release', '--apk', $env:VN_APK, '--serial', $env:VN_SERIAL, '--user', $env:VN_QA_USER, '--title', 'PCSE00240')
+python tools/release_checks.py 1 @common --build-tools $env:VN_BUILD_TOOLS --android $env:VN_ANDROID_JAR
+python tools/release_checks.py 2 @common --clang $env:VN_CLANG
+python tools/release_checks.py 3 @common
+python tools/release_checks.py 4 @common --allow-gameplay
+python tools/release_checks.py 5 @common --allow-gameplay --seconds 30
+python tools/release_checks.py 6 @common
+~~~
+
+For PC-only diagnostics, use `python tools/release_checks.py 1 --authorized-release --host-only --apk $env:VN_APK --build-tools $env:VN_BUILD_TOOLS --android $env:VN_ANDROID_JAR`. This uses no ADB and puts results in a separate report; exit 2 means Android or another required check was skipped, not a release pass.
+
+Enter pass, fail or skip followed by evidence. Missing evidence counts as skipped. Exit codes are 0 for complete, 1 for stopped and 2 for pending. Failures block later batches. Skips block final review. Repeating a batch archives its JSON and dependent results. A changed APK or Git source snapshot gets a separate run. Keep exports outside the source tree.
+
+- Batch 1 runs five Java suites on the PC and UpdateReleaseTest through Android app_process. Add `--firmware-fixtures <manual.zip> <prepared.zip>` to test a local four-module ZIP and a seven-module ZIP previously prepared by the app. The round trip remains skipped without those fixtures. Keep both ZIPs private; do not commit or publish them. Review signing identity separately.
+- Batch 2 compares synthetic calls, countdowns and indirect lookup under normal compilation and ThinLTO. Real guest builds, vectors and profiling still require the item 41 checklist.
+- Batch 3 creates two synthetic ZIPs in the printed directory. Transfer them to disposable storage and supply the exported backup's local path when prompted. Import can replace existing saves.
+- Batch 5 samples SurfaceFlinger presentations including generated frames. Record real FPS separately. Keep the scene active. Inspect thermal and memory logs if summary values are unavailable.
+- Batch 6 verifies installed hashes after manual clean install and upgrade. The operator confirms installation history and save recovery.
+
+Share only summary.md from the printed build/release-checks directory. Counts reflect grouped checks and durations exclude manual prompts. Open the phase JSON and relevant log excerpt only on failure. Keep sensitive device logs local. Measure actual Codex savings on equivalent runs.
+
+## Coverage by source
+
+- [Release process](docs/releasing.md) covers packaging and publication.
+- [Final checklist](docs/development-plan.md#final-release-candidate-checklist) covers the combined candidate.
+- [Phase 1 checks](docs/development-plan.md#pending-checks-on-the-final-release-candidate) cover ARM64, profiles, shaders, textures, frame generation, scaling and driver caches.
+- [Additional coverage](TODO.md) covers imports, updates, backups, profile isolation, controls and game-specific issues.
+
+## Phase 2 checks pending
+
+- Switch games and profiles, flag and restore driver revisions, change firmware or driver metadata, disconnect storage and check system fallback. Confirm suggestions require an explicit choice.
+- Compare both interpolation engines during dialogue, scrolling text and scene cuts. Observe CPU cost, bypass frequency and false positives. Check unsupported Vulkan devices.
+- Compare FSR input scales and sharpening with dynamic scale. Check unsupported titles, custom ratios, touch mapping, output dimensions, rotation and external screens.
+- Check individual metrics in each corner, Basic and Full switching, import, export, reset and global inheritance. Check battery saver, charging and thermal recovery with the overlay hidden. Confirm saved scale survives.
+
+## Phase 3 checks pending
+
+- Launch installed games from all three frontends after a cold start and while the app is open. Include bad IDs, missing titles, development package names, cancelled exports and file providers with opaque URIs.
+- Check embedded and custom covers, disconnected storage, versioned ratings and settings, matching and mismatched updates, and multiple queued titles. Confirm changing queue order never cancels the active title.
+- Save and restore controller slots across titles and user profiles. Check single and dual rear cursors, gyro stability, movement during calibration and reconnects.
+- Exercise capture with and without interpolation, both shortcuts, stopping, pausing, encoder failure, low space and the five-minute limit. Inspect the resulting media and confirm the game remains responsive.
+- Exercise low storage, interrupted internal and external moves, an unavailable card, retries and backup mount recovery. Confirm saves and other profiles remain intact.
+
+## Regional releases · item 34
+
+- On the final candidate, compare exact, upstream alternate, catalog-only and unknown editions. Include filtered kits, mismatched hashes, missing modules and duplicate names. Confirm fallback does not activate another release's hooks.
+- Check two editions installed together, localized metadata, launcher IDs with and without hyphens, shortcuts and edition switching. Confirm the runtime reports the installed ID and version. Verify updates, patches, DLC, profiles, caches, reports and saves stay separate. Record results per edition.
+
+## Item 41 · pending release checks
+
+- Compare direct leaf calls with and without inlining, including LR reads, stop propagation, overlapping caller writes, hooks, entry counts during training and limits on expansion.
+- Compare countdown loops for one, two and many iterations, wrapping arithmetic, counter reads and final NZCV. Check zero-count wrap with a bounded model. Confirm interior branch targets, counter writes and flag consumers prevent specialization.
+- Exercise repeated and alternating indirect targets, simultaneous first calls, address zero, Thumb bits, module precedence and unresolved external calls. Check the original paths under tracing and verification. Compare code and static data size as well as timing.
+
+- Compare wide multiplies, signed extension, wrapping accumulation, narrow and full-width rounded shifts, duplicate lanes and signed minima. Exercise direct tail branches, carry consumers, conditional instructions, hooks and unwinding.
+- Compare original and compact lookup results for main and module tables, empty pages, missing keys, odd addresses, page edges and ARM flags. Cover both sides of the 65,535-entry offset boundary and dense versus sparse layouts.
+
+- Compare guest state against the reference generator for signed and unsigned boundaries, saturating lanes, overlapping registers, extraction offsets, both shuffle outputs and pairwise ordering. Include live-in values, overwritten chains, branch entries and hook boundaries.
+- Inspect the resulting ARM64 for representative hot functions using standard compilation and ThinLTO. Compare rebuilt guest size, CPU time, build memory and frame-time distributions on the same device and scene.
+
+## Known baseline
+
+The user previously confirmed Muramasa controls and sound on the Android 13 RP6 and reported persistent hitching. Those observations predate the current changes. Compare the same scene with frame generation off, ZeroFG and Lossless Scaling. Record real frame times, 1% lows, posted frames, input latency and heat. Preserve saves and confirm before interrupting unsaved gameplay.
+
+Android 11, Android 12 and Mali remain unverified without matching hardware.

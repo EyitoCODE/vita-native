@@ -419,18 +419,22 @@
       "section": "CONSOLE",
       "group": "Game",
       "values": [
+        "0",
         "30",
         "60",
+        "90",
         "120"
       ],
       "labels": [
+        "Game’s own FPS",
         "30 FPS",
-        "60 FPS (experimental)",
-        "120 FPS (experimental)"
+        "60 FPS",
+        "90 FPS",
+        "120 FPS"
       ],
       "requires": "frame_rate",
       "environment": "RECOMP_FRAME_RATE",
-      "default": "30"
+      "default": "0"
     },
     {
       "key": "game_lang",

@@ -1,0 +1,112 @@
+--- a/runtime/ui/frame_rates.h
++++ b/runtime/ui/frame_rates.h
+@@ -89,8 +89,8 @@
+ 	return n;
+ }
+ /* the vblank grid at a rate: its edges a second and their period in microseconds */
+-static inline int fr_grid_hz(int rate) { return rate >= 120 ? 120 : 60; }
+-static inline uint64_t fr_grid_period_us(int rate) { return rate >= 120 ? 8333 : 16667; }
++static inline int fr_grid_hz(int rate) { return rate >= 120 ? 120 : rate == 90 ? 90 : 60; }
++static inline uint64_t fr_grid_period_us(int rate) { return rate >= 120 ? 8333 : rate == 90 ? 11111 : 16667; }
+ /* WaitSetFrameBufMulti(n)'s interval at a rate: 1..8 as asked at 30, one edge above */
+ static inline uint32_t fr_swap_interval(uint32_t n, int rate) { if (!n) n = 1; if (n > 8) n = 8; return n > 1 && rate >= 60 ? 1 : n; }
+ /* sceDisplayWaitVblankStartMulti(n): n edges -- unless the pack says the game ticks its frame with it (RECOMP_VBLANK_MULTI_SWAP=1,
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -361,7 +361,33 @@
+ int display_frame_rates_allowed(void) { return fr_allowed_now(); }   /* (overlay.cpp: the rows it offers) */
+ int display_frame_rates_fast(void);
+ int display_frame_rates_fast(void) { static int m = -1; if (m < 0) m = fr_fast(getenv("RECOMP_FRAME_RATES_FAST"), fr_allowed_now()); return m; }   /* (overlay.cpp: the rates its hint names) */
++/* Android validates the requested frame rate against the game and display.
++ * A zero override preserves the guest's original vblank and swap behavior. */
++static int android_frame_rate(void) {
++#ifdef __ANDROID__
++	const char *value = getenv("VITA_NATIVE_FPS_CONTROL");
++	if (!value) return -1;
++	int rate = atoi(value);
++	return rate == 30 || rate == 60 || rate == 90 || rate == 120 ? rate : 0;
++#else
++	return -1;
++#endif
++}
++
++static int movie_frame_rate(int rate) {
++	/* Keep frame-timed subtitles and cutscenes at their original rate. */
++	static int movie30 = -1;
++	if (movie30 < 0) movie30 = getenv("RECOMP_MOVIE_30") != 0;
++	if (rate > 30 && movie30) {
++		extern uint64_t video_last_picture_frame;
++		if (video_last_picture_frame && frames < video_last_picture_frame + 15) return 30;
++	}
++	return rate;
++}
++
+ static int frame_rate(void) {
++	int android_rate = android_frame_rate();
++	if (android_rate >= 0) return movie_frame_rate(android_rate);
+ 	if (forced_rate >= 0) return fr_effective(forced_rate, FR_30 | FR_60 | FR_120);
+ 	const int allowed = fr_allowed_now();
+ 	static int env = -2; static long from = -2;
+@@ -384,17 +410,15 @@
+ 	if (until == -2) { const char *e = getenv("RECOMP_FRAME_RATE_UNTIL"); until = e && *e ? atol(e) : -1; }
+ 	if (until >= 0) return frames < (uint64_t)until ? fr_effective(60, allowed) : 30;
+ 	int r = fr_effective(env >= 0 ? env : fr_setting_for(settings_int("frame_rate", 30), settings_own_has("frame_rate"), display_frame_rates_fast()), allowed);   /* (a game with fast rates: only its own choice) */
+-	/* RECOMP_MOVIE_30=1 (a pack's): 30 fps while a movie plays (a picture decoded within the last 15 presented frames).
+-	 * The movies are 30 fps themselves; what a game times to them in its own updates (Persona 4 Dancing's anime
+-	 * cutscenes: their event-script subtitles, one script frame an update) keeps its time */
+-	static int movie30 = -1; if (movie30 < 0) movie30 = getenv("RECOMP_MOVIE_30") != 0;
+-	if (r > 30 && movie30) { extern uint64_t video_last_picture_frame; if (video_last_picture_frame && frames < video_last_picture_frame + 15) return 30; }
+-	return r;
++	return movie_frame_rate(r);
+ }
+ int display_frame_rate(void) { return frame_rate(); }   /* 30 | 60 | 120 */
+ int display_frame_rate_60(void) { return frame_rate() >= 60; }   /* above 30 (hooks.c: the frame-time hooks on) */
+ float display_frame_dt(void) { uint64_t e = __atomic_load_n(clock_fixed() ? &frame_edges_g : &frame_edges, __ATOMIC_RELAXED); return fr_frame_dt(e, vb_grid_rate); }   /* 1/60..1/30 s, 1/120.. at 120 (hooks.c: a game's fixed 1/30 steps above 30 fps) */
+-static uint32_t swap_interval(uint32_t n) { return fr_swap_interval(n, frame_rate()); }
++static uint32_t swap_interval(uint32_t n) {
++	if (android_frame_rate() == 30 && n < 2) return 2;
++	return fr_swap_interval(n, frame_rate());
++}
+ /* WaitVblankStartMulti(n): n edges, or a swap interval when the pack says the game ticks its frames with it
+  * (RECOMP_VBLANK_MULTI_SWAP=1: Killzone Mercenary's Multi(2), frame_rates.h fr_vblank_multi) */
+ static uint32_t vblank_multi(uint32_t n) {
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -548,8 +548,9 @@
+ static void page_game(void) {
+ 	prefs_load();
+ 	if (!ui::rows_begin("game")) return;
+-	ui::row(ui_tr("game.fps"), ui_tr("game.fps_help"), note_flt("frame_rate", P.fr));
+-	{	/* only the rates this game's pack allows (RECOMP_FRAME_RATES; frame_rates.h), the one it runs at selected */
++	if (!std::getenv("VITA_NATIVE_FPS_CONTROL")) {
++		ui::row(ui_tr("game.fps"), ui_tr("game.fps_help"), note_flt("frame_rate", P.fr));
++		/* only the rates this game's pack allows (RECOMP_FRAME_RATES; frame_rates.h), the one it runs at selected */
+ 		static const char *const all[3] = {"30##fr", "60##fr", "120##fr"};
+ 		int l[3], n = fr_list(display_frame_rates_allowed(), l), cur = fr_effective(P.fr, display_frame_rates_allowed()), v = 0;
+ 		const char *names[3]; for (int i = 0; i < n; i++) { names[i] = all[l[i] >= 120 ? 2 : l[i] >= 60 ? 1 : 0]; if (l[i] == cur) v = i; }
+@@ -1113,7 +1114,7 @@
+ 	if (game_option("view_distance")) { ImGui::TextDisabled("%s", ui_tr("game.view")); ImGui::SetNextItemWidth(170 * g_ui_scale); if (ui::slider_float("##view", &P.view, 1.0f, 3.0f, "%.2fx")) set_view(P.view); }
+ 	if (game_option("scenery_detail")) { ImGui::TextDisabled("%s", ui_tr("game.scen")); ImGui::SetNextItemWidth(170 * g_ui_scale); if (ui::slider_float("##scen", &P.scen, 1.0f, 8.0f, "%.1fx")) set_scen(P.scen); }
+ 	if (game_option("character_detail")) { ImGui::TextDisabled("%s", ui_tr("game.chr")); ImGui::SetNextItemWidth(170 * g_ui_scale); if (ui::slider_float("##chr", &P.chr, 1.0f, 8.0f, "%.1fx")) set_chr(P.chr); }
+-	if (ImGui::BeginMenu(ui_tr("game.fps"))) {
++	if (!std::getenv("VITA_NATIVE_FPS_CONTROL") && ImGui::BeginMenu(ui_tr("game.fps"))) {
+ 		int l[3], n = fr_list(display_frame_rates_allowed(), l), cur = fr_effective(P.fr, display_frame_rates_allowed());
+ 		const int fast = display_frame_rates_fast();
+ 		for (int i = 0; i < n; i++) {
+@@ -1380,5 +1381,7 @@
+ 	dl_[nd] = ui_tr("sys.game_image"); std::snprintf(dv[nd++], 64, "%dx%d (%dx)", 960 * rs, 544 * rs, rs);
+ 	dl_[nd] = ui_tr("sys.upscaling"); std::snprintf(dv[nd++], 64, "%s", gfx_gpu_fsr_active() ? "FSR" : "bilinear");
+-	dl_[nd] = ui_tr("sys.frame_limit"); std::snprintf(dv[nd++], 64, "%d FPS", display_frame_rate());
++	dl_[nd] = ui_tr("sys.frame_limit");
++	if (int rate = display_frame_rate()) std::snprintf(dv[nd++], 64, "%d FPS", rate);
++	else std::snprintf(dv[nd++], 64, "%s", ui_tr("game.fps_own"));
+ 	dl_[nd] = ui_tr("sys.presentation"); std::snprintf(dv[nd++], 64, "%s", window_present_mode());
+ 	dl_[nd] = ui_tr("sys.renderer"); std::snprintf(dv[nd++], 64, "%s", m.gpu_backend ? "GPU" : "software");
+--- a/runtime/ui/ui_text.c
++++ b/runtime/ui/ui_text.c
+@@ -188,4 +188,5 @@
+ 	/* the Game page */
+ 	{"game.fps", "Frame rate", "Bildrate"},
++	{"game.fps_own", "Game’s own FPS", "Bildrate des Spiels"},
+ 	{"game.fps_help", "This changes the timing limit, not the number of frames a game produces. Above 30 is experimental.", "Über 30 ist experimentell: Teile eines Spiels, die für 30 fps gemacht sind, können zu schnell laufen. Es werden nur die Raten gezeigt, die dieses Spiel unterstützt."},
+ 	{"game.fov", "Field of view", "Sichtfeld"},

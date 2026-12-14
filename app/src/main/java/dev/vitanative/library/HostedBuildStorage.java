@@ -85,9 +85,18 @@ final class HostedBuildStorage {
     private String identity() throws Exception {
         var digest = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[64 * 1024];
-        try (var input = Files.newInputStream(build.fs.resolve("app0/eboot.bin"))) {
+        Path app = build.fs.resolve("app0");
+        try (var input = Files.newInputStream(app.resolve("eboot.bin"))) {
             int count;
             while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+        }
+        // Asset-only updates can leave the base executable unchanged.
+        Path metadata = app.resolve("sce_sys/param.sfo");
+        if (Files.isRegularFile(metadata)) {
+            try (var input = Files.newInputStream(metadata)) {
+                byte[] sfo = StreamReads.read(input, 128 * 1024);
+                if ("gp".equals(LibraryFiles.readSfoString(sfo, "CATEGORY"))) digest.update(sfo);
+            }
         }
         return build.titleId + "/" + android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP);
     }

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "gravity-rush-us-01.01-60-r1",
+    "title": "PCSA00011",
+    "version": "01.01",
+    "app_version": "01.00",
+    "fps": 60,
+    "source_sha256": "e73b0aaa69ac389c2c51811e2d447812b38bc36d3e406f388f6fcb636aada325",
+    "payload_sha256": "5d95646329373173bfa94f86464a5d09a938763d00c613a06a90dd396b635a10",
+    "commit": "a5c71f9fbc7a2ad8c573f4c34379b864805d645a",
+    "required_game_modules": {
+      "libc.suprx.elf": "c975a5fbd5bb361b6604bb2ac3ef21118f603d99b94b00381a93ecdb27d07fb7",
+      "libfios2.suprx.elf": "7c51eb76dda869d0ac73271127b602ab93ff75af2e3f9e6716c24fd13d3bfdcd"
+    },
+    "required_firmware_modules": {
+      "libscemp4.suprx.elf": "280084b64d3f296af618b2d127a307a02d8bb6a2d94af899c30b686a32d1ded6",
+      "libpvf.suprx.elf": "438488de3b27e723fcc49e657eafb5afa86ac0bdf254d02568c1867bdc999561",
+      "libSceFt2.suprx.elf": "418aac15d3fe71ec5f25e3f06f962898679145040156a3b920fccf726d350457"
+    },
+    "verified_devices": ["Retroid Pocket 6"]
+  }
+]

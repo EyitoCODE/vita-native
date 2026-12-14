@@ -54,7 +54,7 @@ public final class VitaNativeStorage {
 
     boolean hasSyncError() { return Files.isRegularFile(internal.resolve(ERROR)); }
 
-    void configure(Uri tree) throws Exception {
+    void configure(Uri tree, boolean reuse) throws Exception {
         if (!LibraryFiles.isTreeSelection(tree)) throw new IOException("Choose a folder for Vita Native.");
         Uri parent = LibraryFiles.treeDocument(tree);
         var source = new LibraryFiles(context).vita3kSource();
@@ -63,18 +63,21 @@ public final class VitaNativeStorage {
             throw new IOException("Choose a separate folder outside your linked Vita3K storage.");
         }
         Uri existing = location();
-        if (existing != null && tree.getAuthority().equals(existing.getAuthority())
-                && DocumentsContract.getTreeDocumentId(existing).equals(DocumentsContract.getTreeDocumentId(tree))) {
-            // Repeated selection of the same parent just refreshes the existing managed folder.
-            resolver.takePersistableUriPermission(tree, STORAGE_ACCESS);
-            sync();
-            return;
-        }
-        if (existing != null && LibraryFiles.contains(resolver, existing, parent)) {
+        boolean same = existing != null && existing.getAuthority().equals(parent.getAuthority())
+                && DocumentsContract.getDocumentId(existing).equals(DocumentsContract.getDocumentId(parent));
+        if (existing != null && !(reuse && same) && (LibraryFiles.contains(resolver, existing, parent)
+                || reuse && LibraryFiles.contains(resolver, parent, existing))) {
             throw new IOException("Choose a different parent outside the current Vita Native folder.");
         }
+        if (reuse && !same) {
+            try (var row = resolver.query(parent, new String[]{Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+                if (row == null || !row.moveToFirst() || row.isNull(0)
+                        || !row.getString(0).matches("(?i)Vita Native( ?\\([0-9]+\\))?"))
+                    throw new IOException("Select the existing Vita Native folder itself or create a new subfolder.");
+            }
+        }
         // The picker grants temporary access while we validate and copy. Persist it only for a usable destination.
-        Uri folder = create(parent, DIRECTORY_MIME, "Vita Native");
+        Uri folder = reuse ? parent : create(parent, DIRECTORY_MIME, "Vita Native");
         if (linkedRoot != null && LibraryFiles.overlaps(resolver, linkedRoot, folder)) {
             throw new IOException("Choose a separate folder outside your linked Vita3K storage.");
         }
@@ -92,13 +95,13 @@ public final class VitaNativeStorage {
             if (direct != null) relocateGames(direct);
             Files.deleteIfExists(internal.resolve(ERROR));
         } finally {
-            if (!configured) discard(folder);
+            if (!configured && !reuse) discard(folder);
             if (staged != null) Files.deleteIfExists(staged);
         }
     }
 
     void useInternal() throws IOException {
-        relocateGames(null);
+        relocateGames(null, true);
         Files.deleteIfExists(internal.resolve(CONFIG));
         Files.deleteIfExists(internal.resolve(ERROR));
     }
@@ -118,19 +121,73 @@ public final class VitaNativeStorage {
         relocateGames(direct);
     }
 
+    private static final String MIGRATION = "storage-migration.pending";
+
+    boolean interrupted() { return Files.isRegularFile(internal.resolve(MIGRATION)); }
+
+    String recover() throws IOException {
+        if (AndroidBuildService.pendingCount() != 0) throw new IOException("Finish queued builds first.");
+        Path games = internal.resolve("games");
+        int checked = 0;
+        if (Files.isDirectory(games)) try (var paths = Files.newDirectoryStream(games)) {
+            for (Path dir : paths) {
+                String id = dir.getFileName().toString();
+                if (!HostedBuild.validTitle(id) || Files.isSymbolicLink(dir)
+                        || !Files.isDirectory(dir.resolve("fs"))) continue;
+                HostedBuild build = new HostedBuild(context,id);
+                try (var session = new HostedSaves(context.getFilesDir(),id).openSession()) {
+                    GameDataStorage.recoverMountsLocked(build);
+                    GameDataStorage.requireAvailable(build);
+                    checked++;
+                }
+            }
+        }
+        return "Checked " + checked + " game folders and restored missing mounts where a backup existed."
+                + (interrupted() ? " Retry the interrupted move to finish migration." : "");
+    }
+
+    String resumeMove() throws IOException {
+        if (AndroidBuildService.pendingCount() != 0) throw new IOException("Finish queued builds first.");
+        String saved = new String(Files.readAllBytes(internal.resolve(MIGRATION)), StandardCharsets.UTF_8);
+        if ("use-internal".equals(saved)) {
+            useInternal();
+            return "Game data migration finished. Using internal storage.";
+        } else if ("internal".equals(saved)) {
+            relocateGames(null);
+        } else {
+            Path direct = GameDataStorage.directRoot(context,location());
+            if (direct == null || !direct.toString().equals(saved))
+                throw new IOException("Reconnect the original destination and reselect it before resuming.");
+            relocateGames(direct);
+        }
+        return "Game data migration finished. Your selected backup location is unchanged.";
+    }
+
     private void relocateGames(Path direct) throws IOException {
+        relocateGames(direct,false);
+    }
+
+    private void relocateGames(Path direct, boolean switching) throws IOException {
         Path games = internal.resolve("games");
         if (!Files.isDirectory(games)) return;
+        Path journal = internal.resolve(MIGRATION);
+        Path temp = Files.createTempFile(internal,".migration-",".tmp");
+        try {
+            Files.write(temp,(switching ? "use-internal" : direct == null ? "internal" : direct.toString()).getBytes(StandardCharsets.UTF_8));
+            Files.move(temp,journal,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+        } finally { Files.deleteIfExists(temp); }
         try (var directories = Files.newDirectoryStream(games)) {
             for (Path directory : directories) {
                 String title = directory.getFileName().toString();
-                if (!HostedBuild.validTitle(title) || !Files.isDirectory(directory.resolve("fs"))) continue;
+                if (!HostedBuild.validTitle(title) || Files.isSymbolicLink(directory) || !Files.isDirectory(directory.resolve("fs"))) continue;
                 HostedBuild build = new HostedBuild(context, title);
                 try (var session = new HostedSaves(context.getFilesDir(), title).openSession()) {
                     GameDataStorage.relocateLocked(build, direct);
                 }
             }
         }
+        if (switching) Files.deleteIfExists(internal.resolve(CONFIG));
+        Files.deleteIfExists(journal);
     }
 
     private void syncAll(Uri folder) throws Exception {

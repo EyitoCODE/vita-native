@@ -4,13 +4,11 @@ This guide covers local builds. For the launcher, device requirements, and first
 
 ## Prepare firmware for the public APK
 
-Vita Native 0.12 prepares firmware on Android. In **Firmware setup**, choose **Download official firmware** to fetch Sony's 3.74 PUP, or select a PUP or ZIP you already have. Vita Native verifies the firmware and saves a private ZIP shared by all game builds.
-
-Linking the Vita3K or Vita3K Plus storage root can import the matching 3.74 modules from `vs0` and `os0`, or use a recognized firmware ZIP or PUP found beside `ux0`. If the selected folder exposes only `ux0`, use **Firmware setup** to download or import the firmware.
+In the firmware-enabled 0.13.0 candidate, choose **Firmware setup** then **Download official firmware**. Vita Native verifies and prepares Sony's PS Vita 3.74 system update on Android, saving one firmware ZIP for later builds. You can also import an official PUP or a prepared ZIP, or link a folder with matching modules.
 
 ### Manual ZIP preparation
 
-Vita Native also accepts a ZIP with the four decrypted firmware modules at its root. This is required for older builder APKs that lack phone-based preparation.
+Vita Native also accepts a ZIP with the four required decrypted firmware modules at its root. In 0.13 and later, a ZIP previously prepared by Vita Native can be imported again, including its supported optional modules. The app checks that the modules match recognized 3.74 files.
 
 1. Download PS Vita system software **3.74** from [PlayStation Support](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) and save it as `PSVUPDAT.PUP`.
 2. On a computer with Python 3, use the `decrypt` folder from the matching [nativ-SP source revision](https://github.com/Luufen/nativ-SP/tree/93bf3631a779ec239e2b83d6b92bc3b54a9053b6/decrypt). Place `PSVUPDAT.PUP` in that folder and run the commands below from there.
@@ -34,7 +32,7 @@ If you already have the four supported decrypted modules, select the files thems
 The builder-enabled APK needs a compatible shared Android runtime, local title metadata, and a tool bundle. Assemble it on a computer before building games on Android.
 
 1. Use matching Project Nativ and nativ-SP sources and Android tools. The original prototype used nativ-SP commit `93bf3631a779ec239e2b83d6b92bc3b54a9053b6` and the SDL3 3.4.16 source archive. Run `tools/integrate_runtime.py` on the local exporter and then `tools/split_android_runtime.py` to enable a separately loaded guest. Build the runtime with `TARGET=android-arm64` and `VITANATIVE_SPLIT_DIR` pointing to your output directory. The builder needs `libmain.so`, `libSDL3.so`, and the Vulkan and driver helper libraries from the matching Android toolchain.
-2. Use `tools/package_android_builder.py` to assemble the ARM64 Zig toolchain, the Android CPython runner and libraries, Capstone, the selected Project Nativ sources and pack files, and the local Android compiler kit. Run it with `--help` for the required input paths. The toolkit is built from local dependencies.
+2. Use `tools/package_android_builder.py` to assemble the ARM64 Zig toolchain, the Android CPython runner and libraries, Capstone, the selected Project Nativ sources and pack files, and the local Android compiler kit. Run it with `--help` for the required input paths. For the firmware-enabled 0.13.0 build, use a fresh output directory and the reviewed `--firmware-crypto` inputs with `--no-game-license`. This enables firmware preparation without game-package, PFS or license processing. Game-package input modes below apply only to separately configured local builds.
 3. Prepare a title-profile directory with `title.json`, `launch.txt`, `stamp.txt`, and `data.txt`. The JSON specifies `title_id`, `label`, `features`, and an optional `module` basename. Use the matching export's `data.txt` with its data ID and size limit, then add an `eboot_sha256` line containing the SHA-256 digest of the decrypted executable. For a named guest library, set `VITANATIVE_GUEST_NAME` when producing the split runtime so the name matches the profile.
 4. Replace the example paths below to build and install the APK.
 
@@ -50,10 +48,69 @@ For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-
 
 ### Inputs and output
 
-- Supply a matching decrypted game ZIP or an extracted game folder, such as Vita3K's `ux0/app/<TITLE_ID>`. When you choose a folder, Vita Native checks its title ID and executable header before enabling the build button. The public builder needs a decrypted ARM ELF named `eboot.bin` or `eboot.bin.elf`. A Vita3K game folder can still contain a Vita SELF container even if its game assets are decrypted. Recompilation depends on the executable and available modules.
-- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). The toolkit option `--firmware-crypto` enables official PUP and system module preparation. The separate `--game-license` flag enables local game license support in private builds.
+- Supply a matching base-game PKG, game ZIP or extracted folder. Builders without license support require decrypted game data and an ARM ELF named `eboot.bin` or `eboot.bin.elf`.
+- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). Packaging with `--firmware-crypto` enables firmware preparation and local game license support by default. Use `--no-game-license` for a firmware-only toolkit.
 - Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.
+- For PKG and PFS support, repackage the toolkit with the upstream `pkg.py`, `pfs.py` and `rif.py` modules. Leave space internally for a temporary package copy and on the game drive for both encrypted and decrypted files. The original input stays untouched.
+- Choose **Build → Choose PKG or ZIP** or **Choose game folder**. Use **Choose game license** to supply a matching base-game `.rif` or `work.bin` if automatic lookup fails. Update and DLC packages cannot be used as the base game.
+- Package all upstream packs or use a title filter to include the matching regional family. See [regional profiles](#regional-profiles).
+
+## Regional profiles
+
+The [edition catalog](../app/src/main/assets/regional-editions.json) groups related title IDs for discovery. It does not certify compatibility or install missing games. Filtered kits include available family packs and upstream alternate declarations. The experimental builder prefers the exact title, then upstream aliases, then catalog siblings. A catalog sibling requires a matching main executable SHA-256 and the pack's required modules. Dynamic module profiles remain excluded. A mismatch falls back to generic generation. New family matches do not unlock experimental timing patches.
+
+The library retains separate title IDs, versions, builds, saves, settings and reports. Repackage the builder and app together when changing the catalog. Release references include [Muramasa](https://gamefaqs.gamespot.com/vita/684034-muramasa-rebirth/data), [its European edition](https://platprices.com/ps-vita-store/muramasa-rebirth-pcsb00404/), [Gravity Rush](https://gamefaqs.gamespot.com/vita/620274-gravity-rush/data), [Asian Gravity Rush](https://renascene.com/psv/info/card/989), [WipEout](https://www.serialstation.com/games/0c4e28a6-b623-46c0-bf6f-bd7065f1fb9d), [Ridge Racer](https://www.serialstation.com/games/2876d8a9-45d4-41a3-81e0-bae4c70d0525) and [FIFA 15](https://serialstation.com/games/61550601-7821-453b-934e-22f0aebe8449). The Uncharted pair comes from the upstream PCSA00029 profile.
+- Reapply `tools/split_android_runtime.py` and rebuild the ARM64 runtime to include the AAC framing and PCM conversion changes. They depend on the FFmpeg raw decoder in the Android toolchain. Repackaging an existing shared library alone cannot update its audio decoder.
+- The launcher switches the private trophy folder under the game session lock. Existing progress moves to the default profile on first launch. Runtimes that already write NTR1 data to `fs/trophy` can use profile separation without a native rebuild. The launcher reads trophy totals from the game's TRP when available. Newer runtimes can supply set sizes directly.
+- Use a newly packaged builder with game license support for update PKGs. An installed game is copied beside its current data on the same volume. The builder stages updated files and modules before switching them under the session lock. If interrupted, the next session restores the old installation or finishes cleanup after commit. Reconnect removable storage before recovery. Saves and add-ons stay outside the swap. A successful update does not keep the prior version for downgrades.
+- The Android compiler reuses unchanged objects in the app cache. Keys include the compiler, compile flags, headers and generated source. Linking still runs for every build. The cache retains up to 512 MiB after pruning. Clearing the Android app cache removes these objects without touching saves.
 - To start a queued build only while charging or overnight, use **Settings → Library → Builds**. To diagnose a failure, export the build log from the build screen.
+
+## Optional built-in frame generation
+
+Use a Linux host with Git, CMake, Ninja, Python 3 and the Android NDK. Set `ANDROID_NDK_ROOT` and run these commands from the project root. Use your assembled ARM64 runtime folder as the last argument.
+
+```sh
+git clone https://github.com/FrankBarretta/LSFG-Android.git build/lsfg-reference
+git -C build/lsfg-reference checkout da867e918d65289ceb38f75e354b197dc08ffd29
+git -C build/lsfg-reference submodule update --init
+git -C build/lsfg-reference/lsfg-vk-android -c submodule.thirdparty/dxbc.url=https://github.com/GameNative/dxbc.git submodule update --init --recursive thirdparty/dxbc thirdparty/volk thirdparty/pe-parse
+git clone https://github.com/hy300leosquizz-ctrl/ZeroFG.git build/zero-ref
+git -C build/zero-ref checkout 2d15f6e935aae056fabb57a8fde196475fb92a77
+bash tools/build_lsfg.sh build/lsfg-reference /path/to/shared-runtime
+```
+
+Rebuild the shared runtime and renderer before packaging the APK. The renderer reads the hosted SDL surface directly. In **Settings → Graphics → Performance**, choose **Off** (the default), **Lossless Scaling** or **ZeroFG**. Restart the game after changing global or per-game settings.
+
+Lossless Scaling requires importing your own Steam **Lossless.dll**. Only converted shaders remain in app-private storage. ZeroFG uses the shipped shaders in the pinned source above with the compatibility backend. It requires Vulkan 1.3, synchronization2 and extended storage image formats. Both engines add GPU work and can introduce latency or artifacts. Game simulation speed stays unchanged.
+
+| Setting | Behavior |
+|---|---|
+| Performance (default) | ZeroFG ReallyZero or LSFG 3.1P with 50% motion resolution |
+| Quality | ZeroFG Zero or LSFG 3.1 with 100% motion resolution |
+| Motion resolution | Override LSFG flow scale independently at 25%, 50%, 75% or 100% |
+| Output multiplier | 2× (default), 3× or 4× including the real frame |
+| Adaptive (default) | Adjust the number of intermediate frames presented to panel capacity and bypass under sustained pressure |
+| Fixed | Request every phase regardless of available display refreshes |
+| Scene change detection | Optional CPU sampling of compatible buffers to suppress interpolation across large changes |
+
+ZeroFG records the required phases in order and waits for the entire pair before reusing inputs. LSFG allocates a fixed context for the requested multiplier. Adaptive presentation can omit outputs from that context while the engine still computes them. Higher multipliers increase memory requirements. Unsupported initialization falls back to original frames.
+
+### ARM64 build optimization
+
+Repackage the Android builder toolkit to pick up the recompiler and vector helper changes. Rebuild the affected game modules after installing the updated builder. Standard compilation remains the default. **Whole module · ThinLTO** enables cross-file optimization of the generated game module and its compiled firmware components. The separately built Android runtime is outside that optimization boundary. The builder limits linker parallelism and falls back to standard compilation on insufficient memory or a reported compiler or linker failure. A process killed by Android may still require a new build.
+
+## Game frame rate
+
+Under **Graphics → Performance**, set **FPS overlay** to Basic or Full. The in-game toggle cycles through off, basic and full. **Game** measures Vita framebuffer submissions. **FG** counts extra generated frames and **Posted** counts output submissions to Android. Neither measures physical panel scanout. Full mode shows the recent frame times, their average and 99th percentile, CPU time for the game process as a percentage of all available cores, proportional memory use (PSS) and battery temperature when available. The line marks 33.3 ms. Rebuild the split runtime with the frame stats hook before packaging the new HUD.
+
+In a hosted build with the FPS-aware runtime, open **Game settings → Game options → Game** before launching. **Game’s own FPS** is the default and preserves the original game timing. A numeric choice requires a verified rate for the game and device plus a compatible refresh mode on the selected display. Rates flagged as speeding up gameplay stay hidden.
+
+The app matches verified rates to the installed title, game version, and Android device model. To qualify another build, test actual gameplay at each rate and check that animation, physics, and audio keep their original timing. Add the result to `app/src/main/assets/verified-frame-rates.properties`, or declare `RECOMP_FRAME_RATES` and the tested `RECOMP_FRAME_RATE_DEVICES` (Android model names separated by `|`) in the build’s `launch.txt`. The **Full** FPS overlay under **Graphics → Performance** shows actual frame times during play.
+
+For games that need executable timing changes, `game-patches.json` lists the supported title ID, SFO versions, executable digest, and GitHub revision. Vita Native downloads the matching payload during the build, checks its digest and original bytes, and compiles a separate variant from the staged copy. The stock build can finish if the patch is unavailable. Once a variant is installed, switching between its FPS setting and the stock game works offline.
+
+Use `--test-game-patches` with an isolated builder APK to test a candidate. Compare the same gameplay at stock and patched rates on real hardware before listing a device as verified. Keep the patch revision and both timing captures with the test results.
 
 ## Standalone native ports
 
@@ -86,6 +143,8 @@ A compatible game's session menu can export the current and previous logs via **
 
 ### Vita Native storage
 
+Open the existing **Vita Native** or **Vita Native (1)** directory in the Android picker and select **Reuse folder**. For a separate destination, choose a parent and select **Create subfolder**. Sync writes local archives over matching names. Restore any older saves you need before syncing.
+
 Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Game data, DLC, and saves are copied when needed. Vita Native writes its changes to its own storage.
 
 During setup, choose a separate location for **Vita Native storage**. To change it later, go to **Settings → Library → Folders → Vita Native storage**. Choose a device folder on internal storage, an SD card, or a supported USB drive, then select **Allow access to play from this folder** and enable Android’s **All files access** for Vita Native. New game data and DLC are installed under **Vita Native/Game data**. The runtime reads them there during gameplay. Keep the drive connected while building or playing.
@@ -96,7 +155,7 @@ Compiled code, generated runtime images, active saves, prepared firmware, and te
 
 ## Manage compiled builds
 
-In builder-enabled APKs starting with version 0.11, exit gameplay and open **Game settings**. The four actions appear under **Build files** on the overview. Select **Build files** for details and the local build status.
+In builder-enabled APKs starting with version 0.11, exit gameplay and open **Game settings**. Open **Game settings → Game data → Build files** for build status, updates, and the export, move, import and delete actions.
 
 - **Export build ZIP** copies the compiled build to a location you choose.
 - **Move build to ZIP** saves and verifies a copy at your chosen location, then removes the local compiled files. Import the ZIP before playing again.

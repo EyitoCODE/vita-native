@@ -38,31 +38,24 @@ final class FirmwareArchive {
 
     static boolean isPup(BufferedInputStream input) throws IOException {
         input.mark(5);
-        boolean pup = "SCEUF".equals(new String(input.readNBytes(5), StandardCharsets.US_ASCII));
+        boolean pup = "SCEUF".equals(new String(StreamReads.read(input, 5), StandardCharsets.US_ASCII));
         input.reset();
         return pup;
     }
 
+    // Manual imports and previously prepared archives have the same name and digest checks.
     static FirmwareArchive readZip(InputStream input) throws IOException {
-        return readZip(input, false);
-    }
-
-    static FirmwareArchive readStoredZip(InputStream input) throws IOException {
-        return readZip(input, true);
-    }
-
-    private static FirmwareArchive readZip(InputStream input, boolean stored) throws IOException {
         Map<String, byte[]> files = new LinkedHashMap<>();
         try (var zip = new ZipInputStream(input)) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
                 if (name.toLowerCase(Locale.ROOT).endsWith(".pup")) throw new IOException(PUP_MESSAGE);
-                if (entry.isDirectory() || !(SUPPORTED.containsKey(name) || stored && OPTIONAL_374.containsKey(name))) {
-                    throw new IOException("Put only the four decrypted .suprx.elf files directly in the ZIP. "
-                            + "Select the files themselves when making the ZIP.");
+                if (entry.isDirectory() || !(SUPPORTED.containsKey(name) || OPTIONAL_374.containsKey(name))) {
+                    throw new IOException("Choose a firmware ZIP prepared by Vita Native, or put the four required "
+                            + "decrypted .suprx.elf files directly at the root of the ZIP.");
                 }
                 if (files.containsKey(name)) throw new IOException("The firmware ZIP has a duplicate module.");
-                byte[] bytes = zip.readNBytes(MAX_MODULE_BYTES + 1);
+                byte[] bytes = StreamReads.read(zip, MAX_MODULE_BYTES + 1);
                 if (bytes.length > MAX_MODULE_BYTES) throw unsupported(name);
                 files.put(name, bytes);
             }
@@ -77,7 +70,7 @@ final class FirmwareArchive {
             Path path = folder.resolve(name);
             if (Files.isRegularFile(path)) {
                 try (InputStream input = Files.newInputStream(path)) {
-                    archive.modules.put(name, input.readNBytes(MAX_MODULE_BYTES + 1));
+                    archive.modules.put(name, StreamReads.read(input, MAX_MODULE_BYTES + 1));
                 }
             }
         }
@@ -92,7 +85,7 @@ final class FirmwareArchive {
         Map<String, byte[]> files = new LinkedHashMap<>();
         for (String name : SUPPORTED.keySet()) {
             try (InputStream input = source.open(name)) {
-                files.put(name, input.readNBytes(MAX_MODULE_BYTES + 1));
+                files.put(name, StreamReads.read(input, MAX_MODULE_BYTES + 1));
             }
         }
         validate(files);
