@@ -514,6 +514,11 @@ final class LibraryFiles {
             }
         }
         includeInstalledExperiments(games);
+        // A built-in title stays listed only when its game files were found or this device holds its build or data.
+        java.util.Set<String> found = new java.util.HashSet<>();
+        for (Item item : scan.items()) found.add(item.titleId());
+        games.keySet().removeIf(id -> Game.find(id) != null && !found.contains(id)
+                && !new java.io.File(context.getFilesDir(), "games/" + id).isDirectory());
         return new Catalog(new ArrayList<>(games.values()), scan.inaccessible());
     }
 
