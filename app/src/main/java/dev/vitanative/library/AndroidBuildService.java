@@ -62,7 +62,7 @@ public final class AndroidBuildService extends Service {
         FIRMWARE, GAME, EXECUTABLES, ANALYZE, TRANSLATE, COMPILE, LINK, INSTALL
     }
 
-    private record Job(HostedBuild target, Uri game, Uri license, Uri updatePackage) {}
+    private record Job(HostedBuild target, Uri game, Uri license, Uri updatePackage, long queuedAt) {}
 
     static boolean building(String id) { return id.equals(activeTitle); }
     static boolean queued(String id) { return queue.containsKey(id); }
@@ -140,7 +140,8 @@ public final class AndroidBuildService extends Service {
                 && !building(target.titleId) && !queued(target.titleId)) {
             if (target.canBuild()) {
                 queue.put(target.titleId, new Job(target, intent.getParcelableExtra("game"),
-                        intent.getParcelableExtra("license"), intent.getParcelableExtra("updatePackage")));
+                        intent.getParcelableExtra("license"), intent.getParcelableExtra("updatePackage"),
+                        SystemClock.elapsedRealtime()));
                 results.put(target.titleId, "Queued.");
             } else {
                 failedSteps.remove(target.titleId);
@@ -183,12 +184,13 @@ public final class AndroidBuildService extends Service {
         state = "Preparing the build…";
         notificationTitle = "Building " + target.gameName;
         notifications.notify(NOTIFICATION, notification(state));
+        BuildTimings timing = new BuildTimings(job.queuedAt(), startedAt);
         new Thread(() -> {
             PowerManager.WakeLock wakeLock = getSystemService(PowerManager.class)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VitaNative:GameBuild");
             wakeLock.acquire(45 * 60 * 1000L);
             try {
-                build(target, job.game(), job.license(), job.updatePackage());
+                build(target, job.game(), job.license(), job.updatePackage(), timing);
                 progress = 1000;
                 state = "Build complete.";
             } catch (Exception | LinkageError failure) {
@@ -201,6 +203,12 @@ public final class AndroidBuildService extends Service {
             } finally {
                 if (wakeLock.isHeld()) wakeLock.release();
                 String completed = state;
+                if (!timing.readyNoOp()) {
+                    String outcome = completed.equals("Build complete.") ? "success"
+                            : cancelled ? "cancelled" : "failed";
+                    android.util.Log.i("VitaBuildTiming",
+                            timing.summary(SystemClock.elapsedRealtime(), outcome));
+                }
                 int completedStep = stage == null ? 0 : stage.ordinal() + 1;
                 main.post(() -> {
                     results.put(target.titleId, completed);
@@ -281,23 +289,28 @@ public final class AndroidBuildService extends Service {
     }
 
     // Use a work directory under the title root so staged artifacts can be moved into place on the same filesystem.
-    private void build(HostedBuild target, Uri game, Uri license, Uri updatePackage) throws Exception {
+    private void build(HostedBuild target, Uri game, Uri license, Uri updatePackage, BuildTimings timing) throws Exception {
+        timing.mark(BuildTimings.Phase.PREFLIGHT, SystemClock.elapsedRealtime());
         try (var session = new HostedSaves(getFilesDir(), target.titleId).openSession()) {
             try {
                 buildLocked(new HostedBuild(this, target.titleId, target.gameName, target.gameVersion),
-                        game, license, updatePackage);
+                        game, license, updatePackage, timing);
             } finally {
+                timing.mark(BuildTimings.Phase.CLEANUP, SystemClock.elapsedRealtime());
                 GameUpdate.recover(target.root);
             }
         }
     }
 
-    private void buildLocked(HostedBuild target, Uri game, Uri license, Uri updatePackage) throws Exception {
+    private void buildLocked(HostedBuild target, Uri game, Uri license, Uri updatePackage, BuildTimings timing) throws Exception {
         GameDataStorage.recoverMountsLocked(target);
         GameDataStorage.requireAvailable(target);
         FirmwareStore firmware = new FirmwareStore(this);
         if (!target.canBuild() || !firmware.ready()) throw new IOException("Set up firmware before building.");
-        if (target.ready() && updatePackage == null) return;
+        if (target.ready() && updatePackage == null) {
+            timing.skipReady();
+            return;
+        }
         boolean imported = target.hasData();
         boolean upgrade = imported && updatePackage != null;
         if (updatePackage != null) {
@@ -325,11 +338,16 @@ public final class AndroidBuildService extends Service {
             if (folderInput) inputs.checkBuildFolder(game, target.titleId, canPrepareSelf);
             Path tools = Files.createDirectory(work.resolve("tools"));
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
+            timing.mark(BuildTimings.Phase.FIRMWARE, SystemClock.elapsedRealtime());
             update(Stage.FIRMWARE, "Verifying the selected firmware", -1);
             checkCancelled();
             firmware.read().extractTo(firmwareDir);
+            timing.mark(BuildTimings.Phase.TOOLKIT, SystemClock.elapsedRealtime());
             update(Stage.FIRMWARE, "Unpacking the Android build tools", -1);
             unpackTools(tools);
+            timing.mark(upgrade ? BuildTimings.Phase.GAME_UPDATE
+                    : imported ? BuildTimings.Phase.GAME_REUSE : BuildTimings.Phase.GAME_COPY,
+                    SystemClock.elapsedRealtime());
             update(Stage.GAME, upgrade ? "Staging installed game for update" :
                     imported ? "Using the existing game copy" : "Copying the selected game", -1);
             GameUpdate transaction = upgrade ? GameUpdate.begin(target.root) : null;
@@ -384,6 +402,7 @@ public final class AndroidBuildService extends Service {
             if (!imported && !canPrepareSelf && Files.isDirectory(app0.resolve("sce_pfs"))) {
                 throw new IOException(getString(R.string.build_game_pfs));
             }
+            timing.mark(BuildTimings.Phase.EXECUTABLES, SystemClock.elapsedRealtime());
             update(Stage.EXECUTABLES, "Checking decrypted executables and available licenses", -1);
             checkCancelled();
             if ((!imported || upgrade) && canPrepareSelf) {
@@ -425,6 +444,7 @@ public final class AndroidBuildService extends Service {
             }
             Path eboot = VitaExecutable.requireElf(this, app0);
             Path generation = work.resolve("generated");
+            timing.mark(BuildTimings.Phase.GUEST_GENERATION, SystemClock.elapsedRealtime());
             update(Stage.ANALYZE, "Preparing the game profile and discovering functions", -1);
             String expectedHash = target.expectedEbootSha256.isEmpty() ? "any" : target.expectedEbootSha256;
             var generatorArgs = new java.util.ArrayList<>(java.util.List.of(bin.resolve("libvita_python.so"),
@@ -433,6 +453,7 @@ public final class AndroidBuildService extends Service {
             if (target.experimental()) generatorArgs.add(app0);
             run(tools, work, log, "generate_guest.sh", generatorArgs.toArray(new Path[0]));
             checkCancelled();
+            timing.mark(BuildTimings.Phase.COMPILER_SETUP, SystemClock.elapsedRealtime());
             Path sources = generation.resolve("library/decrypted/" + target.titleId + "/recomp");
             for (String file : GUEST_FILES) Files.copy(tools.resolve(file), sources.resolve(file));
             Path module = Files.createDirectory(work.resolve("modules"));
@@ -447,11 +468,13 @@ public final class AndroidBuildService extends Service {
             int linkMode = graphics.getInt("game." + target.titleId + ".guest_lto", graphics.getInt("guest_lto", 1));
             Path optimization = Paths.get(linkMode == 2 ? "thin" : "standard");
             prepareLayout(sources, target.titleId);
+            timing.mark(BuildTimings.Phase.STOCK_COMPILE_LINK, SystemClock.elapsedRealtime());
             update(Stage.COMPILE, "Preparing the native compiler", -1);
             run(tools, work, log, "compile_guest.py", bin.resolve("libvita_python.so"), compiler,
                     bin.resolve("libvita_zig.so"), tools.resolve("kit"), sources, bin.resolve("libmain.so"),
                     Paths.get(target.moduleName), module, Paths.get(Integer.toString(cpus)),
                     Paths.get(Long.toString(memory.availMem)), optimization);
+            timing.mark(BuildTimings.Phase.PACKAGE_IMAGES, SystemClock.elapsedRealtime());
             checkCancelled();
             if (target.experimental()) {
                 try (var images = Files.newDirectoryStream(sources, "*.img")) {
@@ -461,12 +484,14 @@ public final class AndroidBuildService extends Service {
             } else {
                 for (String image : HostedBuild.IMAGES) Files.copy(sources.resolve(image), module.resolve(image));
             }
+            timing.mark(BuildTimings.Phase.VARIANTS, SystemClock.elapsedRealtime());
             buildVariants(target, app0, eboot, firmwareDir, generatorArgs, tools, work, log, module, bin, compiler,
                     cpus, memory.availMem, optimization);
             checkCancelled();
             Path shaders = work.resolve("shaders.bin");
             int mode = graphics.getInt("game." + target.titleId + ".shader_build", graphics.getInt("shader_build", 2));
             if (mode != 1) {
+                timing.mark(BuildTimings.Phase.SHADERS, SystemClock.elapsedRealtime());
                 update(Stage.LINK, "Preparing textures and SPIR-V shaders", -1);
                 try {
                     Path shaderTool = work.resolve("precompile_shaders.py");
@@ -481,6 +506,7 @@ public final class AndroidBuildService extends Service {
                 }
             }
             checkCancelled();
+            timing.mark(BuildTimings.Phase.VERIFY_PUBLISH, SystemClock.elapsedRealtime());
             update(Stage.INSTALL, "Verifying and installing the title’s build", -1);
             // The loader needs both the compiled guest and its generated memory images.
             if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
@@ -515,6 +541,7 @@ public final class AndroidBuildService extends Service {
             }
             throw failure;
         } finally {
+            timing.mark(BuildTimings.Phase.CLEANUP, SystemClock.elapsedRealtime());
             if (gameStage != null) HostedBuild.remove(gameStage);
             HostedBuild.remove(work);
         }
@@ -666,6 +693,11 @@ public final class AndroidBuildService extends Service {
                 output.write(line);
                 output.newLine();
                 output.flush();
+                if (script.equals("compile_guest.py") && line.startsWith("VN_COMPILE_TIMING ") && line.matches(
+                        "VN_COMPILE_TIMING v1 mode=(standard|thin)( [a-z_]+=[a-z0-9]+)+")) {
+                    android.util.Log.i("VitaBuildTiming", line);
+                    continue;  // A successful compiler timing is not an error or progress message.
+                }
                 if (!line.trim().isEmpty()) last = line;
                 if (script.equals("generate_guest.sh") && line.matches("Analyzing PCS[A-I][0-9]{5}")) {
                     update(Stage.ANALYZE, "Reading executable and firmware functions", -1);

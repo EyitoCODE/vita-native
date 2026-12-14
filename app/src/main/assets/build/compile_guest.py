@@ -239,7 +239,7 @@ def available_memory():
     return 0
 
 
-def compile_objects(sources, work, compiler, cpu_count, initial_memory):
+def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=None):
     inputs = [(path, max(256 * MIB, 192 * MIB + path.stat().st_size * 60)) for path in sources]
     pending = sorted(inputs, key=lambda item: item[1], reverse=True)
     running = {}
@@ -285,13 +285,17 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory):
                 process.kill()
         for process in running:
             process.wait()
+    if metrics is not None:
+        metrics.update(compiled=len(objects), peak_workers=peak)
     return sorted(objects)
 
 
-def incremental(sources, work, command, cpu_count, memory, kit, source):
+def incremental(sources, work, command, cpu_count, memory, kit, source, metrics=None):
     root = os.environ.get("VITA_OBJECT_CACHE")
+    if metrics is not None:
+        metrics.update(cache_hits=0, cache_state="off" if not root else "unavailable")
     if not root:
-        return compile_objects(sources, work, command, cpu_count, memory)
+        return compile_objects(sources, work, command, cpu_count, memory, metrics)
     cache = Path(root)
     def digest(path, state):
         with path.open("rb") as data:
@@ -330,9 +334,11 @@ def incremental(sources, work, command, cpu_count, memory, kit, source):
             else:
                 pending.append(path)
     except OSError:
-        return compile_objects(sources, work, command, cpu_count, memory)
+        return compile_objects(sources, work, command, cpu_count, memory, metrics)
+    if metrics is not None:
+        metrics.update(cache_hits=len(hits), cache_state="on")
     print(f"Reusing {len(hits)} of {len(sources)} compiled objects", flush=True)
-    built = compile_objects(pending, work, command, cpu_count, memory)
+    built = compile_objects(pending, work, command, cpu_count, memory, metrics)
     try:
         for obj in built:
             if shutil.disk_usage(cache).free < 2 * 1024 * MIB:
@@ -365,6 +371,7 @@ def build(zig, kit, source, runtime, guest, destination, cpu_count, memory, opti
 
 
 def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memory, *, thin):
+    started = time.monotonic_ns()
     target = "aarch64-linux-android29"
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".compile-", dir=destination) as scratch:
@@ -417,12 +424,17 @@ def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memor
             sources.append(trainer)
             command.append("-DVITA_TRAIN")
         print(f"Compiling {len(sources)} native files", flush=True)
-        objects = incremental(sources, work, command, cpu_count, memory, kit, source)
+        objects_started = time.monotonic_ns()
+        metrics = {}
+        objects = incremental(sources, work, command, cpu_count, memory, kit, source, metrics)
+        objects_finished = time.monotonic_ns()
+        link_workers = 0
         if thin:
             remaining = available_memory() or memory
             if remaining < MEMORY_RESERVE + 512*MIB:
                 raise RuntimeError("insufficient memory for the ThinLTO linker")
             jobs = min(2, max(1, cpu_count), max(1, (remaining-MEMORY_RESERVE)//(1536*MIB)))
+            link_workers = jobs
             link_options = ["--lto-O2", f"--thinlto-jobs={jobs}", f"--threads={jobs}"]
             print(f"Optimizing linked ARM64 code with {jobs} backend worker(s)", flush=True)
         if ranks:
@@ -433,13 +445,23 @@ def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memor
             print(f"Profile-guided layout for {len(ranks)} functions", flush=True)
         print("Linking native module", flush=True)
         api = kit / "sysroot/usr/lib/aarch64-linux-android/29"
+        link_started = time.monotonic_ns()
         subprocess.run([zig, "ld.lld", "-shared", "--no-undefined", "-Bsymbolic-functions", "--gc-sections", *link_options,
                         "-z", "max-page-size=16384", "-soname", guest,
                         "--version-script=" + str(source / "guest_module.map"), "-o", work / guest,
                         api / "crtbegin_so.o", *objects, runtime, kit / "clang/builtins.a",
                         api / "libm.so", api / "libdl.so", api / "libc.so", api / "crtend_so.o"], check=True)
+        link_finished = time.monotonic_ns()
         # The service only sees a finished library once the linker has returned successfully.
         os.replace(work / guest, destination / guest)
+        mode = "thin" if thin else "standard"
+        print(f"VN_COMPILE_TIMING v1 mode={mode} input_ms={(objects_started-started)//1_000_000} "
+              f"objects_ms={(objects_finished-objects_started)//1_000_000} "
+              f"link_setup_ms={(link_started-objects_finished)//1_000_000} "
+              f"link_ms={(link_finished-link_started)//1_000_000} "
+              f"sources={len(sources)} cache={metrics['cache_state']} hits={metrics['cache_hits']} "
+              f"compiled={metrics['compiled']} peak_workers={metrics['peak_workers']} "
+              f"link_workers={link_workers}", flush=True)
         print(f"Built {guest}", flush=True)
 
 

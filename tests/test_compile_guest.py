@@ -75,9 +75,11 @@ Path(output).touch()
             for source in sources:
                 source.touch()
             memory = 6 * 1024 * GUEST.MIB
+            metrics = {}
             with patch.object(GUEST, "available_memory", return_value=memory):
-                objects = GUEST.compile_objects(sources, workspace, [sys.executable, str(fixture)], 2, memory)
+                objects = GUEST.compile_objects(sources, workspace, [sys.executable, str(fixture)], 2, memory, metrics)
             self.assertEqual([path.name for path in objects], ["fast.o", "slow.o", "third.o"])
+            self.assertEqual(metrics, {"compiled": 3, "peak_workers": 2})
 
 
 if __name__ == "__main__":
