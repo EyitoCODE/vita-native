@@ -32,6 +32,24 @@ class GamePatchTests(unittest.TestCase):
         self.assertEqual(64, len(bytes.fromhex(payload["edits"][1][1])))
         self.assertEqual(self.raw, patch.create("synthetic-60", self.original, self.modified))
 
+    def test_compare_marks_matching_sites_on_different_build_as_unapproved(self):
+        payload = patch.decode_payload(self.raw)
+        candidate = bytearray(self.original)
+        candidate[500] = 1
+        self.assertEqual(
+            {"same_source": False, "matching": 3, "different": 0, "out_of_bounds": 0},
+            patch.compare(payload, self.original, bytes(candidate)),
+        )
+        self.assertTrue(patch.compare(payload, self.original, self.original)["same_source"])
+
+    def test_compare_distinguishes_different_and_missing_sites(self):
+        candidate = bytearray(self.original[:65_550])
+        candidate[100] = 1
+        self.assertEqual(
+            {"same_source": False, "matching": 0, "different": 1, "out_of_bounds": 2},
+            patch.compare(patch.decode_payload(self.raw), self.original, bytes(candidate)),
+        )
+
     def test_rejects_another_build(self):
         altered = bytearray(self.original)
         altered[500] = 1
@@ -82,6 +100,9 @@ class GamePatchTests(unittest.TestCase):
             command = [*cli, "create", "--id", "synthetic-60", original, modified, output]
             subprocess.run(command, check=True, capture_output=True)
             subprocess.run([*cli, "verify", original, output], check=True, capture_output=True)
+            report = subprocess.run([*cli, "compare", original, output, modified],
+                                    check=True, capture_output=True, text=True)
+            self.assertIn("not approved", report.stdout)
             expected = json.loads(output.read_bytes())
             self.assertNotEqual(0, subprocess.run(command, capture_output=True).returncode)
             self.assertEqual(expected, json.loads(output.read_bytes()))

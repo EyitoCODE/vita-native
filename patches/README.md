@@ -20,10 +20,21 @@ On the Retroid Pocket 6 at 1× Vulkan, 50 matching frames in the apple-fall scen
    ```sh
    python tools/game_patch.py create --id example-60-r1 original.elf edited.elf example-60-r1.json
    python tools/game_patch.py verify original.elf example-60-r1.json
+   python tools/game_patch.py compare original.elf example-60-r1.json other-edition.elf
    ```
 
-   `fingerprint original.elf` prints the executable SHA-256. `verify` checks the exact input, expected original bytes, and reconstructed output hash without writing an ELF. For another region or update, run verification on that edition's selected ELF. If the hash differs, review and port the edits for that build, then export a separate payload. Passing verification does not establish gameplay compatibility or catalog support for another title ID.
+   `fingerprint original.elf` prints the executable SHA-256. `verify` checks the exact input, expected original bytes, and reconstructed output hash without writing an ELF. For another region or update, run verification on that edition's selected ELF. If the hash differs, `compare` can count exact original-byte matches at the existing file offsets. This is a porting lead, not approval: even if every offset matches, review the relevant code for the new build and export a separate payload. Passing verification does not establish gameplay compatibility or catalog support for another title ID.
 
 3. Open a pull request proposing the patch. Include the minimal edit JSON you have permission to share, your derivation or source attribution, title ID, SFO `VERSION` and `APP_VER`, and any specific module requirements. Include stock vs. patched results for the same scene and settings: real game FPS (not generated frames), gameplay speed, physics/animation, audio, and save/load. Name the Android model, Android version, and driver tested. Do not attach game executables, dumps, firmware, DLC, licenses, saves, or local paths.
+
+Report the highest evidence level reached, separately for each game build and device:
+
+| Level | What it establishes |
+| --- | --- |
+| **Patch verified** | Exact input, original bytes and expected output verified locally. No gameplay claim. |
+| **Boots** | The patched variant reaches the title or main menu. Still not gameplay verification. |
+| **Gameplay verified** | Stock and patch compared in a named playable scene; report game speed, frame pacing, audio, and a disposable save/reload. |
+
+The documented Gravity Rush US apple-fall and Episode 1 walking comparisons above are examples of timing evidence. They are not evidence for the EU executable.
 
 Maintainers review the edits, confirm the declared build and device targets, and pin approved payloads in the catalog. A generated file is not automatically installed; do not edit the catalog to mark a device verified without testing. The workflow is for offline game enhancements, not multiplayer cheats or arbitrary runtime memory-write scripts.

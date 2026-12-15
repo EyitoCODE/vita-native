@@ -103,6 +103,26 @@ def verify(payload, original):
     return len(edits)
 
 
+def compare(payload, original, candidate):
+    """Compare known edit sites, without generating a patch or enabling another build."""
+    total = verify(payload, original)
+    arm_elf(candidate)
+    if digest(candidate) == payload["source_sha256"]:
+        return {"same_source": True, "matching": total, "different": 0, "out_of_bounds": 0}
+    matching = different = out_of_bounds = 0
+    for offset, wanted, _ in payload["edits"]:
+        before = bytes.fromhex(wanted)
+        stop = offset + len(before)
+        if stop > len(candidate):
+            out_of_bounds += 1
+        elif candidate[offset:stop] == before:
+            matching += 1
+        else:
+            different += 1
+    return {"same_source": False, "matching": matching, "different": different,
+            "out_of_bounds": out_of_bounds}
+
+
 def differing_offsets(original, modified):
     block = 64 * 1024
     for start in range(0, len(original), block):
@@ -161,6 +181,10 @@ def main(argv=None):
     check = commands.add_parser("verify", help="Check a patch without creating a modified executable.")
     check.add_argument("original", type=Path)
     check.add_argument("patch", type=Path)
+    cross = commands.add_parser("compare", help="Read-only check of known edit sites against another build.")
+    cross.add_argument("original", type=Path)
+    cross.add_argument("patch", type=Path)
+    cross.add_argument("candidate", type=Path)
     args = parser.parse_args(argv)
     try:
         original = read_elf(args.original)
@@ -175,8 +199,19 @@ def main(argv=None):
             print("Created patch. Payload SHA-256:", digest(raw))
         else:
             raw = read_bounded(args.patch, MAX_PAYLOAD)
-            count = verify(decode_payload(raw), original)
-            print(f"Verified {count} edit(s). Payload SHA-256:", digest(raw))
+            payload = decode_payload(raw)
+            if args.command == "verify":
+                count = verify(payload, original)
+                print(f"Verified {count} edit(s). Payload SHA-256:", digest(raw))
+            else:
+                result = compare(payload, original, read_elf(args.candidate))
+                print(f"Original-byte sites: {result['matching']} match, {result['different']} differ, "
+                      f"{result['out_of_bounds']} outside the candidate.")
+                if result["same_source"]:
+                    print("Exact source SHA-256 match. Catalog and gameplay support still need review.")
+                else:
+                    print("Different source SHA-256. This patch is not approved for the candidate, "
+                          "even if all original-byte sites match.")
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(1, f"Patch tool: {error.strerror if isinstance(error, OSError) else error}\n")
 
