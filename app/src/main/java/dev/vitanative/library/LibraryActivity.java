@@ -62,6 +62,8 @@ public final class LibraryActivity extends Activity {
     private static final int EXPORT_GRAPHICS = 41;
     private static final int EXPORT_FRONTEND = 42;
     private static final int IMPORT_COVER = 43;
+    private static final int ADD_GAME_ZIP = 44;
+    private static final int ADD_GAME_FOLDER = 45;
     private String frontendText;
     private String coverPickerTitle, overviewCoverTitle;
     private android.widget.ImageView overviewArt;
@@ -805,6 +807,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding, boolean compact) {
+        action(page, "Add / Build a game", false, this::chooseGameInput).setTag("library.addBuild");
         if (unavailableLocations > 0) {
             heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or check Settings → Library → Folders.", 15, SUBTLE);
         }
@@ -888,6 +891,72 @@ public final class LibraryActivity extends Activity {
             card.setContentDescription(game.name() + ", " + game.region() + ", " + game.titleId() + ", " + rating);
             cards.addView(tile, position);
         }
+    }
+
+    private void chooseGameInput() {
+        if (!HostedBuild.builderAvailable(this)) {
+            new AlertDialog.Builder(this).setTitle("Add / Build a game")
+                    .setMessage("This install includes the library but not the on-device builder. "
+                            + "Use the full builder APK to build from your own game files.")
+                    .setNegativeButton("Close", null)
+                    .setPositiveButton("Build guide", (dialog, which) ->
+                            openWeb(PROJECT + "/blob/main/docs/building.md#build-on-the-handheld"))
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Add / Build a game")
+                .setItems(new String[]{"Choose game folder", "Choose game ZIP"},
+                        (dialog, which) -> pickGameInput(which == 0))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void pickGameInput(boolean folder) {
+        Intent picker = new Intent(folder ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (!folder) picker.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                        "application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        try {
+            startActivityForResult(picker, folder ? ADD_GAME_FOLDER : ADD_GAME_ZIP);
+        } catch (ActivityNotFoundException unavailable) {
+            launchError("Android's file picker is unavailable.");
+        }
+    }
+
+    private void reviewGameInput(Uri source, boolean folder, Game game) {
+        if (active != Tab.LIBRARY) return;
+        HostedBuild target = hostedBuildFor(game);
+        if (!target.canBuild()) {
+            launchError("This install cannot build " + game.name() + " (" + game.titleId() + ").");
+            return;
+        }
+        if (gameStorageUnavailable(game)) {
+            launchError("Reconnect this game's storage before continuing.");
+            return;
+        }
+        String info = game.titleId() + (game.version().isEmpty() ? "" : " · " + game.version());
+        if (target.ready()) {
+            launchError(game.name() + " (" + info + ") already has a native build. Open it from the library.");
+            return;
+        }
+        boolean reuseData = target.hasData();
+        String message = info + "\n\n" + (reuseData
+                ? "Prepared game data is already present and will be reused. The selected files will not replace it."
+                : "Continue to the build screen to set up firmware and start the build when you are ready.");
+        new AlertDialog.Builder(this).setTitle(game.name()).setMessage(message)
+                .setNegativeButton("Cancel", null).setPositiveButton("Continue to build", (dialog, which) -> {
+                    Intent build = target.intent();
+                    if (!reuseData) {
+                        try {
+                            getContentResolver().takePersistableUriPermission(source, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (SecurityException temporaryGrant) {
+                            // Carry the picker's temporary read permission to the build screen.
+                        }
+                        build.putExtra("game_source", source).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        build.setClipData(ClipData.newRawUri("Game input", source));
+                    }
+                    startActivity(build);
+                }).show();
     }
 
     private String editionLabel(Game game) {
@@ -3733,6 +3802,16 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == ADD_GAME_FOLDER || request == ADD_GAME_ZIP) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                Uri source = data.getData();
+                boolean folder = request == ADD_GAME_FOLDER;
+                runFileTask("Could not identify the game",
+                        () -> new LibraryFiles(this).inspectBuildSource(source, folder),
+                        game -> reviewGameInput(source, folder, game));
+            }
+            return;
+        }
         if (request == IMPORT_COVER) {
             String title = coverPickerTitle;
             coverPickerTitle = null;

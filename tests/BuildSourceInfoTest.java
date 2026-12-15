@@ -1,0 +1,95 @@
+package dev.vitanative.library;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+/** Synthetic metadata and ZIPs only. */
+public final class BuildSourceInfoTest {
+    private static final String SFO = "sce_sys/param.sfo";
+    private static final byte[] BOOT = new byte[1];
+
+    public static void main(String[] args) throws Exception {
+        byte[] title = sfo("PCSE00240", "Fixture Game", "01.02");
+        Game want = new Game("PCSE00240", "Fixture Game", "01.02");
+        require(BuildSourceInfo.identify(title).equals(want), "folder metadata");
+        require(read(Map.of(SFO, title, "eboot.bin", BOOT)).equals(want), "flat ZIP");
+        Map<String, byte[]> wrapped = new LinkedHashMap<>();
+        wrapped.put("nativ-data.txt", new byte[1]);
+        wrapped.put("app0/eboot.bin", BOOT);
+        wrapped.put("app0/" + SFO, title);
+        require(read(wrapped).equals(want), "Project Nativ-style ZIP");
+        Game cleaned = BuildSourceInfo.identify(sfo("PCSE00240", "Fixture\n\u202EGame", "not-a-version"));
+        require(cleaned.name().equals("Fixture  Game") && cleaned.version().isEmpty(), "clean UI metadata");
+        rejects(() -> BuildSourceInfo.identify(sfo("INVALID", "Fixture", "1.00")));
+        rejects(() -> BuildSourceInfo.identify(new byte[12]));
+        rejects(() -> read(Map.of(SFO, title)));
+        rejects(() -> read(Map.of(SFO, title, "app0/" + SFO, title, "eboot.bin", BOOT)));
+        rejects(() -> read(Map.of("app0/" + SFO, title, "eboot.bin", BOOT)));
+        rejects(() -> read(Map.of(SFO, title, "eboot.bin", BOOT, "app0/eboot.bin", BOOT)));
+        rejects(() -> read(Map.of(SFO, new byte[128 * 1024 + 1], "eboot.bin", BOOT)));
+        System.out.println("First-build source detection tests passed.");
+    }
+
+    private static byte[] sfo(String id, String name, String version) {
+        String[] names = {"TITLE_ID", "TITLE", "APP_VER"};
+        String[] values = {id, name, version};
+        int keyStart = 20 + 16 * names.length;
+        int valueStart = keyStart;
+        for (String key : names) valueStart += key.length() + 1;
+        ByteBuffer bytes = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN);
+        bytes.putInt(0, 0x46535000).putInt(8, keyStart).putInt(12, valueStart).putInt(16, names.length);
+        int keyOffset = 0, valueOffset = 0;
+        for (int i = 0; i < names.length; i++) {
+            byte[] key = (names[i] + "\0").getBytes(StandardCharsets.US_ASCII);
+            byte[] value = (values[i] + "\0").getBytes(StandardCharsets.UTF_8);
+            int entry = 20 + i * 16;
+            bytes.putShort(entry, (short) keyOffset).putInt(entry + 4, value.length).putInt(entry + 12, valueOffset);
+            bytes.position(keyStart + keyOffset).put(key);
+            bytes.position(valueStart + valueOffset).put(value);
+            keyOffset += key.length;
+            valueOffset += value.length;
+        }
+        return java.util.Arrays.copyOf(bytes.array(), valueStart + valueOffset);
+    }
+
+    private static Game read(Map<String, byte[]> entries) throws IOException {
+        var file = Files.createTempFile("vita-source-info-test-", ".zip");
+        try {
+            try (var out = new ZipOutputStream(Files.newOutputStream(file))) {
+                for (var entry : entries.entrySet()) {
+                    out.putNextEntry(new ZipEntry(entry.getKey()));
+                    out.write(entry.getValue());
+                    out.closeEntry();
+                }
+            }
+            try (ZipFile zip = new ZipFile(file.toFile())) {
+                return BuildSourceInfo.readZip(zip);
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    private interface Checked { void run() throws IOException; }
+
+    private static void rejects(Checked input) throws Exception {
+        try {
+            input.run();
+        } catch (IOException expected) {
+            return;
+        }
+        throw new AssertionError("Invalid game input was accepted");
+    }
+
+    private static void require(boolean value, String caseName) {
+        if (!value) throw new AssertionError(caseName);
+    }
+}

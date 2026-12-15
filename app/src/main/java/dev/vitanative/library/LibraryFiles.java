@@ -804,6 +804,35 @@ final class LibraryFiles {
         }
     }
 
+    Game inspectBuildSource(Uri source, boolean folder) throws IOException {
+        if (!ContentResolver.SCHEME_CONTENT.equals(source.getScheme())) {
+            throw new IOException("Choose game files in Android's file picker.");
+        }
+        if (folder) {
+            if (!isTreeSelection(source)) throw new IOException("Choose the extracted game folder.");
+            try {
+                return BuildSourceInfo.identify(folderMetadata(source));
+            } catch (SecurityException inaccessible) {
+                throw new IOException("Cannot read that folder. Choose it again in Android's file picker.");
+            }
+        }
+        final String unreadable = "Could not read that ZIP. Save a local copy on this device and choose it again.";
+        try (var descriptor = resolver.openFileDescriptor(source, "r")) {
+            if (descriptor == null) throw new IOException(unreadable);
+            java.util.zip.ZipFile zip;
+            try {
+                zip = new java.util.zip.ZipFile("/proc/self/fd/" + descriptor.getFd());
+            } catch (IOException badZip) {
+                throw new IOException(unreadable);
+            }
+            try (zip) {
+                return BuildSourceInfo.readZip(zip);
+            }
+        } catch (java.io.FileNotFoundException | SecurityException inaccessible) {
+            throw new IOException(unreadable);
+        }
+    }
+
     byte[] folderMetadata(Uri source) throws IOException {
         Uri root = isTreeSelection(source) ? treeDocument(source) : source;
         return folderMetadata(children(root));

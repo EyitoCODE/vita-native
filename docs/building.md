@@ -48,6 +48,8 @@ For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-
 
 ### Inputs and output
 
+From the Library, use **Add / Build a game** and select a decrypted game folder or ZIP. Confirm the detected title and choose **Continue to build**. This opens firmware and build setup without starting compilation or replacing a ready build. If a cloud provider cannot open a ZIP for inspection, copy it to your device and select the local file.
+
 - Supply a matching base-game PKG, game ZIP or extracted folder. Builders without license support require decrypted game data and an ARM ELF named `eboot.bin` or `eboot.bin.elf`.
 - Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). Packaging with `--firmware-crypto` enables firmware preparation and local game license support by default. Use `--no-game-license` for a firmware-only toolkit.
 - Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.

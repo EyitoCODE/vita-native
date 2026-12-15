@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app/src/main"
 PKG = "dev.vitanative.library"
 HOST_TESTS = ("BuildArchiveTest", "HostedSavesTest", "GameUpdateRecoveryTest", "HostedBuildPublicationTest", "StorageCopyTest", "VitaDumpTest", "FirmwareArchiveTest",
-              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "SettingsValuesTest", "TrophyCatalogTest", "OnlineLaunchTest")
+              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "BuildSourceInfoTest", "SettingsValuesTest", "TrophyCatalogTest", "OnlineLaunchTest")
 TESTS = (*HOST_TESTS, "UpdateReleaseTest")
 
 

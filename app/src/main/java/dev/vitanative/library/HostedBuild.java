@@ -60,14 +60,7 @@ public final class HostedBuild {
         root = context.getFilesDir().toPath().resolve("games").resolve(this.titleId);
         fs = root.resolve("fs");
         modules = root.resolve("modules");
-        boolean registered;
-        try {
-            context.getPackageManager().getActivityInfo(intent().getComponent(), 0);
-            registered = true;
-        } catch (PackageManager.NameNotFoundException absent) {
-            registered = false;
-        }
-        hasBuilder = registered;
+        hasBuilder = builderAvailable(context);
         String id = "";
         long limit = 0;
         String defaultModule = TITLE.equals(this.titleId)
@@ -127,6 +120,16 @@ public final class HostedBuild {
     Intent intent() {
         return new Intent(context, AndroidBuildActivity.class).putExtra("title_id", titleId)
                 .putExtra("game_name", gameName).putExtra("game_version", gameVersion);
+    }
+
+    static boolean builderAvailable(Context context) {
+        try {
+            context.getPackageManager().getActivityInfo(
+                    new Intent(context, AndroidBuildActivity.class).getComponent(), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException absent) {
+            return false;
+        }
     }
 
     boolean canBuild() {
