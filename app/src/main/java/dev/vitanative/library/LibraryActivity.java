@@ -128,6 +128,9 @@ public final class LibraryActivity extends Activity {
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
     private boolean catalogLoaded;
+    private ScrollView libraryViewport;
+    private HorizontalScrollView libraryRail;
+    private String pendingLibraryFocus;
     private boolean scanning;
     private boolean scanAgain;
     private int unavailableLocations;
@@ -166,6 +169,7 @@ public final class LibraryActivity extends Activity {
         if (state != null) {
             frontendText = state.getString("frontend_text");
             coverPickerTitle = state.getString("cover_picker_title");
+            pendingLibraryFocus = state.getString("library_focus");
         }
         appUpdates = new AppUpdates(this, () -> {
             if (active == Tab.SETTINGS && section == Section.ABOUT && settingsPage == 3) refreshSettings(false);
@@ -253,10 +257,26 @@ public final class LibraryActivity extends Activity {
                                 .equals(previousEntries.stream().map(LibraryFiles.Entry::game)
                                         .collect(java.util.stream.Collectors.toList()))) showPage(false);
                 if (setupStep == null && active == Tab.LIBRARY) {
-                    Object focused = getCurrentFocus() == null ? null : getCurrentFocus().getTag();
+                    View focusedView = getCurrentFocus();
+                    boolean controller = !getWindow().getDecorView().isInTouchMode();
+                    Object focused = pendingLibraryFocus != null ? pendingLibraryFocus
+                            : focusedView == null ? null : focusedView.getTag();
+                    pendingLibraryFocus = null;
+                    int vertical = libraryViewport == null ? 0 : libraryViewport.getScrollY();
+                    int horizontal = libraryRail == null ? 0 : libraryRail.getScrollX();
                     showPage(false);
-                    View target = focused == null ? null : getWindow().getDecorView().findViewWithTag(focused);
-                    if (target != null) target.requestFocusFromTouch();
+                    if (controller && focused != null) {
+                        View target = getWindow().getDecorView().findViewWithTag(focused);
+                        if (target != null && target.isEnabled()) target.requestFocusFromTouch();
+                        else focusLibrarySelection();
+                    } else {
+                        ScrollView viewport = libraryViewport;
+                        HorizontalScrollView rail = libraryRail;
+                        if (viewport != null) viewport.post(() -> {
+                            if (viewport == libraryViewport) viewport.scrollTo(0, vertical);
+                            if (rail != null && rail == libraryRail) rail.scrollTo(horizontal, 0);
+                        });
+                    }
                 }
                 if (scanAgain) {
                     scanAgain = false;
@@ -324,6 +344,10 @@ public final class LibraryActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("frontend_text",frontendText);
         state.putString("cover_picker_title", coverPickerTitle);
+        if (active == Tab.LIBRARY && !getWindow().getDecorView().isInTouchMode()) {
+            View focused = getCurrentFocus();
+            if (focused != null && focused.getTag() instanceof String tag) state.putString("library_focus", tag);
+        }
         state.putString("selected", selected.titleId());
         state.putString("selected_name", selected.name());
         state.putString("selected_version", selected.version());
@@ -645,6 +669,8 @@ public final class LibraryActivity extends Activity {
         }
         title = details = buildState = availableSpace = connectedDisplay = null;
         playButton = buildPlay = gameSettingsButton = null;
+        libraryViewport = null;
+        libraryRail = null;
         if (editingGame != null && !canOpenGameSettings(editingGame)) editingGame = null;
         if (editingGame == null && section.ordinal() >= Section.DLC.ordinal()) section = Section.LIBRARY;
         sectionButton = null;
@@ -658,6 +684,7 @@ public final class LibraryActivity extends Activity {
         buildToolbar(root, sidePadding);
         ScrollView viewport = new ScrollView(this);
         viewport.setFillViewport(true);
+        if (active == Tab.LIBRARY) libraryViewport = viewport;
         root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -807,12 +834,17 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding, boolean compact) {
-        action(page, "Add / Build a game", false, this::chooseGameInput).setTag("library.addBuild");
+        Button add = action(page, "Add / Build a game", false, this::chooseGameInput);
+        add.setTag("library.addBuild");
         if (unavailableLocations > 0) {
             heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or check Settings → Library → Folders.", 15, SUBTLE);
         }
         List<LibraryFiles.Entry> visible = libraryEntries.stream()
                 .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
+        if (!catalogLoaded) {
+            heading(page, "Loading your library...", 16, SUBTLE);
+            return;
+        }
         if (visible.isEmpty()) {
             int emptyMessage = switch (filter) {
                 case 1 -> R.string.empty_built_games;
@@ -826,29 +858,47 @@ public final class LibraryActivity extends Activity {
             }
             return;
         }
-        if (!matchesFilter(selected)) selected = visible.get(0).game();
-        Button gameSettingsButton = buildLibraryFooter(root, sidePadding, compact);
-        HorizontalScrollView rail = new HorizontalScrollView(this);
-        rail.setHorizontalScrollBarEnabled(false);
+        List<String> visibleIds = visible.stream().map(entry -> entry.game().titleId())
+                .collect(java.util.stream.Collectors.toList());
+        selected = visible.get(LibraryGrid.selection(visibleIds, selected.titleId())).game();
+        var size = getResources().getConfiguration();
+        int columns = LibraryGrid.columns(size.screenWidthDp, size.screenHeightDp);
+        boolean portrait = columns > 0;
+        Button settingsAction = buildLibraryFooter(root, sidePadding, compact, portrait);
         LinearLayout cards = new LinearLayout(this);
-        cards.setPadding(0, dp(compact ? 4 : 10), dp(8), dp(compact ? 4 : 12));
-        rail.addView(cards);
-        page.addView(rail);
+        cards.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        cards.setPadding(0, dp(compact ? 4 : 10), portrait ? 0 : dp(8), dp(compact ? 4 : 12));
+        if (portrait) page.addView(cards);
+        else {
+            libraryRail = new HorizontalScrollView(this);
+            libraryRail.setHorizontalScrollBarEnabled(false);
+            libraryRail.addView(cards);
+            page.addView(libraryRail);
+        }
         var badges = CommunityReports.badges(this);
-        for (LibraryFiles.Entry entry : visible) {
+        var cardButtons = new java.util.ArrayList<Button>();
+        LinearLayout row = cards;
+        for (int i = 0; i < visible.size(); i++) {
+            LibraryFiles.Entry entry = visible.get(i);
+            int index = i;
+            if (portrait && index % columns == 0) {
+                row = new LinearLayout(this);
+                row.setBaselineAligned(false);
+                cards.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
             Game game = entry.game();
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
             Button card = button(editionLabel(game), true);
             card.setMaxLines(compact ? 1 : 2);
             card.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            card.setContentDescription(game.name() + ", select game");
             card.setTag("game." + game.titleId());
-            card.setTextSize(compact ? 15 : 20);
-            if (compact) card.setPadding(dp(8), dp(4), dp(8), dp(4));
+            card.setTextSize(portrait ? 16 : compact ? 15 : 20);
+            if (compact || portrait) card.setPadding(dp(8), dp(4), dp(8), dp(4));
+            cardButtons.add(card);
             if (entry.artwork() != null) {
                 Drawable artwork = entry.artwork();
-                int artSize = dp(compact ? 36 : 100);
+                int artSize = dp(portrait ? 76 : compact ? 36 : 100);
                 int w = Math.max(1, artwork.getIntrinsicWidth()), h = Math.max(1, artwork.getIntrinsicHeight());
                 int edge = Math.max(w, h);
                 artwork.setBounds(0, 0, Math.max(1, w * artSize / edge), Math.max(1, h * artSize / edge));
@@ -858,18 +908,30 @@ public final class LibraryActivity extends Activity {
             card.setOnFocusChangeListener((view, focused) -> {
                 if (focused) {
                     updateSelection(game);
-                    status.setText("");
+                    if (status != null) status.setText("");
                 }
             });
             card.setOnKeyListener((view, key, event) -> {
-                if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
-                // Move directly out of the scroll view before it handles Down as a scroll.
-                Button target = playButton.isEnabled() ? playButton : gameSettingsButton;
-                return target.requestFocus();
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                LibraryGrid.Direction direction = switch (key) {
+                    case KeyEvent.KEYCODE_DPAD_UP -> LibraryGrid.Direction.UP;
+                    case KeyEvent.KEYCODE_DPAD_DOWN -> LibraryGrid.Direction.DOWN;
+                    case KeyEvent.KEYCODE_DPAD_LEFT -> LibraryGrid.Direction.LEFT;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT -> LibraryGrid.Direction.RIGHT;
+                    default -> null;
+                };
+                if (direction == null) return false;
+                if (!portrait && (direction == LibraryGrid.Direction.LEFT || direction == LibraryGrid.Direction.RIGHT))
+                    return false; // Preserve natural scrolling on the landscape rail.
+                int move = LibraryGrid.neighbor(index, visible.size(), portrait ? columns : visible.size(), direction);
+                if (move >= 0) cardButtons.get(move).requestFocus();
+                else if (move == LibraryGrid.ADD) add.requestFocus();
+                else if (move == LibraryGrid.ACTIONS) focusGameAction(settingsAction);
+                return true;
             });
             card.setOnClickListener(view -> {
                 updateSelection(game);
-                playButton.requestFocus();
+                focusGameAction(settingsAction);
             });
             card.setOnLongClickListener(view -> {
                 updateSelection(game);
@@ -879,18 +941,56 @@ public final class LibraryActivity extends Activity {
             tile.setOnClickListener(view -> card.performClick());
             tile.setOnLongClickListener(view -> card.performLongClick());
             tile.setFocusable(false);
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(compact ? 152 : 210), dp(compact ? 106 : 234));
-            position.rightMargin = dp(10);
+            LinearLayout.LayoutParams position = portrait
+                    ? new LinearLayout.LayoutParams(0, dp(172), 1)
+                    : new LinearLayout.LayoutParams(dp(compact ? 152 : 210), dp(compact ? 106 : 234));
+            position.rightMargin = dp(portrait ? 6 : 10);
+            if (portrait) position.bottomMargin = dp(8);
             tile.addView(card, new LinearLayout.LayoutParams(-1, 0, 1));
-            heading(tile, gameStatus(game), compact ? 11 : 14, SUBTLE).setGravity(Gravity.CENTER);
+            String state = gameStatus(game);
+            TextView stateLabel = heading(tile, state, portrait || compact ? 11 : 14, SUBTLE);
+            stateLabel.setGravity(Gravity.CENTER);
+            if (portrait) {
+                stateLabel.setMaxLines(1);
+                stateLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
             String rating = game.verifiedPlayable() ? "Verified · Playable"
                     : "Reports · " + badges.getOrDefault(game.titleId(), "Unknown");
-            var badge = heading(tile, rating, compact ? 11 : 13, TEXT);
+            var badge = heading(tile, rating, portrait || compact ? 11 : 13, TEXT);
             badge.setGravity(Gravity.CENTER);
             badge.setOnClickListener(v -> new CommunityReports(this, game.titleId()));
-            card.setContentDescription(game.name() + ", " + game.region() + ", " + game.titleId() + ", " + rating);
-            cards.addView(tile, position);
+            if (portrait) {
+                badge.setMaxLines(1);
+                badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                badge.setFocusable(false);
+            }
+            card.setContentDescription(game.name() + ", " + game.region() + ", " + game.titleId() + ", "
+                    + state + ", " + rating);
+            row.addView(tile, position);
         }
+        if (portrait && visible.size() % columns != 0) {
+            for (int i = visible.size() % columns; i < columns; i++) {
+                LinearLayout.LayoutParams blank = new LinearLayout.LayoutParams(0, 1, 1);
+                blank.rightMargin = dp(6);
+                row.addView(new View(this), blank);
+            }
+        }
+        add.setOnKeyListener((view, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            return cardButtons.get(LibraryGrid.selection(visibleIds, selected.titleId())).requestFocus();
+        });
+    }
+
+    private void focusGameAction(Button settingsAction) {
+        if (playButton.isEnabled()) playButton.requestFocus();
+        else if (settingsAction.isEnabled()) settingsAction.requestFocus();
+    }
+
+    private void focusLibrarySelection() {
+        View content = getWindow().getDecorView();
+        View card = content.findViewWithTag("game." + selected.titleId());
+        View target = card == null ? content.findViewWithTag("library.addBuild") : card;
+        if (target != null) target.requestFocusFromTouch();
     }
 
     private void chooseGameInput() {
@@ -967,9 +1067,9 @@ public final class LibraryActivity extends Activity {
         return game.name();
     }
 
-    private Button buildLibraryFooter(LinearLayout root, int sidePadding, boolean compact) {
+    private Button buildLibraryFooter(LinearLayout root, int sidePadding, boolean compact, boolean portrait) {
         android.content.res.Configuration size = getResources().getConfiguration();
-        boolean wide = size.screenWidthDp >= 560 || compact && size.screenWidthDp >= 480;
+        boolean wide = !portrait && (size.screenWidthDp >= 560 || compact && size.screenWidthDp >= 480);
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         footer.setBaselineAligned(false);
@@ -985,12 +1085,28 @@ public final class LibraryActivity extends Activity {
         footer.addView(selection, selectionSlot);
         title = heading(selection, "", compact ? 20 : 24, TEXT);
         details = heading(selection, "", compact ? 13 : 15, SUBTLE);
+        if (portrait) {
+            title.setMaxLines(2);
+            details.setMaxLines(2);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END);
         footer.addView(actions, new LinearLayout.LayoutParams(wide ? -2 : -1, -2));
         gameSettingsButton = action(actions, getString(R.string.game_settings), false, this::openGameSettings);
         playButton = action(actions, getString(R.string.play), true, () -> primaryGameAction(selected));
+        playButton.setTag("library.primary");
+        gameSettingsButton.setTag("library.gameSettings");
+        if (portrait) {
+            for (Button action : List.of(gameSettingsButton, playButton)) {
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(54), 1);
+                slot.setMargins(0, dp(6), dp(5), 0);
+                action.setLayoutParams(slot);
+                action.setPadding(dp(6), dp(4), dp(6), dp(4));
+            }
+        }
         View.OnKeyListener returnToCard = (view, key, event) -> {
             if (key != KeyEvent.KEYCODE_DPAD_UP || event.getAction() != KeyEvent.ACTION_DOWN) return false;
             View card = root.findViewWithTag("game." + selected.titleId());
@@ -3040,7 +3156,9 @@ public final class LibraryActivity extends Activity {
 
     private void closeGameSettings() {
         if (gameSettingsFromLibrary) {
-            switchTab(Tab.LIBRARY, !getWindow().getDecorView().isInTouchMode());
+            boolean controller = !getWindow().getDecorView().isInTouchMode();
+            switchTab(Tab.LIBRARY, false);
+            if (controller) focusLibrarySelection();
             return;
         }
         editingGame = null;
