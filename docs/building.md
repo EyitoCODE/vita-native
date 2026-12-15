@@ -66,6 +66,16 @@ The library retains separate title IDs, versions, builds, saves, settings and re
 - The Android compiler reuses unchanged objects in the app cache. Keys include the compiler, compile flags, headers and generated source. Linking still runs for every build. The cache retains up to 512 MiB after pruning. Clearing the Android app cache removes these objects without touching saves.
 - To start a queued build only while charging or overnight, use **Settings → Library → Builds**. To diagnose a failure, export the build log from the build screen.
 
+## Build failures in v0.14
+
+The build screen reports the failed step, a next action, and the tool's numeric exit code when it has one. A cancelled build is not treated as an error. If the app process disappears mid-build, the next visit can report the last recorded step. It names memory pressure only when Android explicitly attributes a matching app-process exit to low memory. An isolated tool exit or generic kill does not establish that cause.
+
+Use **Copy error summary** to preview and then copy the stage, reason, and next step. The summary does not contain title IDs, file paths, device identifiers, or raw tool output. **Build log** and the existing export remain separate; review the raw log locally before sharing it.
+
+### Diagnostic QA
+
+On the Tab S9, an isolated synthetic generator printed a progress line and exited 137. The build screen showed step 5 and exit code 137 without claiming low memory or copying the progress line. Explicit cancel produced a cancellation, not an error. Forcing only the isolated QA app to stop during step 5 and reopening it showed an interruption with unknown cause; after the scroll fix the restored message was visible without a swipe. Host fixtures checked report privacy, terminal outcomes, and matching exit markers. These are synthetic diagnostic checks, not new cold or repeat build benchmarks.
+
 ## Optional built-in frame generation
 
 Use a Linux host with Git, CMake, Ninja, Python 3 and the Android NDK. Set `ANDROID_NDK_ROOT` and run these commands from the project root. Use your assembled ARM64 runtime folder as the last argument.

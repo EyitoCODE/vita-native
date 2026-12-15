@@ -18,6 +18,13 @@ public final class BuildTimingsTest {
                 "preflight_ms=8", "firmware_ms=7", "toolkit_ms=5", "game_reuse_ms=1",
                 "cleanup_ms=5", "other_ms=2"}) expects(sample, token);
         if (sample.contains("game_copy_ms")) throw new AssertionError(sample);
+        if (sample.contains("guest_generation_cache")) throw new AssertionError(sample);
+        var hit = new BuildTimings(0, 0);
+        hit.generationCache(true);
+        expects(hit.summary(1, "success"), "guest_generation_cache=1");
+        var miss = new BuildTimings(0, 0);
+        miss.generationCache(false);
+        expects(miss.summary(1, "success"), "guest_generation_cache=0");
         var noOp = new BuildTimings(0, 0);
         noOp.skipReady();
         if (!noOp.readyNoOp()) throw new AssertionError("Ready no-op is not a build");

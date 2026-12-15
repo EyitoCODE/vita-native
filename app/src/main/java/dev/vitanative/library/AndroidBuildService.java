@@ -28,6 +28,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.zip.ZipInputStream;
@@ -47,7 +49,9 @@ public final class AndroidBuildService extends Service {
     private static volatile String activeTitle = "";
     private static final Map<String, Job> queue = new LinkedHashMap<>();
     private static final Map<String, String> results = new LinkedHashMap<>();
-    private static final Map<String, Integer> failedSteps = new LinkedHashMap<>();
+    private static final Map<String, BuildAttempt> diagnostics = new LinkedHashMap<>();
+    private static volatile boolean userCancelled;
+    private BuildAttempt attempt;
     private static AndroidBuildService instance;
     private static Process activeProcess;
     private static int activeGroup;
@@ -113,10 +117,10 @@ public final class AndroidBuildService extends Service {
             checkCancelled();
         }
     }
-    static int failedStep(String id) { return failedSteps.getOrDefault(id, 0); }
+    static BuildAttempt diagnostic(String id) { return diagnostics.get(id); }
     static void clearResult(String id) {
         results.remove(id);
-        failedSteps.remove(id);
+        diagnostics.remove(id);
     }
     static int pendingCount() { return queue.size() + (running ? 1 : 0); }
 
@@ -152,13 +156,18 @@ public final class AndroidBuildService extends Service {
 
     static void requestCancel(String id) {
         if (building(id)) {
-            cancelled = true;
-            synchronized (pauseLock) { pauseLock.notifyAll(); }
-            stopProcess();
+            stopActive(true);
         } else if (queue.remove(id) != null) {
             results.put(id, "Build cancelled.");
             if (instance != null) instance.startNext();
         }
+    }
+
+    private static void stopActive(boolean requestedByUser) {
+        if (requestedByUser) userCancelled = true;
+        cancelled = true;
+        synchronized (pauseLock) { pauseLock.notifyAll(); }
+        stopProcess();
     }
 
     static void scheduleChanged() {
@@ -191,7 +200,7 @@ public final class AndroidBuildService extends Service {
                         SystemClock.elapsedRealtime()));
                 results.put(target.titleId, "Queued.");
             } else {
-                failedSteps.remove(target.titleId);
+                diagnostics.remove(target.titleId);
                 results.put(target.titleId, "Build failed. This title has no packaged build profile.");
             }
         }
@@ -228,6 +237,8 @@ public final class AndroidBuildService extends Service {
         activeTitle = target.titleId;
         running = true;
         cancelled = false;
+        userCancelled = false;
+        diagnostics.remove(target.titleId);
         progress = -1;
         startedAt = SystemClock.elapsedRealtime();
         stageStartedAt = startedAt;
@@ -238,34 +249,51 @@ public final class AndroidBuildService extends Service {
         notifications.notify(NOTIFICATION, notification(state));
         BuildTimings timing = new BuildTimings(job.queuedAt(), startedAt);
         new Thread(() -> {
-            PowerManager.WakeLock wakeLock = getSystemService(PowerManager.class)
-                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VitaNative:GameBuild");
-            wakeLock.acquire(45 * 60 * 1000L);
+            PowerManager.WakeLock wakeLock = null;
+            BuildAttempt.Outcome outcome = BuildAttempt.Outcome.INTERRUPTED;
+            BuildFeedback.Cause cause = BuildFeedback.Cause.INTERRUPTED;
+            int exit = 0;
+            attempt = BuildAttemptStore.start(this, target.titleId);
             try {
+                wakeLock = getSystemService(PowerManager.class)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VitaNative:GameBuild");
+                wakeLock.acquire(45 * 60 * 1000L);
+                checkCancelled();
                 build(target, job.game(), job.license(), job.updatePackage(), timing);
                 progress = 1000;
+                outcome = BuildAttempt.Outcome.SUCCESS;
+                cause = BuildFeedback.Cause.UNKNOWN;
                 state = "Build complete.";
             } catch (Exception | LinkageError failure) {
                 if (cancelled) {
-                    state = "Build cancelled.";
+                    outcome = userCancelled ? BuildAttempt.Outcome.CANCELLED : BuildAttempt.Outcome.INTERRUPTED;
+                    state = userCancelled ? "Build cancelled." : "Build interrupted.";
                 } else {
+                    outcome = BuildAttempt.Outcome.FAILED;
                     android.util.Log.e("VitaNativeBuild", "Game build failed", failure);
-                    state = "Build failed. " + (failure.getMessage() == null ? "See the build log." : failure.getMessage());
+                    if (failure instanceof ToolExit tool) {
+                        cause = BuildFeedback.Cause.TOOL_EXIT;
+                        exit = tool.code;
+                    } else {
+                        cause = failure instanceof SecurityException
+                                ? BuildFeedback.Cause.ACCESS : BuildFeedback.classify(failure.getMessage());
+                    }
+                    state = "Build failed. " + BuildFeedback.detail(cause, attempt.step(), exit);
                 }
             } finally {
-                if (wakeLock.isHeld()) wakeLock.release();
-                String completed = state;
+                if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+                BuildAttempt completed = attempt.finish(outcome, cause, exit);
+                BuildAttemptStore.write(this, target.titleId, completed);
+                attempt = null;
+                String completedState = outcome == BuildAttempt.Outcome.INTERRUPTED ? "Build interrupted." : state;
                 if (!timing.readyNoOp()) {
-                    String outcome = completed.equals("Build complete.") ? "success"
-                            : cancelled ? "cancelled" : "failed";
                     android.util.Log.i("VitaBuildTiming",
-                            timing.summary(SystemClock.elapsedRealtime(), outcome));
+                            timing.summary(SystemClock.elapsedRealtime(), outcome.name().toLowerCase(java.util.Locale.ROOT)));
                 }
-                int completedStep = stage == null ? 0 : stage.ordinal() + 1;
                 main.post(() -> {
-                    results.put(target.titleId, completed);
-                    if (completed.startsWith("Build failed.")) failedSteps.put(target.titleId, completedStep);
-                    else failedSteps.remove(target.titleId);
+                    results.put(target.titleId, completedState);
+                    if (completed.failed()) diagnostics.put(target.titleId, completed);
+                    else diagnostics.remove(target.titleId);
                     activeTitle = "";
                     running = false;
                     startNext();
@@ -297,7 +325,7 @@ public final class AndroidBuildService extends Service {
 
     @Override public void onDestroy() {
         main.removeCallbacks(advance);
-        if (running) requestCancel(activeTitle);
+        if (running) stopActive(false);
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -316,6 +344,10 @@ public final class AndroidBuildService extends Service {
         if (stage != next) {
             stage = next;
             stageStartedAt = SystemClock.elapsedRealtime();
+            if (attempt != null) {
+                attempt = attempt.stage(next.ordinal() + 1);
+                BuildAttemptStore.write(this, activeTitle, attempt);
+            }
         }
         state = BuildFeedback.stageText(next.ordinal() + 1)
                 + (detail.isEmpty() ? "" : "\n" + detail);
@@ -401,7 +433,8 @@ public final class AndroidBuildService extends Service {
             firmware.read().extractTo(firmwareDir);
             timing.mark(BuildTimings.Phase.TOOLKIT, SystemClock.elapsedRealtime());
             update(Stage.FIRMWARE, "Unpacking the Android build tools", -1);
-            unpackTools(tools);
+            boolean cacheStock = updatePackage == null && target.usesStockGenerationCache();
+            byte[] toolkitHash = unpackTools(tools, cacheStock);
             timing.mark(upgrade ? BuildTimings.Phase.GAME_UPDATE
                     : imported ? BuildTimings.Phase.GAME_REUSE : BuildTimings.Phase.GAME_COPY,
                     SystemClock.elapsedRealtime());
@@ -508,10 +541,36 @@ public final class AndroidBuildService extends Service {
                     tools.resolve("nativ"), tools.resolve("packs"), new java.io.File(target.titleId).toPath(),
                     new java.io.File(expectedHash).toPath(), eboot, firmwareDir, generation));
             if (target.experimental()) generatorArgs.add(app0);
-            run(tools, work, log, "generate_guest.sh", generatorArgs.toArray(new Path[0]));
-            checkCancelled();
-            timing.mark(BuildTimings.Phase.COMPILER_SETUP, SystemClock.elapsedRealtime());
             Path sources = generation.resolve("library/decrypted/" + target.titleId + "/recomp");
+            var cache = new GuestGenerationCache(getCacheDir().toPath().resolve("guest-generation"));
+            byte[] generationKey = null;
+            if (cacheStock) {
+                try {
+                    // Do not reuse sources for an executable on user-editable external storage.
+                    if (eboot.toRealPath().startsWith(getFilesDir().toPath().toRealPath())) {
+                        generationKey = GuestGenerationCache.key(target.titleId, expectedHash,
+                                android.os.Build.FINGERPRINT, toolkitHash, bin.resolve("libvita_python.so"),
+                                eboot, firmwareDir, this::waitForResume);
+                    }
+                } catch (IOException unavailable) {
+                    // Optional: a missing identity or unreadable cache never blocks generation.
+                }
+            }
+            waitForResume();
+            boolean restored = false;
+            if (generationKey != null) {
+                Files.createDirectories(sources.getParent());
+                restored = cache.restore(generationKey, sources, this::waitForResume);
+                timing.generationCache(restored);
+            }
+            if (restored) {
+                update(Stage.TRANSLATE, "Reusing verified native sources", -1);
+            } else {
+                run(tools, work, log, "generate_guest.sh", generatorArgs.toArray(new Path[0]));
+                if (generationKey != null) cache.store(generationKey, sources, this::waitForResume);
+            }
+            waitForResume();
+            timing.mark(BuildTimings.Phase.COMPILER_SETUP, SystemClock.elapsedRealtime());
             for (String file : GUEST_FILES) Files.copy(tools.resolve(file), sources.resolve(file));
             Path module = Files.createDirectory(work.resolve("modules"));
             Path compiler = work.resolve("compile_guest.py");
@@ -745,7 +804,6 @@ public final class AndroidBuildService extends Service {
             activeProcess = process;
             if (cancelled) stopProcess();
         }
-        String last = "";
         int compiled = 0;
         int sourceCount = 0;
         String workers = "";
@@ -791,7 +849,6 @@ public final class AndroidBuildService extends Service {
                     notifications.notify(NOTIFICATION, notification(status(activeTitle)));
                     continue;
                 }
-                if (!line.trim().isEmpty()) last = line;
                 if (script.equals("generate_guest.sh") && line.matches("Analyzing PCS[A-I][0-9]{5}")) {
                     update(Stage.ANALYZE, "Reading executable and firmware functions", -1);
                 } else if (script.equals("generate_guest.sh") && line.matches("Generating PCS[A-I][0-9]{5} native sources")) {
@@ -821,9 +878,9 @@ public final class AndroidBuildService extends Service {
                 }
             }
             checkCancelled();
-            if (process.waitFor() != 0) {
-                throw new IOException(last.isEmpty() ? "The build tool stopped." : last);
-            }
+            int exitCode = process.waitFor();
+            checkCancelled();
+            if (exitCode != 0) throw new ToolExit(exitCode);
             finished = true;
         } finally {
             synchronized (AndroidBuildService.class) {
@@ -832,6 +889,14 @@ public final class AndroidBuildService extends Service {
                 activeProcess = null;
             }
             if (!finished) process.waitFor();
+        }
+    }
+
+    private static final class ToolExit extends IOException {
+        final int code;
+        ToolExit(int code) {
+            super("Build tool exited with code " + code + ".");
+            this.code = code;
         }
     }
 
@@ -857,8 +922,11 @@ public final class AndroidBuildService extends Service {
         return stream;
     }
 
-    private void unpackTools(Path directory) throws IOException {
-        try (var zip = new ZipInputStream(getAssets().open("builder.zip"))) {
+    private byte[] unpackTools(Path directory, boolean fingerprint) throws IOException {
+        MessageDigest hash = fingerprint ? GuestGenerationCache.sha256() : null;
+        try (var input = getAssets().open("builder.zip");
+             InputStream raw = hash == null ? input : new DigestInputStream(input, hash);
+             var zip = new ZipInputStream(raw)) {
             byte[] buffer = new byte[128 * 1024];
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 checkCancelled();
@@ -873,6 +941,11 @@ public final class AndroidBuildService extends Service {
                     }
                 }
             }
+            if (hash != null) {
+                // Cover ZIP bytes beyond the last local entry, not just the entries we read.
+                while (raw.read(buffer) != -1) checkCancelled();
+            }
         }
+        return hash == null ? null : hash.digest();
     }
 }

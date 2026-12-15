@@ -12,7 +12,7 @@ Use one frozen release candidate for all six batches in the authorized pre-relea
 
 | Batch | Scope | Suggested automation and manual review |
 | --- | --- | --- |
-| 1. Host and package | Run tests/test_compile_guest.py and the BuildArchiveTest, HostedSavesTest, FirmwareArchiveTest, BuildFeedbackTest, UpdateReleaseTest and VitaDumpTest Java programs. Check package contents, ABI, signature and alignment. | Wrap existing programs and package checks in a local runner. Stop on failures or missing prerequisites. |
+| 1. Host and package | Run tests/test_compile_guest.py and the BuildArchiveTest, HostedSavesTest, FirmwareArchiveTest, BuildFeedbackTest, BuildAttemptTest, BuildTimingsTest, GuestGenerationCacheTest, UpdateReleaseTest and VitaDumpTest Java programs. Check package contents, ABI, signature and alignment. | Wrap existing programs and package checks in a local runner. Stop on failures or missing prerequisites. |
 | 2. ARM64 correctness | Cover the item 41 cases below, normal and ThinLTO builds, training, profile reuse and cold versus incremental builds. | Add generated fixtures comparing optimized and reference CPU state, memory and dispatch. Record which fast paths were actually emitted. |
 | 3. Storage and builds | Use disposable data for existing and new storage roots, imports, firmware, licenses, regional editions, updates, DLC, queue recovery, backup and restore. | Script fixture setup and file comparisons. Manually exercise Android folder grants, cancellation and disconnected storage. |
 | 4. Library and gameplay | Cover frontends, covers, profiles, save isolation, input, audio, gyro, capture and lifecycle. | Automate launch intents and crash collection. Check physical controls, sound, motion and recorded media on the handheld. |
@@ -39,7 +39,7 @@ For PC-only diagnostics, use `python tools/release_checks.py 1 --authorized-rele
 
 Enter pass, fail or skip followed by evidence. Missing evidence counts as skipped. Exit codes are 0 for complete, 1 for stopped and 2 for pending. Failures block later batches. Skips block final review. Repeating a batch archives its JSON and dependent results. A changed APK or Git source snapshot gets a separate run. Keep exports outside the source tree.
 
-- Batch 1 runs five Java suites on the PC and UpdateReleaseTest through Android app_process. Add `--firmware-fixtures <manual.zip> <prepared.zip>` to test a local four-module ZIP and a seven-module ZIP previously prepared by the app. The round trip remains skipped without those fixtures. Keep both ZIPs private; do not commit or publish them. Review signing identity separately.
+- Batch 1 runs eight Java suites on the PC and UpdateReleaseTest through Android app_process. Add `--firmware-fixtures <manual.zip> <prepared.zip>` to test a local four-module ZIP and a seven-module ZIP previously prepared by the app. The round trip remains skipped without those fixtures. Keep both ZIPs private; do not commit or publish them. Review signing identity separately.
 - Batch 2 compares synthetic calls, countdowns and indirect lookup under normal compilation and ThinLTO. Real guest builds, vectors and profiling still require the item 41 checklist.
 - Batch 3 creates two synthetic ZIPs in the printed directory. Transfer them to disposable storage and supply the exported backup's local path when prompted. Import can replace existing saves.
 - Batch 5 samples SurfaceFlinger presentations including generated frames. Record real FPS separately. Keep the scene active. Inspect thermal and memory logs if summary values are unavailable.

@@ -135,6 +135,10 @@ public final class HostedBuild {
 
     boolean experimental() { return experimental; }
 
+    boolean usesStockGenerationCache() {
+        return !experimental && TITLE.equals(titleId) && MURAMASA_EBOOT_SHA256.equals(expectedEbootSha256);
+    }
+
     static boolean validTitle(String id) { return id != null && id.matches("PCS[A-I][0-9]{5}"); }
 
     static boolean experimentalEnabled(Context context) {

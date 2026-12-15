@@ -16,6 +16,7 @@ final class BuildTimings {
     private long enteredAt;
     private Phase active, lastWork;
     private boolean readyNoOp;
+    private Boolean generationCache;
 
     BuildTimings(long queuedAt, long startedAt) {
         this.startedAt = startedAt;
@@ -37,6 +38,8 @@ final class BuildTimings {
 
     boolean readyNoOp() { return readyNoOp; }
 
+    void generationCache(boolean hit) { generationCache = hit; }
+
     String summary(long now, String outcome) {
         mark(null, now);
         long total = now - startedAt;
@@ -50,6 +53,7 @@ final class BuildTimings {
             measured += elapsed[i];
             text.append(' ').append(key(phase)).append("_ms=").append(elapsed[i]);
         }
+        if (generationCache != null) text.append(" guest_generation_cache=").append(generationCache ? 1 : 0);
         return text.append(" other_ms=").append(total - measured)
                 .append(" last_work=").append(lastWork == null ? "none" : key(lastWork)).toString();
     }

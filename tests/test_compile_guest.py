@@ -1,3 +1,4 @@
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -156,6 +157,60 @@ class CompilerPauseTest(unittest.TestCase):
                     control.wait()
                     sleep.assert_called_once()
                 self.assertFalse(control.requested())
+
+
+
+class ObjectCacheTest(unittest.TestCase):
+    def test_second_build_reuses_objects_when_hardlinks_are_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, kit, cache, first, second = [root / n for n in ("source", "kit", "cache", "first", "second")]
+            for path in (source, kit, first, second):
+                path.mkdir()
+            (kit / ".toolchain-sha256").write_text("a" * 64, encoding="ascii")
+            units = [source / "one.c", source / "two.c"]
+            for unit in units:
+                unit.write_bytes(unit.name.encode())
+
+            def fake_compile(pending, work, command, cpu_count, memory, metrics):
+                result = []
+                for unit in pending:
+                    obj = work / (unit.stem + ".o")
+                    obj.write_bytes(b"object:" + unit.read_bytes())
+                    result.append(obj)
+                metrics.update(compiled=len(result), peak_workers=int(bool(result)))
+                return result
+
+            with patch.dict(os.environ, {"VITA_OBJECT_CACHE": str(cache)}), \
+                    patch.object(GUEST.os, "link", side_effect=PermissionError(errno.EACCES, "link denied")), \
+                    patch.object(GUEST, "compile_objects", side_effect=fake_compile), \
+                    patch.object(GUEST.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(8<<30, 0, 8<<30)):
+                cold, warm = {}, {}
+                command = ["zig", "-O2", "-I" + str(source)]
+                original = GUEST.incremental(units, first, command, 2, 6<<30, kit, source, cold)
+                repeated = GUEST.incremental(units, second, command, 2, 6<<30, kit, source, warm)
+            self.assertEqual((cold["cache_hits"], cold["compiled"]), (0, 2))
+            self.assertEqual((warm["cache_hits"], warm["compiled"]), (2, 0))
+            self.assertEqual([p.read_bytes() for p in original], [p.read_bytes() for p in repeated])
+            self.assertFalse(list(cache.glob(".object-*.tmp")))
+
+    def test_failed_cache_copy_does_not_publish_partial_object(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, dest = root / "input.o", root / "object.o"
+            source.write_bytes(b"new")
+            dest.write_bytes(b"prior")
+
+            def partial_copy(src, staged):
+                Path(staged).write_bytes(b"partial")
+                raise OSError(errno.ENOSPC, "test cache is full")
+
+            with patch.object(GUEST.os, "link", side_effect=PermissionError(errno.EPERM, "link denied")), \
+                    patch.object(GUEST.shutil, "copyfile", side_effect=partial_copy):
+                with self.assertRaises(OSError):
+                    GUEST.link_or_copy_object(source, dest)
+            self.assertEqual(dest.read_bytes(), b"prior")
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ["input.o", "object.o"])
 
 
 if __name__ == "__main__":

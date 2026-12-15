@@ -95,6 +95,9 @@ public final class AndroidBuildActivity extends Activity {
     private Button pauseButton;
     private Button copyErrorButton;
     private String shareableError = "";
+    private BuildAttempt priorAttempt;
+    private boolean showPriorAttempt = true;
+    private String revealedFailure = "";
     private Button logButton;
     private Button exportLogButton;
     private Button reportButton;
@@ -122,6 +125,18 @@ public final class AndroidBuildActivity extends Activity {
         if (titleId == null && saved != null) titleId = saved.getString("title_id");
         target = new HostedBuild(this, titleId, getIntent().getStringExtra("game_name"),
                 getIntent().getStringExtra("game_version"));
+        if (!firmwareOnly) {
+            String buildTitle = target.titleId;
+            new Thread(() -> {
+                BuildAttempt last = BuildAttemptStore.latest(this, buildTitle);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed() && showPriorAttempt) {
+                        priorAttempt = last;
+                        renderState();
+                    }
+                });
+            }, "vita-build-history").start();
+        }
         game = getIntent().getParcelableExtra("game_source");
         if (saved != null) {
             updatePackage = saved.getParcelable("updatePackage");
@@ -521,6 +536,8 @@ public final class AndroidBuildActivity extends Activity {
         try {
             startError = "";
             starting = true;
+            showPriorAttempt = false;
+            priorAttempt = null;
             updateSubmitted = updatePackage != null;
             AndroidBuildService.clearResult(target.titleId);
             startForegroundService(intent);
@@ -537,9 +554,15 @@ public final class AndroidBuildActivity extends Activity {
         if (shareableError.isEmpty()) return;
         var clipboard = getSystemService(android.content.ClipboardManager.class);
         if (clipboard == null) return;
-        clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.build_copy_error), shareableError));
-        if (android.os.Build.VERSION.SDK_INT < 33)
-            android.widget.Toast.makeText(this, R.string.build_error_copied, android.widget.Toast.LENGTH_SHORT).show();
+        String summary = shareableError;
+        new AlertDialog.Builder(this).setTitle("Preview error summary").setMessage(summary)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Copy summary", (dialog, which) -> {
+                    clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.build_copy_error), summary));
+                    if (android.os.Build.VERSION.SDK_INT < 33)
+                        android.widget.Toast.makeText(this, R.string.build_error_copied,
+                                android.widget.Toast.LENGTH_SHORT).show();
+                }).show();
     }
 
     private void showBuildLog() {
@@ -742,15 +765,27 @@ public final class AndroidBuildActivity extends Activity {
                 : !startError.isEmpty() ? startError
                 : serviceState.isEmpty() ? getString(R.string.build_choose_inputs)
                 : serviceState;
-        boolean failed = !busy && !ready && (!startError.isEmpty() || stateText.startsWith("Build failed."));
+        BuildAttempt report = !busy ? AndroidBuildService.diagnostic(target.titleId) : null;
+        if (!busy && report == null && serviceState.isEmpty() && showPriorAttempt) report = priorAttempt;
+        boolean failed = !busy && (!startError.isEmpty() || serviceState.startsWith("Build failed.")
+                || (report != null && report.failed()));
+        if (!busy && !ready && report != null && report.outcome() == BuildAttempt.Outcome.CANCELLED)
+            stateText = "Build cancelled.";
         shareableError = "";
         if (failed) {
-            int step = startError.isEmpty() ? AndroidBuildService.failedStep(target.titleId) : 0;
-            BuildFeedback.Hint hint = BuildFeedback.hint(stateText);
-            stateText = getString(R.string.build_failed_step, BuildFeedback.stageText(step)) + "\n\n"
-                    + stateText + "\n\n" + getString(R.string.build_next_action, hint.nextStep());
-            shareableError = BuildFeedback.clipboardSummary(target.titleId, step,
-                    startError.isEmpty() ? serviceState : startError);
+            int step = report == null || !startError.isEmpty() ? 0 : report.step();
+            boolean lastInterrupted = startError.isEmpty() && report != null
+                    && report.outcome() == BuildAttempt.Outcome.INTERRUPTED;
+            BuildFeedback.Cause cause = !startError.isEmpty() ? BuildFeedback.Cause.START : report == null
+                    ? BuildFeedback.classify(serviceState) : report.cause();
+            int exit = report == null || !startError.isEmpty() ? 0 : report.exitCode();
+            BuildFeedback.Hint hint = BuildFeedback.hint(cause, step);
+            String heading = lastInterrupted ? "Interrupted at: " + BuildFeedback.stageText(step)
+                    : getString(R.string.build_failed_step, BuildFeedback.stageText(step));
+            stateText = heading + "\n\n" + BuildFeedback.detail(cause, step, exit)
+                    + "\n\n" + getString(R.string.build_next_action, hint.nextStep());
+            if (ready) stateText += "\n\nThe existing native build is still available.";
+            shareableError = BuildFeedback.clipboardSummary(step, cause, exit);
         }
         copyErrorButton.setVisibility(failed ? View.VISIBLE : View.GONE);
         if (!stateText.contentEquals(status.getText())) status.setText(stateText);
@@ -762,6 +797,22 @@ public final class AndroidBuildActivity extends Activity {
         reportButton.setVisibility((!busy && hasLog) || ready ? View.VISIBLE : View.GONE);
         logButton.setVisibility(hasLog && !queuedBuild ? View.VISIBLE : View.GONE);
         exportLogButton.setVisibility(!busy && hasLog ? View.VISIBLE : View.GONE);
+        if (!failed) {
+            revealedFailure = "";
+        } else {
+            // The error can arrive asynchronously on a cold start, below the input cards.
+            // Reveal it once, without taking controller focus or re-scrolling on every render tick.
+            String failureKey = report != null && startError.isEmpty() ? report.token() : shareableError;
+            if (!failureKey.equals(revealedFailure)) {
+                revealedFailure = failureKey;
+                status.post(() -> {
+                    if (failureKey.equals(revealedFailure) && status.isShown()) {
+                        var bounds = new android.graphics.Rect(0, 0, status.getWidth(), status.getHeight());
+                        status.requestRectangleOnScreen(bounds, false);
+                    }
+                });
+            }
+        }
     }
 
     private void renderCpuTemperature() {

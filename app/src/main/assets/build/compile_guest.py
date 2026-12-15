@@ -1,6 +1,7 @@
 """Compile an Android guest, filling free worker slots as objects finish."""
 
 import argparse
+import errno
 import hashlib
 import shutil
 import os
@@ -345,6 +346,26 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
     return sorted(objects)
 
 
+
+def link_or_copy_object(src, dest):
+    """Android may deny hard links between an app's data and cache directories."""
+    try:
+        os.link(src, dest)
+        return
+    except OSError as error:
+        if error.errno not in (errno.EACCES, errno.EPERM, errno.EXDEV, errno.EOPNOTSUPP, errno.ENOSYS):
+            raise
+    # A half-copied object must never appear under a cache key or go to the linker.
+    fd, name = tempfile.mkstemp(prefix=".object-", suffix=".tmp", dir=dest.parent)
+    stage = Path(name)
+    try:
+        os.close(fd)
+        shutil.copyfile(src, stage)
+        os.replace(stage, dest)
+    finally:
+        stage.unlink(missing_ok=True)
+
+
 def incremental(sources, work, command, cpu_count, memory, kit, source, metrics=None):
     root = os.environ.get("VITA_OBJECT_CACHE")
     if metrics is not None:
@@ -383,9 +404,16 @@ def incremental(sources, work, command, cpu_count, memory, kit, source, metrics=
             keys[path.stem] = item
             if item.is_file() and item.stat().st_size:
                 obj = work / item.name
-                os.link(item, obj)
+                try:
+                    link_or_copy_object(item, obj)
+                except OSError:
+                    pending.append(path)
+                    continue
                 hits.append((path.stem, obj))
-                os.utime(item, None)
+                try:
+                    os.utime(item, None)
+                except OSError:
+                    pass  # A stale access time is not a reason to discard a usable object.
             else:
                 pending.append(path)
     except OSError:
@@ -398,7 +426,10 @@ def incremental(sources, work, command, cpu_count, memory, kit, source, metrics=
         for obj in built:
             if shutil.disk_usage(cache).free < 2 * 1024 * MIB:
                 break
-            os.link(obj, keys[obj.stem])
+            try:
+                link_or_copy_object(obj, keys[obj.stem])
+            except OSError:
+                continue  # A single cache write failure must not prevent storing the other objects.
         total = 0
         for item in sorted(cache.glob("*.o"), key=lambda p: p.stat().st_mtime_ns, reverse=True):
             total += item.stat().st_size
