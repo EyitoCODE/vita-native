@@ -9,3 +9,21 @@ The pinned patch payload, which is not included in this source-review snapshot, 
 The supported input is PCSA00011 with SFO `VERSION=01.01` and `APP_VER=01.00`, plus the exact decrypted executable digest in the patch. The tested build used the game's own decrypted libc and libfios2 and the optional media and font libraries from Vita firmware. The catalog checks those inputs before generating the variant.
 
 On the Retroid Pocket 6 at 1× Vulkan, 50 matching frames in the apple-fall scene measured 1.013 patched seconds per stock second. From the same Episode 1 save, 16 steady walking matches across an identical input measured 0.533 seconds in both modes. The patched walk clip had a median of 59.2 FPS, with intermittent longer frames. The current catalog enables the optional variant on this device.
+
+## Author a patch for review
+
+`tools/game_patch.py` runs offline with Python 3.11+. It creates the same format-1 JSON the Android builder already understands. It never changes your input files or generates a full patched executable.
+
+1. Use the exact decrypted ARM ELF your local build selected (`eboot.bin` or its `.elf` sidecar). Make a separate local copy and make a small, same-length edit for an offline enhancement. A PKG, SELF, or archive is not an input to this tool.
+2. Export and verify the patch:
+
+   ```sh
+   python tools/game_patch.py create --id example-60-r1 original.elf edited.elf example-60-r1.json
+   python tools/game_patch.py verify original.elf example-60-r1.json
+   ```
+
+   `fingerprint original.elf` prints the executable SHA-256. `verify` checks the exact input, expected original bytes, and reconstructed output hash without writing an ELF. For another region or update, run verification on that edition's selected ELF. If the hash differs, review and port the edits for that build, then export a separate payload. Passing verification does not establish gameplay compatibility or catalog support for another title ID.
+
+3. Open a pull request proposing the patch. Include the minimal edit JSON you have permission to share, your derivation or source attribution, title ID, SFO `VERSION` and `APP_VER`, and any specific module requirements. Include stock vs. patched results for the same scene and settings: real game FPS (not generated frames), gameplay speed, physics/animation, audio, and save/load. Name the Android model, Android version, and driver tested. Do not attach game executables, dumps, firmware, DLC, licenses, saves, or local paths.
+
+Maintainers review the edits, confirm the declared build and device targets, and pin approved payloads in the catalog. A generated file is not automatically installed; do not edit the catalog to mark a device verified without testing. The workflow is for offline game enhancements, not multiplayer cheats or arbitrary runtime memory-write scripts.
