@@ -3323,6 +3323,10 @@ public final class LibraryActivity extends Activity {
 
         heading(page, "App and device", 18, TEXT).setAccessibilityHeading(true);
         heading(page, device, 15, SUBTLE);
+        if (DualSenseProbe.available(this)) {
+            settingRow(page, "Check DualSense touchpad", "Debug check only. Does not change control mappings.",
+                    () -> DualSenseProbe.show(this));
+        }
         heading(page, "Selected game", 18, TEXT).setAccessibilityHeading(true);
         heading(page, gameInfo, 15, SUBTLE);
         settingRow(page, "Copy diagnostics", "Copies this summary only. Nothing is sent.", () -> {
