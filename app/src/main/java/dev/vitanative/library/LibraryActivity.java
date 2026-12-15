@@ -86,6 +86,7 @@ public final class LibraryActivity extends Activity {
     private static final String[] GRAPHICS_TOGGLE = {"Default", "Off", "On"};
     private static final String[] OSD_CHOICES = {"Default", "Off", "Basic", "Full"};
     private static final String SHOULDER_NAV = "shoulder_navigation";
+    private static final String MY_GAMES_ONLY = "library_my_games_only";
     private static final String STARTUP = "startup";
     private enum Tab {
         LIBRARY("Library"), BUILDS("Builds"), STORAGE("Storage"), SETTINGS("Settings");
@@ -834,13 +835,36 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding, boolean compact) {
-        Button add = action(page, "Add / Build a game", false, this::chooseGameInput);
+        boolean myGamesOnly = preferences.getBoolean(MY_GAMES_ONLY, false);
+        LinearLayout header = new LinearLayout(this);
+        boolean narrow = getResources().getConfiguration().screenWidthDp < 340;
+        header.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        header.setBaselineAligned(false);
+        page.addView(header);
+        Button add = action(header, "Add / Build a game", false, this::chooseGameInput);
         add.setTag("library.addBuild");
+        Button scope = action(header, myGamesOnly ? "My games only" : "Full catalog", myGamesOnly,
+                () -> setMyGamesOnly(!myGamesOnly));
+        scope.setTag("library.catalogScope");
+        scope.setSelected(myGamesOnly);
+        scope.setContentDescription(myGamesOnly
+                ? "My games only. Switch to the full catalog."
+                : "Full catalog. Switch to my games only.");
+        if (!narrow) {
+            for (Button button : List.of(add, scope)) {
+                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
+                slot.setMargins(0, dp(6), dp(6), 0);
+                button.setPadding(dp(6), dp(3), dp(6), dp(3));
+                button.setLayoutParams(slot);
+            }
+        }
         if (unavailableLocations > 0) {
             heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or check Settings → Library → Folders.", 15, SUBTLE);
         }
         List<LibraryFiles.Entry> visible = libraryEntries.stream()
-                .filter(entry -> matchesFilter(entry.game())).collect(java.util.stream.Collectors.toList());
+                .filter(entry -> matchesFilter(entry.game()))
+                .filter(entry -> !myGamesOnly || isMyGame(entry))
+                .collect(java.util.stream.Collectors.toList());
         if (!catalogLoaded) {
             heading(page, "Loading your library...", 16, SUBTLE);
             return;
@@ -851,10 +875,14 @@ public final class LibraryActivity extends Activity {
                 case 2 -> R.string.empty_unbuilt_games;
                 default -> R.string.empty_filter;
             };
-            heading(page, getString(emptyMessage), 22, SUBTLE).setAccessibilityHeading(true);
+            heading(page, myGamesOnly && filter == 0 ? "No linked or installed games yet" : getString(emptyMessage),
+                    22, SUBTLE).setAccessibilityHeading(true);
             if (filter != 0) {
-                action(page, getString(R.string.show_all_games), true,
+                action(page, myGamesOnly ? "Show all my games" : getString(R.string.show_all_games), true,
                         () -> selectFilter(0, !page.isInTouchMode()));
+            } else if (myGamesOnly) {
+                heading(page, "Add a game above or switch back to the full catalog. This view does not remove any files.",
+                        15, SUBTLE);
             }
             return;
         }
@@ -979,6 +1007,25 @@ public final class LibraryActivity extends Activity {
             if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
             return cardButtons.get(LibraryGrid.selection(visibleIds, selected.titleId())).requestFocus();
         });
+    }
+
+    private void setMyGamesOnly(boolean value) {
+        boolean controller = !getWindow().getDecorView().isInTouchMode();
+        preferences.edit().putBoolean(MY_GAMES_ONLY, value).apply();
+        showPage(false);
+        if (controller) {
+            View target = getWindow().getDecorView().findViewWithTag("library.catalogScope");
+            if (target != null) target.requestFocusFromTouch();
+        }
+    }
+
+    private boolean isMyGame(LibraryFiles.Entry entry) {
+        Game game = entry.game();
+        HostedBuild build = hostedBuildFor(game);
+        return LibraryVisibility.isMyGame(entry.localSource(), build.hasData(),
+                getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null,
+                AndroidBuildService.building(game.titleId()) || AndroidBuildService.queued(game.titleId()),
+                GameDataStorage.unavailable(build));
     }
 
     private void focusGameAction(Button settingsAction) {
@@ -2456,6 +2503,7 @@ public final class LibraryActivity extends Activity {
     private List<String> sectionPreferenceKeys() {
         java.util.ArrayList<String> keys = new java.util.ArrayList<>(runtimeSettings.keys(section.name()));
         String[] additional = switch (section) {
+            case LIBRARY -> new String[]{MY_GAMES_ONLY};
             case CONSOLE -> new String[]{"launch"};
             case GRAPHICS -> new String[]{"render_scale", "post_aa", "sharpen", "fps_overlay", "driver_uri",
                     "exact_half", "trial60", "lsfg", "shader_build", "shader_warmup", "pipelines", "adaptive_fg",

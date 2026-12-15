@@ -492,8 +492,8 @@ final class LibraryFiles {
         return "";
     }
 
-    record Entry(Game game, android.graphics.drawable.Drawable artwork, Uri source) {
-        Entry(Game game, android.graphics.drawable.Drawable artwork) { this(game, artwork, null); }
+    record Entry(Game game, android.graphics.drawable.Drawable artwork, Uri source, boolean localSource) {
+        Entry(Game game, android.graphics.drawable.Drawable artwork) { this(game, artwork, null, false); }
     }
     record Patch(Uri uri, String version) {}
     record Catalog(List<Entry> entries, int unavailable, Map<String,Patch> updates) {}
@@ -515,7 +515,7 @@ final class LibraryFiles {
         if (!label.equals(meta.getString(id+".title","")) || !version.equals(meta.getString(id+".version","")))
             meta.edit().putString(id+".title",label).putString(id+".version",version).apply();
         var custom = CustomCovers.load(context, id);
-        if (custom != null) return new Entry(new Game(id,label,version),custom,entry.source());
+        if (custom != null) return new Entry(new Game(id,label,version),custom,entry.source(),entry.localSource());
         var art = entry.artwork();
         Uri cover = covers.get(id);
         if (cover != null) {
@@ -555,7 +555,7 @@ final class LibraryFiles {
                 if (image != null) art = new android.graphics.drawable.BitmapDrawable(context.getResources(),image);
             }
         } catch (IOException | RuntimeException ignored) { /* Cache is optional. */ }
-        return new Entry(new Game(id,label,version),art,entry.source());
+        return new Entry(new Game(id,label,version),art,entry.source(),entry.localSource());
     }
 
     private static int[] pixels(android.graphics.Bitmap b) {
@@ -656,7 +656,7 @@ final class LibraryFiles {
             int score = (item.directory() ? 4 : 0) + (artwork != null ? 2 : 0) + (!name.equals(item.titleId()) ? 1 : 0);
             if (score > scores.getOrDefault(item.titleId(), -1)) {
                 games.put(item.titleId(), new Entry(new Game(item.titleId(), name, version), artwork,
-                        item.directory() || packageSupport ? item.uri() : null));
+                        item.directory() || packageSupport ? item.uri() : null, true));
                 scores.put(item.titleId(), score);
             }
         }
@@ -686,7 +686,7 @@ final class LibraryFiles {
             if (!HostedBuild.validTitle(id)) continue;
             var build = new HostedBuild(context, id);
             if (build.experimental() && GameDataStorage.unavailable(build) && build.completeModule(build.modules)) {
-                games.putIfAbsent(id, new Entry(Game.restore(id, id, ""), null, null));
+                games.putIfAbsent(id, new Entry(Game.restore(id, id, ""), null));
                 continue;
             }
             if (!build.experimental() || !build.ready()) continue;
@@ -712,7 +712,7 @@ final class LibraryFiles {
                     }
                 }
                 games.put(id, new Entry(local, art,
-                        external == null ? null : external.source()));
+                        external == null ? null : external.source(), external != null && external.localSource()));
             } catch (IOException ignored) {
                 // Keep the catalog entry if the installed metadata became unavailable.
             }

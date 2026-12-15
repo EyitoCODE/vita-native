@@ -14,7 +14,7 @@ Host picker fixture passed and the launcher Java sources compiled against Androi
 
 ## Library layout
 
-Portrait uses an adaptive grid. Landscape keeps the horizontal rail. With a controller, use Up from the first row to reach Add / Build a game and Down from the last row to reach the game actions. Up from the actions returns to the selected game. An empty filter still shows the add button and the shortcut back to All games.
+Portrait uses an adaptive grid. Landscape keeps the horizontal rail. With a controller, use Up from the first row to reach Add / Build a game and Down from the last row to reach the game actions. Up from the actions returns to the selected game. An empty filter still shows the add button and the shortcut back to its All view. Use the **Full catalog / My games only** button to hide catalog-only entries. The preference is per profile and does not remove files or change the Built and Unbuilt filters.
 
 ## Next candidate QA
 Run the host picker fixture and, on an approved test profile, use touch and D-pad to choose 1080p, 16:9, and numeric presets. Verify cancel, defaults and inheritance, retain an existing non-preset value, restart and inspect effective settings. Toggle Off/Basic/Full and verify visibility without losing the previous overlay layout. Check one original-timing title and one timing-capable title, and verify native graphics output separately from the saved launcher setting. Verify moving build controls did not change existing preferences when opening a settings page. No new device or profile is needed for this checklist.
