@@ -30,3 +30,14 @@ Next experiment: measure memory headroom, estimated worker reservations and time
 - Compare per-cap median and range for end-to-end and object-compile time, plus paired deltas and minimum headroom. Treat a changed default as a separate decision: require at least three successful runs per arm, increased realized concurrency, a repeatable end-to-end gain (at least 10% median against the cap-2 arm), and no new low-memory or thermal problems. A Tab S9 result does not justify raising defaults across devices. Warm-cache and gameplay tests are separate experiments.
 
 The isolated timing package reads a single ASCII character (2 or 3, no newline) from its private files/qa-worker-cap fixture. Set it after resetting the timing app and before starting each build; leave the production package untouched. The fixture is accepted only by the debuggable dev.vitanative.perfqa package. Collect VN_WORKER_TIMING alongside the final build timing and successful compiler row; an absent row does not mean zero wait. Wait counters attribute the existing scheduler sleep intervals with work pending, not total job idle time. known_free=0 means no positive memory sample, not zero available memory. No default change.
+
+### December 14 comparison attempt (partial)
+
+Five host checks passed; one unrelated C test skipped because cc was unavailable. Timing APK package dev.vitanative.perfqa, SHA-256 353b16c776ccb408a08857c23ae2ee22d2a4b76df107c9b893b1e59dcee0ba77. Verified all 11 native/toolkit/marker payloads matched the frozen release APK. Same Tab S9 QA profile and cold Muramasa fixture procedure as baseline.
+
+| Requested cap | Realized peak | Build | Object compile | Initial reservation budget | Min free | Battery start / end |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 2 | 2 | 247.205 s | 168.585 s | 916 MiB | 2147 MiB | 24.2 / 24.6 C |
+| 3 | 2 | 320.123 s | 236.951 s | 659 MiB | 1794 MiB | 24.7 / 25.3 C |
+
+Both runs succeeded (30 objects, zero hits, USB and thermal status 0). In the cap-3 run, the fixed reservation budget blocked pending work for 219.656 s; the live gate was not separately limiting in the recorded waits. The run never admitted a third worker. Run 3 did not start: during the nine-minute cooldown the device did not return to the predeclared matching range. The tablet returned to its owner profile. This pair is not evidence for a worker-count speedup or slowdown; leave the default and memory safeguards unchanged. A new session can establish a repeatable temperature equilibrium while plugged in before the first measured attempt, then follow the alternating six-run protocol.
