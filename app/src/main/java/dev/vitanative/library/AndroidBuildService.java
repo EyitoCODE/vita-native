@@ -676,6 +676,15 @@ public final class AndroidBuildService extends Service {
                 }
             }
         }
+        command.environment().remove(BuildThermals.ENV);
+        try (BuildThermals thermal = script.equals("compile_guest.py") ? BuildThermals.open(this, work) : null) {
+            if (thermal != null) command.environment().put(BuildThermals.ENV, thermal.file());
+            runCommand(command, log, script);
+        }
+    }
+
+    private void runCommand(ProcessBuilder command, Path log, String script)
+            throws IOException, InterruptedException {
         checkCancelled();
         Process process = command.start();
         synchronized (AndroidBuildService.class) {
@@ -728,7 +737,11 @@ public final class AndroidBuildService extends Service {
                 } else if (script.equals("precompile_shaders.py") && line.startsWith("Shader scan ")) {
                     update(Stage.LINK, "Translating game shaders · " + line.substring(12), -1);
                 } else if (script.equals("compile_guest.py")) {
-                    if (line.matches("Compiling [0-9]+ native files")) {
+                    if (line.equals("Compiler waiting for device to cool")
+                            || line.equals("Compiler using one worker while device is warm")
+                            || line.equals("Compiler thermal limit cleared")) {
+                        update(Stage.COMPILE, line, sourceCount == 0 ? -1 : Math.min(1000, 1000 * compiled / sourceCount));
+                    } else if (line.matches("Compiling [0-9]+ native files")) {
                         sourceCount = Integer.parseInt(line.split(" ")[1]);
                         update(Stage.COMPILE, "0 of " + sourceCount + " files compiled", 0);
                     } else if (line.startsWith("Optimizing linked ARM64")) {

@@ -145,5 +145,40 @@ class WorkerAuditTest(unittest.TestCase):
         self.assertIn("min_free_mib=0 known_free=0 missing=5", info)
 
 
+class ThermalGateTest(unittest.TestCase):
+    def test_moderate_caps_and_severe_holds_until_stable_cool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "thermal-status"
+            gate = GUEST.ThermalGate(status)
+            status.write_bytes(b"0")
+            self.assertEqual(gate.limit(3, 0), 3)
+            status.write_bytes(b"2")
+            self.assertEqual(gate.limit(3, 1), 1)
+            status.write_bytes(b"3")
+            self.assertEqual(gate.limit(3, 2), 0)
+            status.write_bytes(b"2")  # Do not immediately recover into a moderate state.
+            self.assertEqual(gate.limit(3, 3), 0)
+            status.write_bytes(b"1")
+            self.assertEqual(gate.limit(3, 4), 0)
+            self.assertEqual(gate.limit(3, 18), 0)
+            self.assertEqual(gate.limit(3, 19), 3)
+
+    def test_invalid_sample_cannot_clear_heat_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / "thermal-status"
+            gate = GUEST.ThermalGate(status)
+            self.assertEqual(GUEST.ThermalGate(None).limit(2, 0), 2)
+            self.assertEqual(gate.limit(2, 0), 2)
+            status.write_bytes(b"3")
+            self.assertEqual(gate.limit(2, 1), 0)
+            status.write_bytes(b"0")
+            self.assertEqual(gate.limit(2, 2), 0)
+            status.write_bytes(b"99")
+            self.assertEqual(gate.limit(2, 17), 0)
+            status.write_bytes(b"0")
+            self.assertEqual(gate.limit(2, 18), 0)
+            self.assertEqual(gate.limit(2, 33), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

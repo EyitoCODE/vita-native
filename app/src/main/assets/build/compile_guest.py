@@ -239,6 +239,49 @@ def available_memory():
     return 0
 
 
+class ThermalPause(RuntimeError):
+    """A severe thermal state did not clear before the retry timeout."""
+
+
+class ThermalGate:
+    """Translate Android thermal status to new worker slots, not CPU temperature."""
+
+    def __init__(self, path):
+        self.path = path
+        self.next_check = 0.0
+        self.level = 0
+        self.cool_since = None
+
+    def limit(self, slots, now):
+        if self.path is None:
+            return slots
+        if now >= self.next_check:
+            self.next_check = now + 1.0
+            try:
+                with self.path.open("rb") as reading:
+                    raw = reading.read(2)
+            except OSError:
+                raw = b""
+            if raw in (b"0", b"1", b"2", b"3", b"4", b"5", b"6"):
+                status = int(raw)
+                observed = min(3, status) if status >= 2 else 0
+                if observed >= self.level:
+                    self.level = observed
+                    self.cool_since = None
+                elif status <= 1:
+                    if self.cool_since is None:
+                        self.cool_since = now
+                    elif now - self.cool_since >= 15.0:
+                        self.level = 0
+                        self.cool_since = None
+                else:
+                    self.cool_since = None
+                    self.level = max(2, self.level)
+            else:
+                self.cool_since = None  # Missing readings never prove cooling.
+        return 0 if self.level >= 3 else min(1, slots) if self.level == 2 else slots
+
+
 def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=None):
     inputs = [(path, max(256 * MIB, 192 * MIB + path.stat().st_size * 60)) for path in sources]
     pending = sorted(inputs, key=lambda item: item[1], reverse=True)
@@ -249,6 +292,10 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
     cap = os.environ.get("VITA_QA_WORKER_CAP")
     audit = cap in ("2", "3")
     slots = min(cpu_count, int(cap)) if audit else cpu_count
+    thermal_path = os.environ.get("VITA_BUILD_THERMAL_STATUS")
+    thermal = ThermalGate(Path(thermal_path) if thermal_path else None)
+    cooling_since = None
+    last_limit = slots
     min_free = start_free if start_free > 0 else None
     missing = int(not start_free)
     max_reserved = 0
@@ -267,7 +314,23 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                 objects.append(obj)
                 print(f"Compiled {path.name}", flush=True)
             blocked = None
-            while pending and len(running) < slots:
+            now = time.monotonic() if thermal.path else 0.0
+            limit = thermal.limit(slots, now)
+            if pending and limit != last_limit:
+                message = ("Compiler waiting for device to cool" if limit == 0 else
+                           "Compiler using one worker while device is warm" if limit < slots else
+                           "Compiler thermal limit cleared")
+                print(message, flush=True)
+                last_limit = limit
+            if pending and limit == 0 and not running:
+                if cooling_since is None:
+                    cooling_since = now
+                if now - cooling_since >= 120.0:
+                    raise ThermalPause("Device is still too hot to build. Let it cool, then retry.")
+                time.sleep(0.25)
+                continue
+            cooling_since = None
+            while pending and len(running) < limit:
                 reserved = sum(job[1] for job in running.values())
                 free = available_memory()
                 if audit:
@@ -298,7 +361,7 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                 peak = len(running)
                 print(f"Compiler workers: {peak} / {cpu_count} CPU slots", flush=True)
             if running:
-                reason = blocked or ("cap" if pending and len(running) >= slots else None)
+                reason = blocked or ("cap" if pending and limit == slots and len(running) >= slots else None)
                 if audit and reason:
                     start_wait = time.monotonic_ns()
                     time.sleep(0.1)
@@ -396,6 +459,8 @@ def build(zig, kit, source, runtime, guest, destination, cpu_count, memory, opti
         if free >= MEMORY_RESERVE + max(1024*MIB, largest*60):
             try:
                 return build_module(*args, thin=True)
+            except ThermalPause:
+                raise
             except (RuntimeError, subprocess.CalledProcessError) as failure:
                 print(f"ThinLTO unavailable ({failure}). Retrying standard compilation.", flush=True)
         else:
