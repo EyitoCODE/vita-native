@@ -420,7 +420,7 @@ public final class AndroidBuildService extends Service {
         LibraryFiles inputs = new LibraryFiles(this);
         boolean folderInput = !imported && inputs.buildFolder(game);
         boolean canPrepareSelf = supportsGameLicense(this);
-        if (getFilesDir().getUsableSpace() < 2L * 1024 * 1024 * 1024) {
+        if (getFilesDir().getUsableSpace() < BuildPreflight.REQUIRED_SPACE_BYTES) {
             throw new IOException("Free up at least 2 GB of internal storage.");
         }
         Files.createDirectories(target.root);

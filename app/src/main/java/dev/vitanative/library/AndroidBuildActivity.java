@@ -43,7 +43,6 @@ public final class AndroidBuildActivity extends Activity {
     private boolean updateSubmitted;
     private Button updatePicker;
     private static final int PROGRESS_MAX = 1000;
-    private static final long REQUIRED_SPACE_BYTES = 2L * 1024 * 1024 * 1024;
     private static final int LOW_BATTERY_PERCENT = 20;
     private static final int BG = BrandColors.BACKGROUND;
     private static final int PANEL = BrandColors.PANEL;
@@ -70,6 +69,11 @@ public final class AndroidBuildActivity extends Activity {
     private Uri license;
     private boolean supportsPup;
     private TextView storageCheck;
+    private TextView gameChecklist, firmwareChecklist, destinationChecklist, checklistResult;
+    private LinearLayout checksCard;
+    private BuildPreflight.Destination destination = BuildPreflight.Destination.CHECKING;
+    private boolean checkingDestination;
+    private long nextDestinationCheck;
     private TextView batteryCheck;
     private TextView cpuCheck;
     private long nextCpuRead;
@@ -172,8 +176,13 @@ public final class AndroidBuildActivity extends Activity {
 
         nextStep = button(page, getString(R.string.build_jump_game), true, this::jumpToNextStep);
         ((LinearLayout.LayoutParams) nextStep.getLayoutParams()).bottomMargin = dp(12);
-        LinearLayout checksCard = card(page);
-        text(checksCard, getString(R.string.build_before), 16, FG, true).setAccessibilityHeading(true);
+        checksCard = card(page);
+        text(checksCard, "Build checklist", 16, FG, true).setAccessibilityHeading(true);
+        checklistResult = text(checksCard, "", 14, FG, true);
+        checklistResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        gameChecklist = text(checksCard, "", 14, MUTED, false);
+        firmwareChecklist = text(checksCard, "", 14, MUTED, false);
+        destinationChecklist = text(checksCard, "", 14, MUTED, false);
         storageCheck = text(checksCard, "", 14, MUTED, false);
         storageCheck.setPadding(0, dp(6), 0, 0);
         buildFolderSpace = text(checksCard, "", 14, MUTED, false);
@@ -282,8 +291,10 @@ public final class AndroidBuildActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (!firmwareOnly) buildFolderSpace.setText(BuildFolderSpace.summary(this,
-                new VitaNativeStorage(this).location()));
+        if (!firmwareOnly) {
+            buildFolderSpace.setText(BuildFolderSpace.summary(this, new VitaNativeStorage(this).location()));
+            nextDestinationCheck = 0;
+        }
         handler.post(update);
     }
 
@@ -429,10 +440,9 @@ public final class AndroidBuildActivity extends Activity {
         linkedPackage = false;
         sourceName = "";
         boolean usesExistingData = target.hasData();
-        boolean validateFolder = folder != null && android.provider.DocumentsContract.isTreeUri(folder)
-                && !usesExistingData;
-        checkingGame = validateFolder;
-        gameCheckMessage = validateFolder ? getString(R.string.build_game_checking) : "";
+        HostedBuild checkedTarget = target;
+        checkingGame = folder != null && !usesExistingData;
+        gameCheckMessage = checkingGame ? "Checking game input..." : "";
         if (folder == null || usesExistingData) return;
         new Thread(() -> {
             LibraryFiles files = new LibraryFiles(this);
@@ -442,21 +452,18 @@ public final class AndroidBuildActivity extends Activity {
                 sourceName = name;
                 renderState();
             });
-            if (!validateFolder) return;
             VitaExecutable executable = null;
+            boolean packageInput = false, deferred = false;
             String error = "";
             try {
-                if (!files.buildFolder(folder)) {
-                    runOnUiThread(() -> {
-                        if (check != gameCheck || isDestroyed() || isFinishing()) return;
-                        checkingGame = false;
-                        linkedPackage = true;
-                        gameCheckMessage = getString(R.string.build_pfs_license);
-                        renderState();
-                    });
-                    return;
+                if (android.provider.DocumentsContract.isTreeUri(folder) && files.buildFolder(folder)) {
+                    executable = files.checkBuildFolder(folder, checkedTarget.titleId, packageSupport);
+                } else {
+                    var file = files.checkBuildFile(folder, checkedTarget.titleId, packageSupport, checkedTarget.experimental());
+                    executable = file.executable();
+                    packageInput = file.linkedPackage();
+                    deferred = file.deferred();
                 }
-                executable = files.checkBuildFolder(folder, target.titleId, AndroidBuildService.supportsGameLicense(this));
             } catch (IOException failure) {
                 error = failure.getMessage() == null ? getString(R.string.build_game_unreadable) : failure.getMessage();
             } catch (RuntimeException failure) {
@@ -464,13 +471,16 @@ public final class AndroidBuildActivity extends Activity {
                 error = getString(R.string.build_game_unreadable);
             }
             VitaExecutable result = executable;
+            boolean isPackage = packageInput, deferredValidation = deferred;
             String reason = error;
             runOnUiThread(() -> {
                 if (isDestroyed() || isFinishing() || check != gameCheck) return;
                 checkingGame = false;
-                gameRejected = result == null;
-                gameCheckMessage = gameRejected ? reason : result == VitaExecutable.PFS
-                        ? getString(R.string.build_pfs_license) : result == VitaExecutable.SELF
+                linkedPackage = isPackage;
+                gameRejected = result == null && !deferredValidation;
+                gameCheckMessage = gameRejected ? reason : deferredValidation
+                        ? "Could not inspect the ZIP here. Vita Native will check it during import."
+                        : result == VitaExecutable.PFS ? getString(R.string.build_pfs_license) : result == VitaExecutable.SELF
                         ? getString(R.string.build_executable_self_supported)
                         : getString(R.string.build_executable_ready, result.fileName);
                 renderState();
@@ -487,18 +497,8 @@ public final class AndroidBuildActivity extends Activity {
             finish();
             return;
         }
-        if (hasPendingBuild() || preparingFirmware || !firmware.ready() || !hasGameInput()) return;
         long freeBytes = getFilesDir().getUsableSpace();
-        if (freeBytes < REQUIRED_SPACE_BYTES) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Not enough free space")
-                    .setMessage("Building needs at least 2.0 GB of free internal storage, and "
-                            + Formatter.formatShortFileSize(this, freeBytes)
-                            + " is free now. Free up some space, then try again.")
-                    .setPositiveButton("OK", null)
-                    .show();
-            return;
-        }
+        if (hasPendingBuild() || !checkBeforeSubmitting(freeBytes)) return;
 
         BatteryStatus battery = batteryStatus();
         StringBuilder message = new StringBuilder()
@@ -525,7 +525,7 @@ public final class AndroidBuildActivity extends Activity {
 
     // Pass the selected URIs to the foreground service. The build screen only observes and cancels the job.
     private void startBuild() {
-        if (hasPendingBuild() || preparingFirmware || !firmware.ready() || !hasGameInput()) return;
+        if (hasPendingBuild() || !checkBeforeSubmitting(getFilesDir().getUsableSpace())) return;
         Intent intent = new Intent(this, AndroidBuildService.class)
                 .putExtra("title_id", target.titleId)
                 .putExtra("game_name", target.gameName)
@@ -643,22 +643,85 @@ public final class AndroidBuildActivity extends Activity {
         buildScroll.smoothScrollTo(0, nextSection.getTop());
     }
 
-    private void renderNextStep(boolean busy, boolean ready, boolean hasInput, boolean hasFirmware) {
-        int label;
-        if (!busy && !ready && !hasInput) {
-            nextSection = gameCard;
-            nextControl = gameButton;
-            label = R.string.build_jump_game;
-        } else if (!busy && !ready && !hasFirmware) {
-            nextSection = firmwareSection;
-            nextControl = downloadFirmware == null ? firmwareButton : downloadFirmware;
-            label = R.string.build_jump_firmware;
-        } else {
+    private void renderNextStep(boolean busy, boolean ready, BuildPreflight.Blocker blocker) {
+        CharSequence label;
+        if (busy || ready || blocker == BuildPreflight.Blocker.NONE) {
             nextSection = buildCard;
             nextControl = busy ? buildCard : buildButton;
-            label = R.string.build_jump_status;
+            label = getText(R.string.build_jump_status);
+        } else if (blocker == BuildPreflight.Blocker.GAME) {
+            nextSection = gameCard;
+            boolean folder = game != null && android.provider.DocumentsContract.isTreeUri(game) && !linkedPackage;
+            nextControl = folder ? gameFolderButton : gameButton;
+            label = getText(R.string.build_jump_game);
+        } else if (blocker == BuildPreflight.Blocker.FIRMWARE) {
+            nextSection = firmwareSection;
+            nextControl = downloadFirmware == null ? firmwareButton : downloadFirmware;
+            label = getText(R.string.build_jump_firmware);
+        } else {
+            nextSection = checksCard;
+            nextControl = null;
+            label = "Review build checklist";
         }
-        if (!getText(label).equals(nextStep.getText())) nextStep.setText(label);
+        if (!label.equals(nextStep.getText())) nextStep.setText(label);
+    }
+
+    private BuildPreflight.Input gameInputStatus() {
+        if (target.hasData()) return BuildPreflight.Input.READY;
+        if (checkingGame) return BuildPreflight.Input.CHECKING;
+        if (gameRejected) return BuildPreflight.Input.NEEDS_ATTENTION;
+        return game == null ? BuildPreflight.Input.MISSING : BuildPreflight.Input.READY;
+    }
+
+    private BuildPreflight.Firmware firmwareStatus() {
+        if (preparingFirmware) return BuildPreflight.Firmware.PREPARING;
+        return firmware.ready() ? BuildPreflight.Firmware.READY : BuildPreflight.Firmware.MISSING;
+    }
+
+    private BuildPreflight.Destination inspectDestination(HostedBuild build, boolean hasData) {
+        if (GameDataStorage.unavailable(build)) return BuildPreflight.Destination.RECONNECT;
+        if (hasData) return BuildPreflight.Destination.READY;
+        try {
+            Path direct = GameDataStorage.directRoot(this, new VitaNativeStorage(this).location());
+            if (direct == null) return BuildPreflight.Destination.READY;
+            Path folder = Files.exists(direct, java.nio.file.LinkOption.NOFOLLOW_LINKS) ? direct : direct.getParent();
+            return Files.isDirectory(folder, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isWritable(folder)
+                    ? BuildPreflight.Destination.READY : BuildPreflight.Destination.RECONNECT;
+        } catch (IOException | RuntimeException unavailable) {
+            return BuildPreflight.Destination.RECONNECT;
+        }
+    }
+
+    private void sampleDestination(boolean busy, boolean ready, boolean hasData) {
+        long now = SystemClock.elapsedRealtime();
+        if (busy || ready || checkingDestination || now < nextDestinationCheck) return;
+        checkingDestination = true;
+        nextDestinationCheck = now + 4_000;
+        HostedBuild build = target;
+        new Thread(() -> {
+            BuildPreflight.Destination result = inspectDestination(build, hasData);
+            runOnUiThread(() -> {
+                checkingDestination = false;
+                if (isFinishing() || isDestroyed() || target != build) return;
+                destination = result;
+                renderState();
+            });
+        }, "vita-build-destination-check").start();
+    }
+
+    private boolean checkBeforeSubmitting(long freeBytes) {
+        BuildPreflight.Destination current = inspectDestination(target, target.hasData());
+        var blocker = BuildPreflight.first(target.canBuild(), gameInputStatus(), firmwareStatus(), current, freeBytes);
+        if (blocker == BuildPreflight.Blocker.NONE) return true;
+        destination = current;
+        renderState();
+        new AlertDialog.Builder(this).setTitle("Build isn't ready").setMessage(blocker.hint)
+                .setPositiveButton("OK", null).show();
+        return false;
+    }
+
+    private static void checklistText(TextView view, String value) {
+        if (!value.contentEquals(view.getText())) view.setText(value);
     }
 
     private void renderState() {
@@ -685,7 +748,31 @@ public final class AndroidBuildActivity extends Activity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         long freeBytes = getFilesDir().getUsableSpace();
-        boolean enoughSpace = freeBytes >= REQUIRED_SPACE_BYTES;
+        boolean enoughSpace = freeBytes >= BuildPreflight.REQUIRED_SPACE_BYTES;
+        sampleDestination(busy, ready, hasData);
+        BuildPreflight.Input input = gameInputStatus();
+        BuildPreflight.Firmware firmwareState = firmwareStatus();
+        BuildPreflight.Blocker blocker = BuildPreflight.first(target.canBuild(), input, firmwareState, destination, freeBytes);
+        checklistText(gameChecklist, "Game files: " + switch (input) {
+            case MISSING -> "Choose a folder or ZIP";
+            case CHECKING -> "Checking input";
+            case NEEDS_ATTENTION -> "Choose a compatible input below";
+            case READY -> hasData ? "Prepared game data found" : "Source selected; import rechecks it";
+        });
+        checklistText(firmwareChecklist, "Firmware: " + switch (firmwareState) {
+            case MISSING -> "Set up firmware";
+            case PREPARING -> "Preparing firmware";
+            case READY -> "Ready";
+        });
+        checklistText(destinationChecklist, "Build folder: " + switch (destination) {
+            case CHECKING -> "Checking access";
+            case READY -> "Available";
+            case RECONNECT -> "Reconnect the drive or check folder access";
+        });
+        destinationChecklist.setVisibility(busy || ready ? View.GONE : View.VISIBLE);
+        checklistText(checklistResult, busy ? "" : ready ? "Existing build ready"
+                : blocker == BuildPreflight.Blocker.NONE ? "Ready to start" : blocker.hint);
+        checklistResult.setVisibility(busy ? View.GONE : View.VISIBLE);
         storageCheck.setText((enoughSpace ? "Internal build space · " : "⚠ Internal build space · ")
                 + Formatter.formatShortFileSize(this, freeBytes) + " free (needs 2.0 GB)");
         storageCheck.setTextColor(enoughSpace ? MUTED : WARN);
@@ -729,8 +816,7 @@ public final class AndroidBuildActivity extends Activity {
         buildButton.setText(ready ? getString(R.string.build_return) : queuedBuild ? getString(R.string.build_queued) : busy ? getString(R.string.build_running)
                 : AndroidBuildService.pendingCount() > 0 ? getString(R.string.build_queue)
                 : updatePackage != null ? "Build with update" : getString(R.string.build_on_device));
-        buildButton.setEnabled(ready || (!busy && !preparingFirmware && target.canBuild()
-                && hasGameInput() && firmware.ready()));
+        buildButton.setEnabled(ready || !busy && blocker == BuildPreflight.Blocker.NONE);
 
         renderCpuTemperature();
         boolean pausePending = activeBuild && AndroidBuildService.pauseRequested(target.titleId);
@@ -793,7 +879,7 @@ public final class AndroidBuildActivity extends Activity {
         renderBuildTelemetry(activeBuild);
 
         boolean hasLog = Files.isRegularFile(target.root.resolve("build.log"));
-        renderNextStep(busy, ready, hasGameInput(), firmware.ready());
+        renderNextStep(busy, ready, blocker);
         reportButton.setVisibility((!busy && hasLog) || ready ? View.VISIBLE : View.GONE);
         logButton.setVisibility(hasLog && !queuedBuild ? View.VISIBLE : View.GONE);
         exportLogButton.setVisibility(!busy && hasLog ? View.VISIBLE : View.GONE);

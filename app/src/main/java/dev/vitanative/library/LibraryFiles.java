@@ -833,6 +833,52 @@ final class LibraryFiles {
         }
     }
 
+    record BuildFileCheck(VitaExecutable executable, boolean linkedPackage, boolean deferred) {}
+
+    BuildFileCheck checkBuildFile(Uri source, String titleId, boolean packageSupport,
+                                  boolean requireMetadata) throws IOException {
+        byte[] header;
+        try (InputStream stream = input(source)) {
+            header = StreamReads.read(stream, 0x60);
+        } catch (IOException | SecurityException inaccessible) {
+            throw new IOException("The selected file cannot be read. Choose it again or reconnect its drive.");
+        }
+        if (header.length >= 4 && header[0] == 0x7f && header[1] == 'P' && header[2] == 'K' && header[3] == 'G') {
+            if (!packageSupport) throw new IOException("This builder needs a decrypted game folder or ZIP, not a PKG.");
+            String found = header.length < 0x60 ? "" : new String(header, 0x37, 9, StandardCharsets.US_ASCII);
+            if (!HostedBuild.validTitle(found)) throw new IOException("This file has no recognized Vita PKG title ID.");
+            if (!titleId.equals(found)) {
+                throw new IOException(context.getString(R.string.build_game_wrong_title, found, titleId));
+            }
+            return new BuildFileCheck(VitaExecutable.PFS, true, false);
+        }
+        if (header.length < 4 || header[0] != 'P' || header[1] != 'K' || header[2] != 3 || header[3] != 4) {
+            throw new IOException("Choose a readable game ZIP containing the extracted game files.");
+        }
+        try (var descriptor = resolver.openFileDescriptor(source, "r")) {
+            if (descriptor == null) throw new IOException("The selected file cannot be opened. Choose it again.");
+            java.util.zip.ZipFile zip;
+            try {
+                zip = new java.util.zip.ZipFile("/proc/self/fd/" + descriptor.getFd());
+            } catch (java.util.zip.ZipException malformed) {
+                if (descriptor.getStatSize() >= 0) throw new IOException("The game ZIP is incomplete or damaged. Choose another copy.");
+                return new BuildFileCheck(null, false, true);
+            } catch (IOException notSeekable) {
+                // Some readable providers only stream the file. Import still validates it before compilation.
+                return new BuildFileCheck(null, false, true);
+            }
+            try (zip) {
+                VitaExecutable executable = BuildSourceInfo.checkZip(zip, titleId, requireMetadata);
+                if (executable == VitaExecutable.PFS) {
+                    if (!packageSupport) throw new IOException(context.getString(R.string.build_game_pfs));
+                } else executable.requireUsable(context, packageSupport);
+                return new BuildFileCheck(executable, false, false);
+            }
+        } catch (java.io.FileNotFoundException | SecurityException inaccessible) {
+            throw new IOException("The selected file cannot be read. Choose it again or reconnect its drive.");
+        }
+    }
+
     byte[] folderMetadata(Uri source) throws IOException {
         Uri root = isTreeSelection(source) ? treeDocument(source) : source;
         return folderMetadata(children(root));

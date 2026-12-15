@@ -35,7 +35,20 @@ public final class BuildSourceInfoTest {
         rejects(() -> read(Map.of("app0/" + SFO, title, "eboot.bin", BOOT)));
         rejects(() -> read(Map.of(SFO, title, "eboot.bin", BOOT, "app0/eboot.bin", BOOT)));
         rejects(() -> read(Map.of(SFO, new byte[128 * 1024 + 1], "eboot.bin", BOOT)));
-        System.out.println("First-build source detection tests passed.");
+        byte[] arm = BOOT_ELF();
+        require(check(Map.of(SFO, title, "eboot.bin", arm), "PCSE00240", true) == VitaExecutable.RAW_ELF,
+                "preflight accepts matching Vita ARM ELF");
+        require(check(Map.of("eboot.bin", arm), "PCSE00240", false) == VitaExecutable.RAW_ELF,
+                "fixed profiles can still use old exports without SFO metadata");
+        require(check(Map.of(SFO, title, "eboot.bin", BOOT, "eboot.bin.elf", arm),
+                "PCSE00240", true) == VitaExecutable.SIDECAR_ELF, "recognize an ELF sidecar");
+        require(check(Map.of(SFO, title, "eboot.bin", BOOT, "sce_pfs/marker", BOOT),
+                "PCSE00240", true) == VitaExecutable.PFS, "recognize encrypted PFS ZIP inputs");
+        require(check(Map.of(SFO, title, "eboot.bin", BOOT), "PCSE00240", true) == VitaExecutable.INVALID,
+                "reject malformed executable header");
+        rejects(() -> check(Map.of(SFO, title, "eboot.bin", arm), "PCSA00011", true));
+        rejects(() -> check(Map.of("eboot.bin", arm), "PCSE00240", true));
+        System.out.println("First-build source detection and ZIP preflight tests passed.");
     }
 
     private static byte[] sfo(String id, String name, String version) {
@@ -60,7 +73,26 @@ public final class BuildSourceInfoTest {
         return java.util.Arrays.copyOf(bytes.array(), valueStart + valueOffset);
     }
 
+    private static byte[] BOOT_ELF() {
+        byte[] bytes = new byte[52];
+        byte[] prefix = {0x7f, 'E', 'L', 'F', 1, 1, 1};
+        System.arraycopy(prefix, 0, bytes, 0, prefix.length);
+        bytes[18] = 40;
+        return bytes;
+    }
+
     private static Game read(Map<String, byte[]> entries) throws IOException {
+        return withZip(entries, BuildSourceInfo::readZip);
+    }
+
+    private static VitaExecutable check(Map<String, byte[]> entries, String title, boolean requireMetadata)
+            throws IOException {
+        return withZip(entries, zip -> BuildSourceInfo.checkZip(zip, title, requireMetadata));
+    }
+
+    private interface ReadZip<T> { T run(ZipFile zip) throws IOException; }
+
+    private static <T> T withZip(Map<String, byte[]> entries, ReadZip<T> read) throws IOException {
         var file = Files.createTempFile("vita-source-info-test-", ".zip");
         try {
             try (var out = new ZipOutputStream(Files.newOutputStream(file))) {
@@ -71,7 +103,7 @@ public final class BuildSourceInfoTest {
                 }
             }
             try (ZipFile zip = new ZipFile(file.toFile())) {
-                return BuildSourceInfo.readZip(zip);
+                return read.run(zip);
             }
         } finally {
             Files.deleteIfExists(file);

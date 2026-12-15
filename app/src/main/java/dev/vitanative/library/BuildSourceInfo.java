@@ -28,7 +28,27 @@ final class BuildSourceInfo {
         return new Game(titleId, named.name(), version);
     }
 
+    private record Archive(String prefix, Game game) {}
+
     static Game readZip(ZipFile zip) throws IOException {
+        return inspectZip(zip, true).game();
+    }
+
+    static VitaExecutable checkZip(ZipFile zip, String expectedTitle, boolean requireMetadata) throws IOException {
+        Archive archive = inspectZip(zip, requireMetadata);
+        if (archive.game() != null && !expectedTitle.equals(archive.game().titleId())) {
+            throw new IOException("This ZIP is for " + archive.game().titleId() + ". Choose " + expectedTitle + ".");
+        }
+        if (zip.stream().anyMatch(entry -> entry.getName().startsWith(archive.prefix() + "sce_pfs/"))) {
+            return VitaExecutable.PFS;
+        }
+        return VitaExecutable.inspect(name -> {
+            ZipEntry entry = zip.getEntry(archive.prefix() + name);
+            return entry == null || entry.isDirectory() ? null : zip.getInputStream(entry);
+        });
+    }
+
+    private static Archive inspectZip(ZipFile zip, boolean requireMetadata) throws IOException {
         if (zip.size() > MAX_ZIP_ENTRIES) throw new IOException("Too many entries in the game ZIP.");
         ZipEntry metadata = null;
         int topExecutables = 0, wrappedExecutables = 0;
@@ -45,14 +65,19 @@ final class BuildSourceInfo {
             metadata = entry;
             wrapped = name.startsWith("app0/");
         }
-        if (metadata == null) throw invalidMetadata();
+        if (metadata == null) {
+            if (requireMetadata) throw invalidMetadata();
+            wrapped = wrappedExecutables != 0;
+        }
         if ((wrapped ? wrappedExecutables : topExecutables) != 1
                 || (wrapped ? topExecutables : wrappedExecutables) != 0) {
             throw new IOException("Choose a game ZIP containing one eboot.bin alongside sce_sys.");
         }
+        String prefix = wrapped ? "app0/" : "";
+        if (metadata == null) return new Archive(prefix, null);
         if (metadata.getSize() > MAX_METADATA) throw invalidMetadata();
         try (var input = zip.getInputStream(metadata)) {
-            return identify(StreamReads.read(input, MAX_METADATA + 1));
+            return new Archive(prefix, identify(StreamReads.read(input, MAX_METADATA + 1)));
         }
     }
 
