@@ -23,12 +23,12 @@ record UpdateRelease(String version, String notes, URI download, String sha256, 
         Version newestVersion = installed;
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.optJSONObject(i);
-            if (release == null || release.optBoolean("draft")) continue;
+            if (release == null || release.optBoolean("draft") || release.optBoolean("prerelease")) continue;
             String tag = release.optString("tag_name");
             if (!tag.startsWith("v")) continue;
             String version = tag.substring(1);
             Version candidate = Version.parse(version);
-            if (candidate == null || candidate.compareTo(newestVersion) <= 0) continue;
+            if (candidate == null || !candidate.stable() || candidate.compareTo(newestVersion) <= 0) continue;
             UpdateRelease match = findAsset(release, tag, version);
             if (match == null) continue;
             newest = match;
@@ -73,6 +73,8 @@ record UpdateRelease(String version, String notes, URI download, String sha256, 
             return new Version(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)),
                     Integer.parseInt(match.group(3)), order, stage == null ? 0 : Integer.parseInt(match.group(5)));
         }
+
+        boolean stable() { return stage == 3; }
 
         @Override public int compareTo(Version other) {
             int order = Integer.compare(major, other.major);

@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.StatFs;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
@@ -22,9 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
@@ -87,7 +86,7 @@ final class LibrarySettings {
     }
 
 
-    void show(LinearLayout parent, Runnable existingSettings, Runnable reset) {
+    void show(LinearLayout parent, Runnable reset) {
         LinearLayout tabs = new LinearLayout(activity);
         parent.addView(tabs);
         for (int i = 0; i < TABS.length; i++) {
@@ -116,7 +115,7 @@ final class LibrarySettings {
         feedback.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
         parent.addView(feedback);
         switch (tab) {
-            case 0 -> folders(parent, existingSettings);
+            case 0 -> folders(parent);
             case 1 -> builds(parent);
             case 2 -> space(parent);
             case 3 -> playtime(parent);
@@ -124,69 +123,135 @@ final class LibrarySettings {
         }
     }
 
-    private void folders(LinearLayout parent, Runnable existingSettings) {
-        LinearLayout panel = group(parent);
-        nativeStorageRow(panel);
+    private void folders(LinearLayout parent) {
+        LinearLayout storage = group(parent);
+        nativeStorageRow(storage);
+
+        LinearLayout sources = group(parent);
+        sectionHeading(sources, "Source folders");
         for (LibraryFiles.Kind kind : LibraryFiles.Kind.values()) {
             Uri uri = files.primary(kind);
-            row(panel, "▣", kind.label, uri == null ? folderPurpose(kind) : LibraryFiles.path(uri),
+            row(sources, "▣", sourceLabel(kind), uri == null ? folderPurpose(kind) : "Default: " + LibraryFiles.path(uri),
                     "›", () -> chooseRoot(kind, true));
         }
-        row(panel, "+", "Add folder", "Register another location on internal storage or an SD card.",
-                "›", () -> {
-                    LibraryFiles.Kind[] kinds = LibraryFiles.Kind.values();
-                    String[] labels = java.util.Arrays.stream(kinds).map(kind -> kind.label).toArray(String[]::new);
-                    new AlertDialog.Builder(activity).setTitle("Add folder").setItems(labels,
-                            (dialog, index) -> chooseRoot(kinds[index], false)).setNegativeButton("Cancel", null).show();
-                });
-        row(panel, "□", "Folders", "View or disconnect registered folders.", "›", this::listFolders);
-        row(panel, "↻", "Rescan", "Read game and build folders again.", "›", () -> scanResults(null, null));
-        row(panel, "⌕", "Rescan a game", "Find source files for one title.", "›", this::pickGameToScan);
-        existingSettings.run();
+        row(sources, "+", "Link game files", "Link one Vita PKG or extracted game folder.",
+                "›", this::linkGameFiles);
+        row(sources, "▣", "Manage linked folders", "Add or disconnect manually linked locations.",
+                "›", this::listFolders);
+
+        LinearLayout refresh = group(parent);
+        row(refresh, "↻", "Refresh library", "Scan linked sources again. Does not rebuild games.",
+                "›", this::scanResults);
     }
 
-    private String folderPurpose(LibraryFiles.Kind kind) {
+    private void sectionHeading(LinearLayout panel, String label) {
+        TextView heading = text(label, 16, FG, true);
+        heading.setAccessibilityHeading(true);
+        heading.setPadding(dp(9), dp(6), dp(9), dp(2));
+        panel.addView(heading);
+    }
+
+    private static String sourceLabel(LibraryFiles.Kind kind) {
         return switch (kind) {
-            case GAME -> "Find Vita PKGs and extracted game folders.";
-            case DLC -> "Find decrypted Vita DLC ZIPs and folders.";
-            case BUILD -> "Find exported native APKs.";
+            case GAME -> "Game files";
+            case DLC -> "DLC";
+            case BUILD -> "Standalone APKs (optional)";
         };
+    }
+
+    private static String folderPurpose(LibraryFiles.Kind kind) {
+        return switch (kind) {
+            case GAME -> "Not linked. Choose a folder with Vita PKGs or extracted games.";
+            case DLC -> "Not linked. Choose a folder with DLC ZIPs or folders.";
+            case BUILD -> "Not linked. Choose a folder with exported native APKs.";
+        };
+    }
+
+    private void addFolder() {
+        LibraryFiles.Kind[] kinds = LibraryFiles.Kind.values();
+        String[] labels = java.util.Arrays.stream(kinds).map(LibrarySettings::sourceLabel).toArray(String[]::new);
+        new AlertDialog.Builder(activity).setTitle("Add another folder").setItems(labels,
+                (dialog, index) -> chooseRoot(kinds[index], false)).setNegativeButton("Cancel", null).show();
     }
 
     private void listFolders() {
         List<LibraryFiles.Folder> folders = files.folders();
-        if (folders.isEmpty()) {
-            notice("Folders", "Add a folder to start.");
-            return;
+        String[] options = new String[folders.size() + 1];
+        options[0] = "Add another folder";
+        for (int i = 0; i < folders.size(); i++) {
+            LibraryFiles.Folder folder = folders.get(i);
+            options[i + 1] = sourceLabel(folder.kind()) + "\n" + LibraryFiles.path(folder.uri())
+                    + (folder.uri().equals(files.primary(folder.kind())) ? " · Default" : "");
         }
-        String[] paths = folders.stream().map(folder -> folder.kind().label + "\n"
-                + LibraryFiles.path(folder.uri())).toArray(String[]::new);
-        new AlertDialog.Builder(activity).setTitle("Folders").setItems(paths, (dialog, index) -> {
-            LibraryFiles.Folder folder = folders.get(index);
+        new AlertDialog.Builder(activity).setTitle("Manage linked folders").setItems(options, (dialog, index) -> {
+            if (index == 0) {
+                addFolder();
+                return;
+            }
+            LibraryFiles.Folder folder = folders.get(index - 1);
             new AlertDialog.Builder(activity).setTitle("Disconnect folder?")
-                    .setMessage(LibraryFiles.path(folder.uri()) + "\nOnly the library link will be removed.")
-                    .setNegativeButton("Cancel", null).setPositiveButton("Disconnect", (confirm, button) -> {
+                    .setMessage(LibraryFiles.path(folder.uri()) + "\nOnly the library link will be removed. No files will be deleted.")
+                    .setNegativeButton("Cancel", (confirm, button) -> listFolders())
+                    .setPositiveButton("Disconnect", (confirm, button) -> {
                         files.removeFolder(folder);
                         libraryChanged.run();
+                        report("Folder disconnected. No files were deleted.");
                         redraw.run();
                     }).show();
         }).setNegativeButton("Done", null).show();
     }
 
     private void builds(LinearLayout parent) {
-        LinearLayout panel = group(parent);
-        row(panel, "▰", "Only while charging", "Wait for charger power before starting queued builds.",
+        LinearLayout schedule = group(parent);
+        sectionHeading(schedule, "When builds start");
+        boolean charging = build.getBoolean("charging", false);
+        boolean scheduled = build.getBoolean("overnight", false);
+        int start = build.getInt("start", 23 * 60);
+        int end = build.getInt("end", 7 * 60);
+        row(schedule, "⚡", "Start builds only while charging",
+                "Unplugging does not pause a build that has already started.",
                 state("charging"), () -> toggle("charging"));
-        row(panel, "◐", "Overnight", "Start queued builds during the time window below.",
+        String hours = start == end ? "All day (start and end are the same)"
+                : formatBuildTime(start) + "–" + formatBuildTime(end);
+        row(schedule, "◷", "Build schedule", scheduled ? hours : "No time restriction.",
                 state("overnight"), () -> toggle("overnight"));
-        timeRow(panel, "Overnight start", "start", 23 * 60);
-        timeRow(panel, "Overnight end", "end", 7 * 60);
-        row(panel, "ⓘ", "Build queue", AndroidBuildService.pendingCount() + " active or queued", "", null);
+        if (scheduled) {
+            timeRow(schedule, "Start time", "start", start);
+            timeRow(schedule, "End time", "end", end);
+        }
+        if (charging && scheduled) {
+            TextView note = text("Both rules must be met before a build starts.", 14, MUTED, false);
+            note.setPadding(dp(9), dp(4), dp(9), dp(8));
+            schedule.addView(note);
+        }
+
+        LinearLayout queue = group(parent);
+        TextView summary = row(queue, "ⓘ", "Build queue", AndroidBuildService.queueSummary(), "", null);
+        Runnable update = new Runnable() {
+            @Override public void run() {
+                if (!summary.isAttachedToWindow()) return;
+                if (summary.getWindowVisibility() == View.VISIBLE) {
+                    String label = AndroidBuildService.queueSummary();
+                    if (!label.contentEquals(summary.getText())) summary.setText(label);
+                }
+                summary.postDelayed(this, 2000);
+            }
+        };
+        summary.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) { view.post(update); }
+            @Override public void onViewDetachedFromWindow(View view) { view.removeCallbacks(update); }
+        });
+        if (summary.isAttachedToWindow()) summary.post(update);
     }
 
-    private void timeRow(LinearLayout panel, String label, String key, int defaultTime) {
-        int value = build.getInt(key, defaultTime);
-        row(panel, "◷", label, String.format(Locale.ROOT, "%02d:%02d", value / 60, value % 60), "›",
+    private String formatBuildTime(int minutes) {
+        var format = DateFormat.getTimeFormat(activity);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format.format(new java.util.Date(minutes * 60_000L));
+    }
+
+    private void timeRow(LinearLayout panel, String label, String key, int value) {
+        row(panel, "◷", label, formatBuildTime(value), "›",
                 () -> new TimePickerDialog(activity, (picker, hour, minute) -> {
                     build.edit().putInt(key, hour * 60 + minute).apply();
                     AndroidBuildService.scheduleChanged();
@@ -203,21 +268,48 @@ final class LibrarySettings {
     }
 
     private void space(LinearLayout parent) {
-        LinearLayout panel = group(parent);
-        nativeStorageRow(panel);
-        row(panel, "↓", "Link game files", "Choose a Vita PKG or extracted folder.", "›",
-                () -> new AlertDialog.Builder(activity).setTitle("Link game files")
-                        .setItems(new String[]{"Choose PKG", "Choose extracted folder"}, (dialog, which) -> {
-                            if (which == 0) openPicker(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_FILE);
-                            else pickTree(IMPORT_FOLDER);
-                        }).setNegativeButton("Cancel", null).show());
-        row(panel, "×", "Free up space", "Review byte-identical PKGs and APKs before removing a copy.", "›",
+        LinearLayout capacity = group(parent);
+        sectionHeading(capacity, "Available space");
+        row(capacity, "▣", "Internal storage", availableSpace(activity.getFilesDir()), "", null);
+        StorageManager manager = activity.getSystemService(StorageManager.class);
+        for (StorageVolume volume : manager.getStorageVolumes()) {
+            if (volume.isPrimary() || volume.getDirectory() == null) continue;
+            String state = volume.getState();
+            if (!Environment.MEDIA_MOUNTED.equals(state) && !Environment.MEDIA_MOUNTED_READ_ONLY.equals(state))
+                continue;
+            row(capacity, "▣", volume.getDescription(activity), availableSpace(volume.getDirectory()), "", null);
+        }
+        TextView note = text("Builds need free internal space to compile, even when game files live on an SD card.",
+                14, MUTED, false);
+        note.setPadding(dp(9), dp(4), dp(9), dp(8));
+        capacity.addView(note);
+        row(capacity, "▣", "Android Storage", "See what is using space on this device.", "›",
+                () -> openSettings(Settings.ACTION_INTERNAL_STORAGE_SETTINGS));
+
+        LinearLayout tools = group(parent);
+        sectionHeading(tools, "File tools");
+        row(tools, "≡", "Find duplicate files", "Review identical PKGs and APKs before removing a copy.", "›",
                 this::findDuplicates);
-        row(panel, "▤", "Storage", "See free space by volume and open Android Storage settings.", "›",
-                this::storageSummary);
-        row(panel, "↗", "Move a file", "Move one scanned PKG or APK between internal storage and SD.", "›",
+        row(tools, "↔", "Move a PKG or APK", "Copy to another folder and verify before removing the original.", "›",
                 this::selectMove);
+    }
+
+    private String availableSpace(java.io.File directory) {
+        try {
+            long bytes = new StatFs(directory.getPath()).getAvailableBytes();
+            return Formatter.formatFileSize(activity, bytes) + " free";
+        } catch (IllegalArgumentException | SecurityException unavailable) {
+            return "Free space unavailable";
+        }
+    }
+
+    private void linkGameFiles() {
+        new AlertDialog.Builder(activity).setTitle("Link game files")
+                .setItems(new String[]{"Choose PKG", "Choose extracted folder"}, (dialog, which) -> {
+                    if (which == 0) openPicker(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_FILE);
+                    else pickTree(IMPORT_FOLDER);
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private void nativeStorageRow(LinearLayout panel) {
@@ -226,31 +318,10 @@ final class LibrarySettings {
                 "›", activity::openNativeStorage);
     }
 
-    private void storageSummary() {
-        StringBuilder summary = new StringBuilder();
-        StorageManager manager = activity.getSystemService(StorageManager.class);
-        for (StorageVolume volume : manager.getStorageVolumes()) {
-            if (volume.getDirectory() == null) continue;
-            try {
-                StatFs stats = new StatFs(volume.getDirectory().getPath());
-                summary.append(volume.getDescription(activity)).append("  ·  ")
-                        .append(Formatter.formatFileSize(activity, stats.getAvailableBytes())).append(" free\n");
-            } catch (IllegalArgumentException ignored) { /* The volume may have been removed. */ }
-        }
-        if (summary.length() == 0) {
-            StatFs stats = new StatFs(activity.getFilesDir().getPath());
-            summary.append("Internal storage  ·  ").append(Formatter.formatFileSize(activity, stats.getAvailableBytes()))
-                    .append(" free");
-        }
-        summary.append("\n\n").append(BuildFolderSpace.summary(activity, new VitaNativeStorage(activity).location()));
-        new AlertDialog.Builder(activity).setTitle("Storage").setMessage(summary.toString().trim())
-                .setNegativeButton("Close", null)
-                .setPositiveButton("Android Storage", (dialog, which) -> openSettings(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
-                .show();
-    }
-
     private void playtime(LinearLayout parent) {
         LinearLayout panel = group(parent);
+        row(panel, "★", "Achievements", "Browse locked and unlocked trophies by game.", "›",
+                this::chooseAchievementGame);
         if (!LibraryPlaytime.hasAccess(activity)) {
             row(panel, "◷", "Include standalone games", "Allow Android usage access to count standalone game sessions.", "›",
                     () -> openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS));
@@ -259,12 +330,58 @@ final class LibrarySettings {
         Map<Game, Long> totals = LibraryPlaytime.recent(activity, catalog);
         long total = totals.values().stream().mapToLong(Long::longValue).sum();
         long played = totals.values().stream().filter(time -> time > 0).count();
-        row(panel, "◷", "Played", LibraryPlaytime.format(total) + " across " + played
-                + (played == 1 ? " game" : " games") + " · last 7 days", "", null);
-        for (Game game : catalog) {
-            if (!totals.containsKey(game)) continue;
-            row(panel, "▣", game.name(), LibraryPlaytime.format(totals.getOrDefault(game, 0L)), "", null);
+        row(panel, "◷", "Last 7 days", total == 0 ? "No playtime recorded yet."
+                : LibraryPlaytime.format(total) + " across " + played + (played == 1 ? " game" : " games"), "", null);
+        catalog.stream().filter(game -> totals.getOrDefault(game, 0L) > 0)
+                .sorted(java.util.Comparator.comparingLong((Game game) -> totals.get(game)).reversed())
+                .forEach(game -> row(panel, "◷", game.name(), LibraryPlaytime.format(totals.get(game)), "", null));
+    }
+
+    private void chooseAchievementGame() {
+        Map<String, Game> titles = new java.util.LinkedHashMap<>();
+        for (Game game : games.get()) titles.putIfAbsent(game.titleId(), game);
+        List<Game> catalog = titles.values().stream()
+                .sorted(java.util.Comparator.comparing(Game::name, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(Game::titleId)).collect(Collectors.toList());
+        if (catalog.isEmpty()) {
+            notice("Achievements", "No games in your library yet.");
+            return;
         }
+        var profile = new UserProfiles(activity).active();
+        String[] labels = catalog.stream().map(game -> game.name() + " · " + game.titleId()).toArray(String[]::new);
+        new AlertDialog.Builder(activity).setTitle("Achievements · " + profile.name())
+                .setItems(labels, (dialog, index) -> {
+                    Game game = catalog.get(index);
+                    run("Reading local trophies.", () -> TrophyProgress.achievements(activity, game.titleId(), profile.id()),
+                            trophies -> {
+                                report("");
+                                showAchievements(game, trophies);
+                            });
+                }).setNegativeButton("Close", null).show();
+    }
+
+    private void showAchievements(Game game, TrophyCatalog.View view) {
+        var dialog = new AlertDialog.Builder(activity)
+                .setNeutralButton("Games", (d, which) -> chooseAchievementGame())
+                .setPositiveButton("Close", null);
+        if (view.trophies().isEmpty()) {
+            dialog.setTitle(game.name() + " · Achievements")
+                    .setMessage("No local trophy data is available for this game. Achievements are read from a compatible hosted game’s files, not from standalone apps or PSN.").show();
+            return;
+        }
+        long unlocked = view.trophies().stream().filter(trophy -> trophy.state() == TrophyCatalog.State.UNLOCKED).count();
+        String status = view.partial() ? unlocked + " unlocked · Partial data"
+                : unlocked + " of " + view.trophies().size() + " unlocked";
+        String[] labels = view.trophies().stream().map(trophy -> trophy.name() + "\n" + trophy.state().label
+                + (trophy.grade().isEmpty() ? "" : " · " + trophy.grade())).toArray(String[]::new);
+        dialog.setTitle(game.name() + " · " + status)
+                .setItems(labels, (d, which) -> {
+                    var trophy = view.trophies().get(which);
+                    new AlertDialog.Builder(activity).setTitle(trophy.name())
+                            .setMessage(trophy.state().label + " · " + trophy.set()
+                                    + (trophy.detail().isEmpty() ? "" : "\n\n" + trophy.detail()))
+                            .setPositiveButton("Back to trophies", (details, button) -> showAchievements(game, view)).show();
+                }).show();
     }
 
     boolean showingPlaytime() { return tab == 3; }
@@ -277,35 +394,15 @@ final class LibrarySettings {
         }
     }
 
-    private void pickGameToScan() {
-        run("Looking up library titles…", files::scan, result -> {
-            Map<String, String> games = new LinkedHashMap<>();
-            for (Game game : Game.SUPPORTED) games.put(game.titleId(), game.name());
-            for (LibraryFiles.Item item : result.items()) {
-                if (!item.titleId().isEmpty()) games.putIfAbsent(item.titleId(), item.titleId());
-            }
-            List<String> ids = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(games.keySet()));
-            report("");
-            new AlertDialog.Builder(activity).setTitle("Rescan a game")
-                    .setItems(games.values().toArray(new String[0]), (dialog, which) ->
-                            scanResults(ids.get(which), games.get(ids.get(which))))
-                    .setNegativeButton("Cancel", null).show();
-        });
-    }
-
-    private void scanResults(String titleId, String titleName) {
-        run("Scanning folders…", files::scan, result -> {
+    private void scanResults() {
+        run("Scanning folders.", files::scan, result -> {
             libraryChanged.run();
             List<LibraryFiles.Item> items = result.items();
-            if (titleId != null) {
-                items = items.stream().filter(item -> titleId.equals(item.titleId())).collect(Collectors.toList());
-            }
-            String title = titleName == null ? "Rescan results" : titleName;
             String summary = items.size() + (items.size() == 1 ? " item found" : " items found")
                     + (result.inaccessible() == 0 ? "" : " · " + result.inaccessible() + " locations unavailable");
             report(summary);
-            if (items.isEmpty()) notice(title, summary);
-            else new AlertDialog.Builder(activity).setTitle(title)
+            if (items.isEmpty()) notice("Refresh library", summary);
+            else new AlertDialog.Builder(activity).setTitle("Refresh results")
                     .setItems(items.stream().map(LibraryFiles.Item::description).toArray(String[]::new), null)
                     .setNegativeButton("Done", null).show();
         });
@@ -315,7 +412,7 @@ final class LibrarySettings {
         run("Comparing files…", () -> files.duplicates(files.scan().items()), matches -> {
             report("");
             if (matches.isEmpty()) {
-                notice("Free up space", "No removable identical copies were found in your folders.");
+                notice("Find duplicate files", "No removable identical copies were found in your folders.");
                 return;
             }
             String[] labels = matches.stream().map(match -> location(match.copy()) + "  ·  "
@@ -346,10 +443,10 @@ final class LibrarySettings {
                 .filter(item -> !item.directory() && files.writable(item)).collect(Collectors.toList()), items -> {
             report("");
             if (items.isEmpty()) {
-                notice("Move a file", "Add a writable game or build folder and scan for PKGs or APKs.");
+                notice("Move a PKG or APK", "Add a writable game or build folder and scan for PKGs or APKs.");
                 return;
             }
-            new AlertDialog.Builder(activity).setTitle("Move a file")
+            new AlertDialog.Builder(activity).setTitle("Move a PKG or APK")
                     .setItems(items.stream().map(this::location).toArray(String[]::new), (dialog, index) -> {
                         moving = items.get(index).uri();
                         pickTree(MOVE);
@@ -477,7 +574,7 @@ final class LibrarySettings {
         return panel;
     }
 
-    private void row(LinearLayout panel, String icon, String title, String description, String trailing, Runnable action) {
+    private TextView row(LinearLayout panel, String icon, String title, String description, String trailing, Runnable action) {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(9), dp(9), dp(9), dp(9));
@@ -490,7 +587,8 @@ final class LibrarySettings {
         labels.setOrientation(LinearLayout.VERTICAL);
         labels.setPadding(dp(11), 0, dp(7), 0);
         labels.addView(text(title, 17, FG, true));
-        labels.addView(text(description, 14, MUTED, false));
+        TextView detail = text(description, 14, MUTED, false);
+        labels.addView(detail);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         if (!trailing.isEmpty()) row.addView(text(trailing, 16, MUTED, true));
         if (action != null) {
@@ -499,6 +597,7 @@ final class LibrarySettings {
             row.setOnClickListener(view -> action.run());
         }
         panel.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return detail;
     }
 
     private TextView text(String value, int size, int color, boolean bold) {

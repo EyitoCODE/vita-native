@@ -48,14 +48,23 @@ final class HostedBuildArchive {
 
     // A null stage verifies the archive in place. Imported files always remain private until verified.
     static void read(InputStream source, Path stage, String identity, Mac mac) throws IOException {
+        read(source, stage, identity, null, mac);
+    }
+
+    // Both accepted identities remain bound to the exact authenticated ZIP header.
+    static String read(InputStream source, Path stage, String identity, String legacy, Mac mac) throws IOException {
         try (var zip = new ZipInputStream(source)) {
-            byte[] expected = header(identity);
+            byte[] expected = identity == null ? null : header(identity);
             ZipEntry header = zip.getNextEntry();
             if (header == null || !HEADER.equals(header.getName())) throw invalid();
-            if (!MessageDigest.isEqual(expected, StreamReads.read(zip, expected.length + 1))) {
-                throw new IOException("This build belongs to a different game or game version.");
-            }
-            sign(mac, HEADER, digest().digest(expected));
+            byte[] fallback = legacy == null ? null : header(legacy);
+            int limit = Math.max(expected == null ? 0 : expected.length, fallback == null ? 0 : fallback.length);
+            byte[] actualHeader = StreamReads.read(zip, limit + 1);
+            String matched;
+            if (expected != null && MessageDigest.isEqual(expected, actualHeader)) matched = identity;
+            else if (fallback != null && MessageDigest.isEqual(fallback, actualHeader)) matched = legacy;
+            else throw new IOException("This build belongs to a different game, game version or runtime.");
+            sign(mac, HEADER, digest().digest(actualHeader));
             var names = new HashSet<String>();
             byte[] buffer = new byte[128 * 1024];
             long remaining = MAX_BYTES;
@@ -67,7 +76,7 @@ final class HostedBuildArchive {
                     if (!MessageDigest.isEqual(mac.doFinal(), actual)) {
                         throw new IOException("This build ZIP was changed or came from another app installation.");
                     }
-                    return;
+                    return matched;
                 }
                 if (entry.isDirectory() || !validName(name) || !names.add(name) || names.size() > MAX_FILES) {
                     throw invalid();

@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
-import java.security.MessageDigest;
 import javax.crypto.KeyGenerator;
 import javax.crypto.Mac;
 
@@ -36,7 +35,7 @@ final class HostedBuildStorage {
             }
             if (!build.ready()) throw new IOException("There is no complete local build.");
             if (action != Action.DELETE) {
-                String identity = identity();
+                String identity = exportIdentity();
                 try (var output = context.getContentResolver().openOutputStream(uri, "wt")) {
                     if (output == null) throw new IOException("Couldn't open the build ZIP destination.");
                     HostedBuildArchive.write(output, build.modules, identity, mac(true));
@@ -66,7 +65,14 @@ final class HostedBuildStorage {
         try {
             try (var input = context.getContentResolver().openInputStream(uri)) {
                 if (input == null) throw new IOException("Couldn't open the build ZIP.");
-                HostedBuildArchive.read(input, stage, identity(), mac(false));
+                Path app = build.fs.resolve("app0");
+                // A legacy backup can still match without a readable build-time ELF or runtime.
+                String current;
+                try { current = currentIdentity(app); }
+                catch (IOException unavailable) { current = null; }
+                String matched = HostedBuildArchive.read(input, stage, current,
+                        BuildArchiveIdentity.legacy(app, build.titleId), mac(false));
+                if (matched.equals(current)) BuildArchiveIdentity.checkMarker(stage, current);
             }
             if (!build.completeModule(stage)) throw new IOException("The ZIP is missing files required to play.");
             // An incomplete modules directory cannot launch and can be discarded after authentication.
@@ -79,26 +85,22 @@ final class HostedBuildStorage {
 
     // The caller holds the per-title session lock while reading the module files.
     void writeArchive(java.io.OutputStream output) throws Exception {
-        HostedBuildArchive.write(output, build.modules, identity(), mac(true));
+        HostedBuildArchive.write(output, build.modules, exportIdentity(), mac(true));
     }
 
-    private String identity() throws Exception {
-        var digest = MessageDigest.getInstance("SHA-256");
-        byte[] buffer = new byte[64 * 1024];
+    private String exportIdentity() throws IOException {
         Path app = build.fs.resolve("app0");
-        try (var input = Files.newInputStream(app.resolve("eboot.bin"))) {
-            int count;
-            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
-        }
-        // Asset-only updates can leave the base executable unchanged.
-        Path metadata = app.resolve("sce_sys/param.sfo");
-        if (Files.isRegularFile(metadata)) {
-            try (var input = Files.newInputStream(metadata)) {
-                byte[] sfo = StreamReads.read(input, 128 * 1024);
-                if ("gp".equals(LibraryFiles.readSfoString(sfo, "CATEGORY"))) digest.update(sfo);
-            }
-        }
-        return build.titleId + "/" + android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP);
+        // Keep existing local builds and v1 backups usable, without claiming they record provenance.
+        if (Files.notExists(build.modules.resolve(BuildArchiveIdentity.MARKER), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            return BuildArchiveIdentity.legacy(app, build.titleId);
+        String current = currentIdentity(app);
+        BuildArchiveIdentity.checkMarker(build.modules, current);
+        return current;
+    }
+
+    private String currentIdentity(Path app) throws IOException {
+        return BuildArchiveIdentity.current(app, VitaExecutable.requireElf(context, app),
+                java.nio.file.Paths.get(context.getApplicationInfo().nativeLibraryDir).resolve("libmain.so"), build.titleId);
     }
 
     private static synchronized Mac mac(boolean create) throws Exception {

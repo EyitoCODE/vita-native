@@ -259,20 +259,132 @@ class CompilerPause:
         print("VITA_BUILD_RESUMED", flush=True)
 
 
+def compiler_tree_rss(pid, parent, proc=Path("/proc")):
+    """Best-effort RSS snapshot of a known job and its descendants, not a memory limit."""
+    pending = [(pid, parent)]
+    visited = set()
+    complete = True
+    root_hwm = None
+    tree = descendants = 0
+    while pending:
+        current, expected_parent = pending.pop()
+        if current in visited:
+            continue
+        if len(visited) >= 16:
+            complete = False
+            break
+        visited.add(current)
+        base = proc / str(current)
+        try:
+            with (base / "status").open("rb") as status:
+                raw = status.read(8192)
+            ppid = re.search(rb"(?m)^PPid:\s+([0-9]+)$", raw)
+            rss = re.search(rb"(?m)^VmRSS:[ \t]+([0-9]+)[ \t]+kB$", raw)
+            hwm = re.search(rb"(?m)^VmHWM:[ \t]+([0-9]+)[ \t]+kB$", raw)
+            if not ppid or int(ppid[1]) != expected_parent or not rss or len(raw) == 8192:
+                raise ValueError("missing process sample")
+            if current == pid:
+                root_hwm = int(hwm[1]) if hwm else None
+            else:
+                descendants += 1
+            tree += int(rss[1])
+        except (OSError, ValueError):
+            complete = False
+            continue
+        try:
+            with os.scandir(base / "task") as tasks:
+                for number, task in enumerate(tasks):
+                    if number == 32:
+                        complete = False
+                        break
+                    if not task.name.isdecimal():
+                        continue
+                    try:
+                        with (Path(task.path) / "children").open("rb") as children:
+                            raw = children.read(512)
+                        if len(raw) == 512:
+                            complete = False
+                            continue
+                        for child in raw.split():
+                            if child.isdigit() and len(pending) < 16:
+                                pending.append((int(child), current))
+                            else:
+                                complete = False
+                    except OSError:
+                        complete = False
+        except OSError:
+            complete = False
+    return root_hwm, tree if complete and root_hwm is not None else None, descendants
+
+
+class CompilerRssProbe:
+    """Sample the running compiler trees no more often than every 500 ms."""
+
+    def __init__(self):
+        self.next_sample = self.frames = self.complete_frames = self.probe_ns = self.peak = 0
+        self.jobs = {}
+
+    def tick(self, running, active_samples):
+        start = time.monotonic_ns()
+        if start < self.next_sample:
+            return
+        self.next_sample = start + 500_000_000
+        self.frames += 1
+        aggregate = 0
+        complete = True
+        for process in running:
+            root, tree, descendants = compiler_tree_rss(process.pid, os.getpid())
+            if tree is None:
+                complete = False
+            else:
+                aggregate += tree
+            if process in active_samples:
+                seq = active_samples[process][0]
+                job = self.jobs.setdefault(seq, [0, 0, 0, 0, 0, 0])
+                job[0] += 1
+                job[1] += int(root is not None)
+                job[2] += int(tree is not None)
+                job[3] = max(job[3], root or 0)
+                job[4] = max(job[4], tree or 0)
+                job[5] = max(job[5], descendants)
+        if complete:
+            self.complete_frames += 1
+            self.peak = max(self.peak, aggregate)
+        self.probe_ns += time.monotonic_ns() - start
+
+    def report(self, metrics, samples):
+        metrics["rss_profile"] = (
+            f"frames={self.frames} complete_frames={self.complete_frames} "
+            f"probe_ms={self.probe_ns//1_000_000} peak_complete_rss_kib={self.peak}"
+        )
+        metrics["rss_samples"] = [(row[0], *self.jobs.get(row[0], (0,) * 6)) for row in sorted(samples)]
+
+
 def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=None):
-    inputs = [(path, max(256 * MIB, 192 * MIB + path.stat().st_size * 60)) for path in sources]
+    profile = metrics is not None and os.environ.get("VITA_QA_COLD_PROFILE") == "1"
+    rss = CompilerRssProbe() if profile and os.environ.get("VITA_QA_PEAK_MEMORY") == "1" else None
+    sizes = {}
+    inputs = []
+    for path in sources:
+        size = path.stat().st_size
+        inputs.append((path, max(256 * MIB, 192 * MIB + size * 60)))
+        if profile:
+            sizes[path] = ((size + 65535) // 65536) * 64
     pending = sorted(inputs, key=lambda item: item[1], reverse=True)
     running = {}
     # Reserve estimated job costs as well as checking current free memory before starting concurrent jobs.
     start_free = available_memory()
     budget = max(0, (start_free or initial_memory) - MEMORY_RESERVE)
     cap = os.environ.get("VITA_QA_WORKER_CAP")
-    audit = cap in ("2", "3")
-    slots = min(cpu_count, int(cap)) if audit else cpu_count
+    cap_audit = cap in ("2", "3")
+    audit = cap_audit or profile
+    slots = min(cpu_count, int(cap)) if cap_audit else cpu_count
     min_free = start_free if start_free > 0 else None
     missing = int(not start_free)
     max_reserved = 0
-    waits = dict(cap=0, budget=0, live=0, both=0)
+    waits = dict(cap=0, budget=0, live=0, both=0, drain=0, paused=0)
+    occupied = unfilled = seq = 0
+    samples, active_samples = [], {}
     peak = 0
     objects = []
     pause = CompilerPause()
@@ -285,6 +397,10 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                 if exit_code:
                     raise RuntimeError(f"Could not compile {path.name} (exit {exit_code}). See the compiler output above.")
                 del running[process]
+                if process in active_samples:
+                    ordinal, start, size_bucket, reserve = active_samples.pop(process)
+                    samples.append((ordinal, size_bucket, reserve,
+                                    (time.monotonic_ns() - start) // 1_000_000))
                 objects.append(obj)
                 print(f"Compiled {path.name}", flush=True)
             if pending and not running:
@@ -315,17 +431,34 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                 obj = work / (path.stem + ".o")
                 process = subprocess.Popen([*compiler, "-c", str(path), "-o", str(obj)])
                 running[process] = (path, cost, obj)
+                if profile:
+                    seq += 1
+                    if seq <= 128:
+                        active_samples[process] = (seq, time.monotonic_ns(), sizes[path], cost // MIB)
                 if audit:
                     max_reserved = max(max_reserved, reserved + cost)
             if len(running) > peak:
                 peak = len(running)
                 print(f"Compiler workers: {peak} / {cpu_count} CPU slots", flush=True)
             if running:
+                if rss is not None:
+                    rss.tick(running, active_samples)
                 reason = blocked or ("cap" if pending and len(running) >= slots else None)
-                if audit and reason:
+                if profile:
+                    if not pending:
+                        reason = "drain"
+                    elif pause.requested():
+                        reason = "paused"
+                if profile or (audit and reason):
                     start_wait = time.monotonic_ns()
                     time.sleep(0.1)
-                    waits[reason] += time.monotonic_ns() - start_wait
+                    elapsed = time.monotonic_ns() - start_wait
+                    if reason:
+                        waits[reason] += elapsed
+                    if profile:
+                        occupied += elapsed * len(running)
+                        if pending and reason != "paused":
+                            unfilled += elapsed * (slots - len(running))
                 else:
                     time.sleep(0.1)
     finally:
@@ -336,13 +469,24 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
             process.wait()
     if metrics is not None:
         metrics.update(compiled=len(objects), peak_workers=peak)
-        if audit:
+        if cap_audit:
             metrics["worker_audit"] = (
                 f"cpu_slots={cpu_count} cap={cap} effective={slots} peak={peak} "
                 f"min_free_mib={(min_free or 0)//MIB} known_free={int(min_free is not None)} missing={missing} "
                 f"budget_mib={budget//MIB} reserved_mib={max_reserved//MIB} "
                 + " ".join(f"{key}_wait_ms={waits[key]//1_000_000}" for key in ("cap", "budget", "live", "both"))
             )
+        if profile:
+            metrics["cold_profile"] = (
+                f"slots={slots} peak={peak} samples={len(samples)} omitted={seq-len(samples)} "
+                f"min_free_mib={(min_free or 0)//MIB} known_free={int(min_free is not None)} missing={missing} "
+                f"budget_mib={budget//MIB} reserved_mib={max_reserved//MIB} "
+                f"occupied_slot_ms={occupied//1_000_000} pending_empty_slot_ms={unfilled//1_000_000} "
+                + " ".join(f"{key}_wait_ms={value//1_000_000}" for key, value in waits.items())
+            )
+            metrics["cold_samples"] = sorted(samples)
+            if rss is not None:
+                rss.report(metrics, samples)
     return sorted(objects)
 
 
@@ -551,6 +695,16 @@ def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memor
               f"link_workers={link_workers}", flush=True)
         if "worker_audit" in metrics:
             print(f"VN_WORKER_TIMING v1 {metrics['worker_audit']}", flush=True)
+        if "cold_profile" in metrics:
+            print(f"VN_COLD_TIMING v1 {metrics['cold_profile']}", flush=True)
+            for ordinal, size, reserve, elapsed in metrics["cold_samples"]:
+                print(f"VN_COLD_OBJECT v1 seq={ordinal} source_bucket_kib={size} "
+                      f"reserve_mib={reserve} observed_ms={elapsed}", flush=True)
+        if "rss_profile" in metrics:
+            print(f"VN_RSS_TIMING v1 {metrics['rss_profile']}", flush=True)
+            for seq, ticks, root, complete, hwm, tree, descendants in metrics["rss_samples"]:
+                print(f"VN_RSS_OBJECT v1 seq={seq} ticks={ticks} root_ticks={root} complete_ticks={complete} "
+                      f"root_hwm_kib={hwm} tree_peak_rss_kib={tree} descendants={descendants}", flush=True)
         print(f"Built {guest}", flush=True)
 
 

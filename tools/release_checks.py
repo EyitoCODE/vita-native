@@ -20,8 +20,8 @@ import release_arm64
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app/src/main"
 PKG = "dev.vitanative.library"
-HOST_TESTS = ("BuildArchiveTest", "HostedSavesTest", "VitaDumpTest", "FirmwareArchiveTest",
-              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest")
+HOST_TESTS = ("BuildArchiveTest", "HostedSavesTest", "GameUpdateRecoveryTest", "HostedBuildPublicationTest", "StorageCopyTest", "VitaDumpTest", "FirmwareArchiveTest",
+              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "SettingsValuesTest", "TrophyCatalogTest", "OnlineLaunchTest")
 TESTS = (*HOST_TESTS, "UpdateReleaseTest")
 
 

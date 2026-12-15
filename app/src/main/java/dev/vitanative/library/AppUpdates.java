@@ -37,13 +37,18 @@ final class AppUpdates {
     private final Activity activity;
     private final SharedPreferences preferences;
     private final Runnable redraw;
+    private final Runnable checkChanged;
     private boolean checking;
+    private boolean manualCheck;
+    private int checkMessage;
+    private UpdateRelease availableRelease;
     private boolean foreground;
     private int preferenceGeneration;
 
-    AppUpdates(Activity activity, Runnable redraw) {
+    AppUpdates(Activity activity, Runnable redraw, Runnable checkChanged) {
         this.activity = activity;
         this.redraw = redraw;
+        this.checkChanged = checkChanged;
         preferences = activity.getSharedPreferences("release_updates", Activity.MODE_PRIVATE);
         if (preferences.getLong("download_version_code", Long.MAX_VALUE) <= installed().getLongVersionCode()) {
             File downloaded = downloadedFile();
@@ -71,16 +76,30 @@ final class AppUpdates {
     void onPause() { foreground = false; }
     void checkNow() { check(true); }
 
+    String checkStatus() {
+        if (availableRelease != null) return "Update available: " + availableRelease.version();
+        return checkMessage == 0 ? "No update check yet this session." : activity.getString(checkMessage);
+    }
+
+    boolean hasAvailableRelease() { return availableRelease != null; }
+
+    void reviewAvailableRelease() {
+        if (availableRelease != null && canShow()) showRelease(availableRelease);
+    }
+
     private void check(boolean manual) {
         if (!supported()) return;
         if (checking) {
-            if (manual) toast(R.string.update_checking);
+            manualCheck |= manual;
             return;
         }
         checking = true;
+        manualCheck = manual;
+        availableRelease = null;
+        checkMessage = R.string.update_checking;
         int generation = preferenceGeneration;
         preferences.edit().putLong("last_check", System.currentTimeMillis()).apply();
-        if (manual) toast(R.string.update_checking);
+        checkChanged.run();
         new Thread(() -> {
             UpdateRelease release = null;
             boolean failed = false;
@@ -93,14 +112,16 @@ final class AppUpdates {
             boolean unavailable = failed;
             activity.runOnUiThread(() -> {
                 checking = false;
-                if (!canShow() || (!manual && (!automatic() || preferenceGeneration != generation))) return;
-                if (unavailable) {
-                    if (manual) toast(R.string.update_check_failed);
-                } else if (result == null) {
-                    if (manual) toast(R.string.update_current);
-                } else {
-                    showRelease(result);
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (!manualCheck && (!automatic() || preferenceGeneration != generation)) {
+                    checkMessage = 0;
+                    checkChanged.run();
+                    return;
                 }
+                availableRelease = result;
+                checkMessage = unavailable ? R.string.update_check_failed : R.string.update_current;
+                checkChanged.run();
+                if (!manualCheck && result != null && canShow()) showRelease(result);
             });
         }, "vita-update-check").start();
     }

@@ -207,3 +207,168 @@ cold object cache. Pause held the completed-object count at zero for ten
 seconds. Resume let eight objects complete; pausing again and cancelling
 ended the job as cancelled and published no module. The cache entry remained
 intact. Host tests separately checked cancellation during cache I/O.
+
+
+## Cold-build confirmation
+
+A second cold run on the same APK, with both caches empty, took 300.138 s
+versus 248.751 s for the first run. The module and five images matched.
+Both runs compiled 30 objects. Generation was nearly unchanged (65.814
+versus 66.995 s), while object compilation took 222.572 versus 169.894 s.
+Peak workers were two versus three; the battery started at 25.8 versus
+24.9 °C, under USB power and nominal Android thermal status.
+
+Nearly all the observed difference is in object compilation, not generator
+or link time. These two runs do not establish a worker-count effect: an
+earlier controlled-cap run reached only two workers in either arm, and
+one two-worker run compiled the same workload in 168.585 s. Keep the memory
+safeguards and default policy. Next, log opt-in numeric per-object elapsed
+times and slot, budget, and live-memory wait totals without source paths.
+Compare those over repeated cold runs before changing scheduling.
+
+
+## Opt-in cold-compiler measurements
+
+The profiling switch is disabled by default. Only the isolated debuggable
+`dev.vitanative.coldqa` package accepts the private `qa-cold-profile` marker
+containing exactly one byte, `1`. A host fixture can use
+`VITA_QA_COLD_PROFILE=1`. A worker cap is not required or enabled by the
+switch. Production scheduling, cache keys, memory checks and link flags
+are unchanged.
+
+Collect only `VN_COLD_TIMING`, `VN_COLD_OBJECT`, the existing
+`VN_COMPILE_TIMING` and the terminal build timing from the isolated app.
+The summary separates slot-cap, reservation-budget and live-memory waits,
+including when both memory checks block admission. It also records
+final-drain time, occupied slot-milliseconds, and unfilled
+slot-milliseconds while work is pending and not paused. These are estimates
+from the scheduler's polling intervals, not CPU time. Do not count a
+paused run in the cold timing comparison. Up to 128 object rows contain an
+anonymous dispatch number, a 64 KiB input-size bucket, estimated memory
+reservation and elapsed time observed by the polling loop. The new rows
+do not include source paths, title IDs or device identifiers. Raw build
+logs remain separate.
+
+On the approved QA device, alternate the marker off/on/on/off with the
+same APK, staged stock inputs, standard compile mode, both caches empty,
+matching charging/temperature conditions, and the default worker policy.
+Verify a real cold build (all objects compiled, no Ready shortcut) and
+identical module and image hashes in every successful run. Treat missing
+terminal timing or incomplete object rows as incomplete evidence. Separate
+time spent near capacity, time blocked by budget or available memory,
+and final drain with only a few objects still running. Keep controls
+unchanged until repeated measurements identify a consistent cause.
+
+Host checks: all 12 compiler fixtures passed on Linux; 11 passed on Windows
+with the host-C-compiler fixture skipped. Profiled and unprofiled synthetic
+outputs matched byte for byte. Android Java sources compiled against the
+installed SDK. The new trace has not been run on a tablet.
+
+
+### Tab S9 cold-compiler profiling results
+
+The isolated QA11 cold-profile app ran all four stock Muramasa builds in
+off/on/on/off order at default settings. Both caches were empty before
+each run; all runs compiled 30 objects, and the module plus five images
+matched the previous verified benchmark. USB power and nominal thermal
+status held at each start, with battery starts of 26.7–27.3 °C.
+
+| Run | Total | Object phase | Peak workers | Reservation-budget wait |
+| --- | ---: | ---: | ---: | ---: |
+| A1 (off) | 303.299 s | 225.359 s | 2 | Not measured |
+| B1 (on) | 256.443 s | 182.571 s | 3 | 167.003 s |
+| B2 (on) | 260.048 s | 183.039 s | 3 | 172.341 s |
+| A2 (off) | 275.135 s | 193.621 s | 3 | Not measured |
+
+Both profiled runs had 30 complete object records and no cap or live-memory
+waits. The estimated reservation budget, not the worker cap, blocked
+admission during roughly 167–172 seconds of scheduler polling while other
+jobs were running. That time is not a removable delay. Observed median
+object duration was 15.7–16.0 seconds and the longest took 20.6–22.7 seconds.
+The profiled runs were not slower here, but realized concurrency varied and
+two runs per arm cannot establish measurement overhead. These results do not
+show that the reservations are too high. Next, measure actual peak compiler
+memory against the per-object estimates while holding the reserve and
+scheduler policy fixed.
+
+
+## QA-only compiler resident-memory sample
+
+The separate debuggable cold-profile app can optionally read its private
+`qa-peak-memory` marker set to one ASCII byte, `1`, together with the
+existing cold profiler marker. The extra switch does not participate in
+admission, process control, scheduling, or memory-limit decisions. Tests
+should use the same fixtures and keep worker defaults and reserve unchanged.
+
+The sampler checks the active compiler processes and their own descendants
+at most twice a second. Root `VmHWM` is the largest kernel-reported
+high-water value observed while sampling that process. Tree RSS sums
+resident pages across the apparently readable process tree in one sample;
+shared pages can count more than once, and short-lived children or peaks
+may escape observation. The same applies to sums across compiler jobs.
+This is not exact physical memory or a safe basis on its own for lowering
+reservations. Android can restrict procfs access. Missing, denied,
+mismatched or truncated observations are marked incomplete, not interpreted
+as zero memory. See the [Linux /proc documentation](https://docs.kernel.org/filesystems/proc.html).
+
+Collect `VN_RSS_TIMING` and `VN_RSS_OBJECT` only alongside a successful
+cold timing row. They contain numeric samples, coverage and measured
+sampling time, not process IDs, source names or paths. Compare sampled
+per-job peaks with each reservation only after confirming coverage; inspect
+job totals and headroom across several repetitions before proposing
+a change.
+
+
+### Tab S9 memory sampling result
+
+The isolated USB-powered QA run completed cold in 248.869 seconds and
+recompiled all 30 objects. The module and all five images matched the
+previous build. The sampler took 342 snapshots and spent 139 ms reading
+them. It obtained positive root-process high-water readings for 28 jobs,
+but could not verify any complete process tree on this Android build. No
+whole-tree or aggregate peak is available; zeros in the log for those
+fields are missing data, not zero usage.
+
+The median observed root-process peak was about 318 MiB, about 71% of the
+corresponding estimates (median per-job ratio). The highest was about
+456 MiB against a 485 MiB estimate, or 94%, even before accounting for any
+unseen children or missed peaks. The scheduler's reservation check held
+additional jobs back during 156.9 seconds of polling while other jobs
+were running. That does not justify lowering the reserve or raising worker
+limits. A safer performance experiment is to test whether smaller
+generated compile units use less peak memory under the existing limits,
+then verify binary content and gameplay separately before changing defaults.
+
+
+## Host-only 16 versus 32 compilation units
+
+A disposable copy of the packaged generator doubled the stock Muramasa
+game split from 16 to 32, leaving the firmware-module split alone. The
+largest game source unit fell from 5008 to 2525 KiB and its estimated
+reservation from about 485 to 340 MiB. The ordered generated function
+bodies were byte-identical after removing each part's repeated include;
+all 24 other generated files also matched, including the five images.
+Generation took 32.48 versus 32.15 seconds on the Linux host.
+
+ARM64 Android-target modules were then built on the Windows host with
+local Zig 0.17.1 (not the Android package's Zig 0.15.2), the same headers,
+runtime and standard flags, object caching off, and an illustrative
+923 MiB reservation budget subject to the real host memory check. A/B/B/A
+compiles all reached three workers under the same guard logic.
+
+| Case | Compiled objects | Object phase | Budget-blocked polling | Final drain |
+| --- | ---: | ---: | ---: | ---: |
+| A1, 16 parts | 30 | 141.597 s | 138.067 s | 3.315 s |
+| B1, 32 parts | 46 | 137.352 s | 124.095 s | 12.965 s |
+| B2, 32 parts | 46 | 138.147 s | 124.792 s | 13.065 s |
+| A2, 16 parts | 30 | 139.774 s | 136.652 s | 2.912 s |
+
+The median object-phase gain was 2.936 seconds (2.1%). Most of the
+reduction in budget-blocked polling was offset by a longer final drain.
+The ABI, dynamic dependencies and set of 14,209 translated function
+symbols matched. Each split reproduced its own binary byte for byte, but
+binaries differed across splits and 214 function symbol sizes changed.
+This structural check does not verify runtime behavior. Leave the existing
+16-part split, scheduling and memory safeguards unchanged: the host gain
+is small and does not justify the added code-layout risk. No Android run
+or APK change was made.

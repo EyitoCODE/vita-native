@@ -124,6 +124,20 @@ public final class AndroidBuildService extends Service {
     }
     static int pendingCount() { return queue.size() + (running ? 1 : 0); }
 
+    /** Read-only display snapshot. Call on the main thread, like other queue operations. */
+    static String queueSummary() {
+        int waiting = queue.size();
+        String queued = waiting == 1 ? "1 build queued" : waiting + " builds queued";
+        if (running) {
+            String current = pausedAtCheckpoint ? "Build paused" : pauseRequested ? "Build pausing" : "1 build active";
+            return waiting == 0 ? current : current + " · " + queued;
+        }
+        if (waiting == 0) return "No builds queued";
+        AndroidBuildService service = instance;
+        String reason = service == null ? null : service.waitReason();
+        return reason == null ? queued : queued + reason.substring("Queued".length());
+    }
+
     // Queue mutations and service callbacks share Android's main thread.
     static void showQueue(android.app.Activity activity) {
         var ids = new java.util.ArrayList<>(queue.keySet());
@@ -533,6 +547,7 @@ public final class AndroidBuildService extends Service {
                 Files.deleteIfExists(licenseFile);
             }
             Path eboot = VitaExecutable.requireElf(this, app0);
+            String buildIdentity = BuildArchiveIdentity.current(app0, eboot, bin.resolve("libmain.so"), target.titleId);
             Path generation = work.resolve("generated");
             timing.mark(BuildTimings.Phase.GUEST_GENERATION, SystemClock.elapsedRealtime());
             update(Stage.ANALYZE, "Preparing the game profile and discovering functions", -1);
@@ -629,6 +644,7 @@ public final class AndroidBuildService extends Service {
             }
             // The loader needs both the compiled guest and its generated memory images.
             if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
+            Files.write(module.resolve(BuildArchiveIdentity.MARKER), (buildIdentity + "\n").getBytes(StandardCharsets.US_ASCII));
             Files.createDirectories(target.fs);
             if (upgrade) {
                 Path stamp = work.resolve("app0.id");
@@ -639,15 +655,17 @@ public final class AndroidBuildService extends Service {
                 ShaderCache.publish(this, target.titleId, shaders);
                 return;
             }
-            if (!imported) {
+            HostedBuild destination = target;
+            Path stagedData = app0;
+            HostedBuild.publishUnreadyModules(module, target.modules, work.resolve("previous-modules"),
+                    this::checkCancelled, () -> {
+                if (imported) return;
                 Path stamp = work.resolve("app0.id");
-                Files.write(stamp, (target.dataId() + "\n").getBytes(StandardCharsets.UTF_8));
-                GameDataStorage.installApp(this, target.titleId, app0);
-                Files.move(stamp, target.fs.resolve("app0.id"), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                Files.write(stamp, (destination.dataId() + "\n").getBytes(StandardCharsets.UTF_8));
+                GameDataStorage.installApp(this, destination.titleId, stagedData);
+                Files.move(stamp, destination.fs.resolve("app0.id"), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
-            if (Files.exists(target.modules)) HostedBuild.move(target.modules, work.resolve("previous-modules"));
-            HostedBuild.move(module, target.modules);
+            });
             new VitaNativeStorage(this).syncBuildLocked(target);
             ShaderCache.publish(this, target.titleId, shaders);
         } catch (Exception failure) {
@@ -725,7 +743,7 @@ public final class AndroidBuildService extends Service {
         if (layout == 2) Files.createFile(sources.resolve("train"));
         if (layout == 3) {
             Path profile = ShaderCache.profile(this, title);
-            if (Files.isRegularFile(profile) && Files.size(profile) == 524288)
+            if (ShaderCache.isTrainingProfile(profile))
                 Files.copy(profile, sources.resolve("layout.bin"));
             else android.util.Log.i("VitaBuild", "No training data available for layout");
         }
@@ -781,11 +799,14 @@ public final class AndroidBuildService extends Service {
         command.environment().put("ZIG_LOCAL_CACHE_DIR", work.resolve("zig-local").toString());
         command.environment().put("TMPDIR", work.toString());
         command.environment().remove("VITA_BUILD_PAUSE_FILE");
+        command.environment().remove("VITA_QA_COLD_PROFILE");
+        command.environment().remove("VITA_QA_PEAK_MEMORY");
         if (script.equals("compile_guest.py")) {
             command.environment().put("VITA_BUILD_PAUSE_FILE", work.resolve("user-paused").toString());
             command.environment().put("VITA_OBJECT_CACHE",
                     getCacheDir().toPath().resolve("guest-objects").toString());
             command.environment().remove("VITA_QA_WORKER_CAP");
+
             if ("dev.vitanative.perfqa".equals(getPackageName())
                     && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                 try (var cap = Files.newInputStream(getFilesDir().toPath().resolve("qa-worker-cap"))) {
@@ -795,6 +816,23 @@ public final class AndroidBuildService extends Service {
                     }
                 } catch (IOException ignored) {
                     // No in-app option; absent, unreadable or invalid fixture leaves production behavior intact.
+                }
+            }
+            if ("dev.vitanative.coldqa".equals(getPackageName())
+                    && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                try (var profile = Files.newInputStream(getFilesDir().toPath().resolve("qa-cold-profile"))) {
+                    if (profile.read() == '1' && profile.read() == -1)
+                        command.environment().put("VITA_QA_COLD_PROFILE", "1");
+                } catch (IOException ignored) {
+                    // Opt-in only, even in the isolated QA app.
+                }
+                if (command.environment().containsKey("VITA_QA_COLD_PROFILE")) {
+                    try (var peak = Files.newInputStream(getFilesDir().toPath().resolve("qa-peak-memory"))) {
+                        if (peak.read() == '1' && peak.read() == -1)
+                            command.environment().put("VITA_QA_PEAK_MEMORY", "1");
+                    } catch (IOException ignored) {
+                        // Optional second profiling switch; never used for scheduling.
+                    }
                 }
             }
         }
@@ -838,6 +876,26 @@ public final class AndroidBuildService extends Service {
                             + " peak=[0-9]+ min_free_mib=[0-9]+ known_free=[01] missing=[0-9]+"
                             + " budget_mib=[0-9]+ reserved_mib=[0-9]+ cap_wait_ms=[0-9]+"
                             + " budget_wait_ms=[0-9]+ live_wait_ms=[0-9]+ both_wait_ms=[0-9]+")) {
+                    android.util.Log.i("VitaBuildTiming", line);
+                    continue;
+                }
+                if (script.equals("compile_guest.py") && command.environment().containsKey("VITA_QA_COLD_PROFILE") && (
+                        line.matches("VN_COLD_TIMING v1 slots=[0-9]+ peak=[0-9]+ samples=[0-9]+ omitted=[0-9]+"
+                            + " min_free_mib=[0-9]+ known_free=[01] missing=[0-9]+ budget_mib=[0-9]+"
+                            + " reserved_mib=[0-9]+ occupied_slot_ms=[0-9]+ pending_empty_slot_ms=[0-9]+"
+                            + " cap_wait_ms=[0-9]+ budget_wait_ms=[0-9]+ live_wait_ms=[0-9]+ both_wait_ms=[0-9]+"
+                            + " drain_wait_ms=[0-9]+ paused_wait_ms=[0-9]+")
+                        || line.matches("VN_COLD_OBJECT v1 seq=[0-9]+ source_bucket_kib=[0-9]+"
+                            + " reserve_mib=[0-9]+ observed_ms=[0-9]+"))) {
+                    android.util.Log.i("VitaBuildTiming", line);
+                    continue;
+                }
+                if (script.equals("compile_guest.py") && command.environment().containsKey("VITA_QA_PEAK_MEMORY")
+                        && (line.matches("VN_RSS_TIMING v1 frames=[0-9]+ complete_frames=[0-9]+"
+                                + " probe_ms=[0-9]+ peak_complete_rss_kib=[0-9]+")
+                            || line.matches("VN_RSS_OBJECT v1 seq=[0-9]+ ticks=[0-9]+ root_ticks=[0-9]+"
+                                + " complete_ticks=[0-9]+ root_hwm_kib=[0-9]+ tree_peak_rss_kib=[0-9]+"
+                                + " descendants=[0-9]+"))) {
                     android.util.Log.i("VitaBuildTiming", line);
                     continue;
                 }

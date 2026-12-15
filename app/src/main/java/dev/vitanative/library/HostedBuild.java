@@ -196,6 +196,19 @@ public final class HostedBuild {
                 && IMAGES.stream().allMatch(name -> Files.isRegularFile(dir.resolve(name)));
     }
 
+    @FunctionalInterface
+    interface InstallData { void run() throws IOException; }
+
+    /** Under the title lock, after rejecting Ready builds and checking staged modules. */
+    static void publishUnreadyModules(Path staged, Path modules, Path previous, InstallData beforePublish, InstallData installData)
+            throws IOException {
+        beforePublish.run();
+        // Withdraw stale modules before a new data stamp could make them appear launchable.
+        if (Files.exists(modules, java.nio.file.LinkOption.NOFOLLOW_LINKS)) move(modules, previous);
+        installData.run();
+        move(staged, modules);
+    }
+
     static void move(Path from, Path to) throws IOException {
         Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
     }

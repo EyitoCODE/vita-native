@@ -35,6 +35,16 @@ public final class TrophyProgress {
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
+    static TrophyCatalog.View achievements(Context context, String title, String profile) throws IOException {
+        if (!HostedBuild.validTitle(title)) throw new IOException("Invalid trophy title.");
+        var fs = context.getFilesDir().toPath().resolve("games").resolve(title).resolve("fs");
+        var progress = fs.resolve(folder(profile));
+        var legacy = fs.resolve("trophy");
+        if ("default".equals(profile) && Files.notExists(progress, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && Files.isDirectory(legacy, java.nio.file.LinkOption.NOFOLLOW_LINKS)) progress = legacy;
+        return TrophyCatalog.read(fs.resolve("app0/sce_sys/trophy"), progress);
+    }
+
     // The game's big-endian TRP table points to a small XML definition file.
     // Only read that entry; icons and localized text can be much larger.
     private static int countDefinitions(File trp) {

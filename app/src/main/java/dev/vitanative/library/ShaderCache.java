@@ -26,6 +26,10 @@ public final class ShaderCache {
         return folder(context, title).resolve("functions.v1");
     }
 
+    static boolean isTrainingProfile(Path profile) throws IOException {
+        return Files.isRegularFile(profile) && Files.size(profile) == 524288;
+    }
+
     private static FileChannel channel(Path dir) throws IOException {
         Files.createDirectories(dir.getParent());
         return FileChannel.open(dir.resolveSibling(dir.getFileName() + ".lock"),

@@ -40,6 +40,14 @@ def write(nativ, title, destination):
                      'RECOMP_GAME_OPTIONS', 'RECOMP_GPU_SPRITE_NEAREST', 'RECOMP_FETCH_BBOX_MAX'):
             if name in options:
                 env.append((name, options[name]))
+        # New launch profiles can prove the exact non-regional edition passed the online version check.
+        # This marker is for UI visibility only; it does not enable online or alter the runtime's defaults.
+        online_versions = (game.c.get('ONLINE_VERSIONS') or '').split()
+        if (not (Path(game.W) / 'regional-profile').exists()
+                and 'online' in options.get('RECOMP_GAME_OPTIONS', '').split(',')
+                and not options.get('RECOMP_ONLINE_NEEDS') and 'RECOMP_ONLINE' not in options
+                and (not online_versions or game.VERSION in online_versions)):
+            env.append(('VITA_NATIVE_ONLINE_VERSION_CHECKED', '1'))
         # A timing hook and an explicit pack rate are both required. Never
         # offer rates flagged as accelerated or treat these as device results.
         if (not (Path(game.W) / 'regional-profile').exists() and

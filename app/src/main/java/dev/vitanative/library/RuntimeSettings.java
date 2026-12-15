@@ -3,8 +3,6 @@ package dev.vitanative.library;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
-import android.text.InputType;
-import android.widget.EditText;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
@@ -156,8 +154,7 @@ final class RuntimeSettings {
             String name = option.optString("key");
             if (!name.startsWith("pad_bind_")) continue;
             if (save) {
-                String value = effective(prefs,game,name);
-                edit.putString(prefix+name,value.isEmpty() ? option.optString("default") : value);
+                edit.putString(prefix + name, bindingValue(prefs, game, option));
             } else if (prefs.contains(prefix+name)) {
                 edit.putString(key(game,name),prefs.getString(prefix+name,""));
             }
@@ -168,7 +165,8 @@ final class RuntimeSettings {
 
     static String effective(SharedPreferences preferences, Game game, String name) {
         if ("frame_rate".equals(name)) return preferences.getString(key(game, name), "");
-        return preferences.getString(key(game, name), preferences.getString(key(null, name), ""));
+        String value = preferences.getString(key(game, name), preferences.getString(key(null, name), ""));
+        return "camera".equals(name) ? SettingsValues.androidCameraSource(value) : value;
     }
 
     static String label(SharedPreferences preferences, Game game, JSONObject option) {
@@ -178,6 +176,7 @@ final class RuntimeSettings {
         boolean frameRate = "frame_rate".equals(option.optString("key"));
         String label = value;
         JSONArray values = option.optJSONArray("values");
+        if (values == null) label = SettingsValues.label(option.optString("key"), value);
         JSONArray labels = option.optJSONArray("labels");
         if (values != null) {
             for (int i = 0; i < values.length(); i++) if (value.equals(values.optString(i))) label = labels.optString(i);
@@ -223,7 +222,9 @@ final class RuntimeSettings {
         String key = key(game, option.optString("key"));
         JSONArray values = option.optJSONArray("values");
         if (values == null) {
-            number(activity, preferences, game, option, redraw);
+            var slider = SettingsValues.AudioSlider.forKey(option.optString("key"));
+            if (slider != null) audioSlider(activity, preferences, game, option, slider, redraw);
+            else number(activity, preferences, game, option, redraw);
             return;
         }
         List<String> labels = new ArrayList<>();
@@ -234,6 +235,7 @@ final class RuntimeSettings {
                 + (isDefault(values.optString(i), option) ? " (default)" : ""));
         int offset = inherits ? 1 : 0;
         String current = preferences.getString(key, "");
+        if ("camera".equals(option.optString("key"))) current = SettingsValues.androidCameraSource(current);
         if (current.isEmpty()) current = option.optString("default");
         int checked = 0;
         for (int i = 0; i < values.length(); i++) if (current.equals(values.optString(i))) checked = i + offset;
@@ -247,38 +249,83 @@ final class RuntimeSettings {
                 }).setNegativeButton("Cancel", null).show();
     }
 
-    private static void number(Activity activity, SharedPreferences preferences, Game game, JSONObject option, Runnable redraw) {
-        String key = key(game, option.optString("key"));
-        EditText input = new EditText(activity);
-        input.setSingleLine(true);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                | android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        String value = effective(preferences, game, option.optString("key"));
-        input.setText(value.isEmpty() ? option.optString("default") : value);
-        input.selectAll();
-        double min = option.optDouble("min"), max = option.optDouble("max");
-        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(option.optString("label"))
-                .setMessage("Enter a value from " + min + " to " + max + ". "
-                        + option.optString("default") + " (default). Changes apply on the next game start.")
-                .setView(input).setNegativeButton("Cancel", null)
-                .setNeutralButton(game == null ? "Reset value" : "Use global", (d, which) -> {
+    private static void audioSlider(Activity activity, SharedPreferences preferences, Game game,
+            JSONObject option, SettingsValues.AudioSlider scale, Runnable redraw) {
+        String key = key(game, scale.key);
+        String current = effective(preferences, game, scale.key);
+        if (current.isEmpty()) current = option.optString("default");
+        int start = scale.position(current);
+        String title = option.optString("label");
+        boolean controller = !activity.getWindow().getDecorView().isInTouchMode();
+        int padding = Math.round(24 * activity.getResources().getDisplayMetrics().density);
+        var content = new android.widget.LinearLayout(activity);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        content.setPaddingRelative(padding, padding / 2, padding, padding / 2);
+        var value = new android.widget.TextView(activity);
+        value.setTextSize(18);
+        value.setText(SettingsValues.label(scale.key, current));
+        content.addView(value);
+        var slider = new android.widget.SeekBar(activity);
+        slider.setContentDescription(title);
+        slider.setStateDescription(value.getText());
+        slider.setMax(scale.max - scale.min);
+        slider.setKeyProgressIncrement(1);
+        slider.setProgress(start);
+        slider.setFocusable(true);
+        content.addView(slider, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
+                String shown = SettingsValues.label(scale.key, scale.valueAt(progress));
+                value.setText(shown);
+                bar.setStateDescription(shown);
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
+        });
+        if (scale == SettingsValues.AudioSlider.SYNC) {
+            var help = new android.widget.TextView(activity);
+            help.setText("Positive values add audio delay. Negative values reduce the existing delay.");
+            content.addView(help);
+        }
+        new AlertDialog.Builder(activity).setTitle(title).setView(content)
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton(game == null ? "Reset to default" : "Use global default", (dialog, index) -> {
                     preferences.edit().remove(key).apply();
                     redraw.run();
-                }).setPositiveButton("Save", null).create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            try {
-                double selected = Double.parseDouble(input.getText().toString().trim());
-                if (!Double.isFinite(selected) || selected < min || selected > max) throw new NumberFormatException();
-                if (option.optDouble("step") == 1 && selected != Math.rint(selected)) throw new NumberFormatException();
-                preferences.edit().putString(key, Double.toString(selected)).apply();
-                dialog.dismiss();
-                redraw.run();
-            } catch (NumberFormatException error) {
-                input.setError("Enter a valid value in the displayed range.");
-            }
-        });
+                })
+                .setPositiveButton("Save", (dialog, index) -> {
+                    // Opening and saving without moving must not round an old value or create a new override.
+                    if (slider.getProgress() != start)
+                        preferences.edit().putString(key, scale.valueAt(slider.getProgress())).apply();
+                    redraw.run();
+                }).show();
+        if (controller) slider.requestFocus();
+    }
+
+    private static void number(Activity activity, SharedPreferences preferences, Game game, JSONObject option, Runnable redraw) {
+        String name = option.optString("key");
+        String key = key(game, name);
+        String selected = preferences.getString(key, "");
+        String fallback = option.optString("default");
+        var choices = SettingsValues.numeric(name, option.optString("min"), option.optString("max"),
+                option.optString("step"), fallback, selected);
+        List<String> labels = new ArrayList<>();
+        labels.add(game == null ? "Reset to default" : "Use global default");
+        int checked = 0;
+        for (var choice : choices) {
+            labels.add(choice.label() + (choice.saved() ? " (saved value)"
+                    : isDefault(choice.value(), option) ? " (default)" : ""));
+            if (SettingsValues.sameNumber(choice.value(), selected)) checked = labels.size() - 1;
+        }
+        new AlertDialog.Builder(activity).setTitle(option.optString("label"))
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
+                    var edit = preferences.edit();
+                    if (index == 0) edit.remove(key);
+                    else edit.putString(key, choices.get(index - 1).value());
+                    edit.apply();
+                    dialog.dismiss();
+                    redraw.run();
+                }).setNegativeButton("Cancel", null).show();
     }
 
     // Send effective values in the launch intent. The separate game process validates them against its own schema.

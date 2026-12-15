@@ -5,6 +5,19 @@ import android.app.AlertDialog;
 
 final class SetupGuide {
     private static final String[] STEPS = {"Link your games", "Choose storage", "Prepare firmware", "Build a game", "Play and troubleshoot"};
+    static int stepCount() { return STEPS.length; }
+    static String stepTitle(int step) { return STEPS[step]; }
+
+    static void showSaves(Activity owner) {
+        new AlertDialog.Builder(owner).setTitle("Back up or transfer saves")
+                .setMessage("Quit the game, then go to Settings > Saves and choose the game. "
+                        + "Back up saves keeps a local copy and lets you export a ZIP. To move a save to another device, "
+                        + "copy the ZIP there and choose Import saves for the same game. "
+                        + "To copy a save from Vita3K, link its storage in Edit setup and use Import Vita3K save on the game's Saves page. "
+                        + "Restore and import replace the current save after making a backup.")
+                .setPositiveButton("Done", null).show();
+    }
+
     static void show(Activity owner, int step) {
         boolean packages = AndroidBuildService.supportsGameLicense(owner);
         String body = switch (step) {
@@ -18,7 +31,7 @@ final class SetupGuide {
                     : "Choose a game → Build. Select a decrypted folder or ZIP containing sce_sys and eboot.bin, then choose Build on this device.";
             default -> "Select Play when the build finishes. Use Android Back for quick settings. If a build fails, read the suggested fix and open the build log. Compare the exact title ID and version in Community compatibility before reporting a problem.";
         };
-        var dialog = new AlertDialog.Builder(owner).setTitle((step + 1) + " / " + STEPS.length + "   " + STEPS[step])
+        var dialog = new AlertDialog.Builder(owner).setTitle((step + 1) + " / " + stepCount() + "   " + stepTitle(step))
                 .setMessage(body).setNegativeButton("Close", null);
         if (step > 0) dialog.setNeutralButton("Previous", (d, i) -> show(owner, step - 1));
         if (step + 1 < STEPS.length) dialog.setPositiveButton("Next", (d, i) -> show(owner, step + 1));

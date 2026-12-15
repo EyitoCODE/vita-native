@@ -77,7 +77,7 @@ public final class LibraryActivity extends Activity {
     private static final int BACKGROUND = BrandColors.BACKGROUND;
     private static final String PROJECT = "https://github.com/EyitoCODE/vita-native";
     private static final String[] LAUNCH_CHOICES = {"Open immediately", "Confirm before opening"};
-    private static final String[] DISPLAY_CHOICES = {"Android default", "Prefer a secondary display"};
+    private static final String[] DISPLAY_CHOICES = {"Let Android choose", "Prefer an external display"};
     private static final String NATIVE_GRAPHICS = "dev.vitanative.graphics.v1";
     private static final String[] RENDER_SCALES = {"Default", "1× · 960 × 544",
             "2× · 1920 × 1088", "3× · 2880 × 1632", "4× · 3840 × 2176", "5× · 4800 × 2720", "6× · 5760 × 3264"};
@@ -120,6 +120,8 @@ public final class LibraryActivity extends Activity {
     private LibrarySettings librarySettings;
     private RuntimeSettings runtimeSettings;
     private AppUpdates appUpdates;
+    private TextView updateCheckStatus;
+    private Button reviewUpdateButton;
     private final java.util.Map<Game, HostedBuild> hostedBuilds = new java.util.HashMap<>();
     private List<LibraryFiles.Entry> libraryEntries = List.of(
             new LibraryFiles.Entry(Game.SUPPORTED.get(0), null));
@@ -130,8 +132,8 @@ public final class LibraryActivity extends Activity {
     private Game selected = Game.SUPPORTED.get(0);
     private Game editingGame;
     private boolean gameSettingsFromLibrary;
+    private boolean gameSavesFromDirectory;
     private boolean gameSettingsOverview;
-    private String driverScope;
     private String savePickerTitle;
     private String buildPickerTitle;
     private String savePickerBackup;
@@ -149,6 +151,11 @@ public final class LibraryActivity extends Activity {
     private Button buildPlay;
     private TextView availableSpace;
     private TextView connectedDisplay;
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { refreshConnectedDisplays(); }
+        @Override public void onDisplayRemoved(int id) { refreshConnectedDisplays(); }
+        @Override public void onDisplayChanged(int id) { refreshConnectedDisplays(); }
+    };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -160,7 +167,7 @@ public final class LibraryActivity extends Activity {
         }
         appUpdates = new AppUpdates(this, () -> {
             if (active == Tab.SETTINGS && section == Section.ABOUT && settingsPage == 3) refreshSettings(false);
-        });
+        }, this::refreshUpdateCheckStatus);
         profiles = new UserProfiles(this);
         preferences = profiles.settings();
         RuntimeSettings.migrate(preferences);
@@ -177,6 +184,20 @@ public final class LibraryActivity extends Activity {
             if (savedTab != null) active = Tab.valueOf(savedTab);
             section = Section.valueOf(state.getString("section", Section.LIBRARY.name()));
             settingsPage = state.getInt("settings_page");
+            if (section == Section.CONSOLE && !state.containsKey("console_page_without_online")) {
+                if (!state.containsKey("console_page_without_runtime")) settingsPage = Math.max(0, settingsPage - 1);
+                if (settingsPage == 2) settingsPage = 0; // Online moved into Game.
+                else if (settingsPage == 3) settingsPage = 2; // Reset moved left.
+            }
+            if (section == Section.SCREENS && !state.getBoolean("screens_page_without_android")) {
+                settingsPage = switch (settingsPage) {
+                    case 2 -> 1; // Picture.
+                    case 3 -> 2; // Reset.
+                    default -> 0; // Displays now contains the Android shortcut.
+                };
+            }
+            if (section == Section.APP && !state.getBoolean("app_page_without_android"))
+                settingsPage = settingsPage == 2 ? 1 : 0; // Keep Reset selected; Android moved to Startup.
             Game restored = Game.restore(state.getString("selected"), state.getString("selected_name"), state.getString("selected_version"));
             if (restored != null) selected = restored;
             editingGame = Game.restore(state.getString("editing_game"), state.getString("editing_name"), state.getString("editing_version"));
@@ -185,8 +206,8 @@ public final class LibraryActivity extends Activity {
                 settingsPage = 0;
             }
             gameSettingsFromLibrary = state.getBoolean("game_settings_from_library");
+            gameSavesFromDirectory = state.getBoolean("game_saves_from_directory");
             gameSettingsOverview = state.getBoolean("game_settings_overview");
-            driverScope = state.getString("driver_scope");
             graphicsTitle = state.getString("graphics_title");
             graphicsProfile = state.getString("graphics_profile");
             savePickerTitle = state.getString("save_picker_title");
@@ -247,6 +268,8 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        getSystemService(DisplayManager.class).registerDisplayListener(
+                displayListener, new android.os.Handler(getMainLooper()));
         SAVE_WORKER.execute(() -> {
             var roots = new java.io.File(getFilesDir(), "games").listFiles();
             if (roots == null) return;
@@ -285,6 +308,7 @@ public final class LibraryActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
         appUpdates.onPause();
         super.onPause();
     }
@@ -305,14 +329,17 @@ public final class LibraryActivity extends Activity {
         state.putInt("filter", filter);
         state.putString("section", section.name());
         state.putInt("settings_page", settingsPage);
+        if (section == Section.CONSOLE) state.putBoolean("console_page_without_online", true);
+        if (section == Section.SCREENS) state.putBoolean("screens_page_without_android", true);
+        if (section == Section.APP) state.putBoolean("app_page_without_android", true);
         if (editingGame != null) {
             state.putString("editing_game", editingGame.titleId());
             state.putString("editing_name", editingGame.name());
             state.putString("editing_version", editingGame.version());
         }
         state.putBoolean("game_settings_from_library", gameSettingsFromLibrary);
+        state.putBoolean("game_saves_from_directory", gameSavesFromDirectory);
         state.putBoolean("game_settings_overview", gameSettingsOverview);
-        if (driverScope != null) state.putString("driver_scope", driverScope);
         state.putString("graphics_title", graphicsTitle);
         state.putString("graphics_profile", graphicsProfile);
         state.putString("save_picker_title", savePickerTitle);
@@ -738,7 +765,7 @@ public final class LibraryActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if (setupStep == null && effectiveChoice(null, SHOULDER_NAV) == 0
+        if (setupStep == null && active == Tab.LIBRARY && effectiveChoice(null, SHOULDER_NAV) == 0
                 && (key == KeyEvent.KEYCODE_BUTTON_L1 || key == KeyEvent.KEYCODE_BUTTON_R1)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 adjacentFilter(key == KeyEvent.KEYCODE_BUTTON_R1);
@@ -754,7 +781,16 @@ public final class LibraryActivity extends Activity {
             if (setupStep == SetupStep.SOURCE) finishSetup();
             else openSetup(SetupStep.SOURCE);
         } else if (editingGame != null) {
-            if (gameSettingsOverview) closeGameSettings();
+            if (gameSavesFromDirectory && section == Section.SAVES) {
+                if (saving) return;
+                String titleId = editingGame.titleId();
+                boolean controller = !getWindow().getDecorView().isInTouchMode();
+                editingGame = null;
+                gameSavesFromDirectory = false;
+                refreshSettings(false);
+                View backTo = getWindow().getDecorView().findViewWithTag("save-directory." + titleId);
+                if (controller && backTo != null) backTo.requestFocusFromTouch();
+            } else if (gameSettingsOverview) closeGameSettings();
             else {
                 gameSettingsOverview = true;
                 refreshSettings(!getWindow().getDecorView().isInTouchMode());
@@ -1354,21 +1390,45 @@ public final class LibraryActivity extends Activity {
 
     private void buildSaveSettings(LinearLayout page, Game game) {
         if (game == null) {
-            heading(page, "Save locations", 22, TEXT).setAccessibilityHeading(true);
+            heading(page, "Manage saves", 22, TEXT).setAccessibilityHeading(true);
+            heading(page, "Choose a game to back up, restore, or import its saves.", 14, SUBTLE);
+            boolean any = false;
             for (LibraryFiles.Entry entry : libraryEntries) {
                 Game title = entry.game();
-                addSaveLocation(page, title, title.name() + " · " + title.titleId());
+                if (hostedSetup(title) == null || !installed(title)) continue;
+                any = true;
+                settingRow(page, title.name() + " (" + title.titleId() + ")", "Manage saves", () -> {
+                    boolean controller = !getWindow().getDecorView().isInTouchMode();
+                    editingGame = title;
+                    gameSettingsFromLibrary = false;
+                    gameSavesFromDirectory = true;
+                    openGameSection(Section.SAVES, controller);
+                }).setTag("save-directory." + title.titleId());
+            }
+            if (!any) heading(page, "No supported builds are ready to manage saves yet.", 14, SUBTLE);
+            boolean standaloneHeading = false;
+            for (LibraryFiles.Entry entry : libraryEntries) {
+                Game title = entry.game();
+                if (hostedSetup(title) != null || !installed(title)) continue;
+                if (!standaloneHeading) {
+                    standaloneHeading = true;
+                    heading(page, "Standalone games", 18, TEXT);
+                    heading(page, "These games manage their own save files.", 14, SUBTLE);
+                }
+                heading(page, title.name() + " (" + title.titleId() + ")", 16, TEXT);
+                addSaveLocation(page, title);
             }
             return;
         }
-        addSaveLocation(page, game, "Save location");
         if (hostedSetup(game) == null) {
             heading(page, installed(game) ? "The standalone game manages its own save files."
                     : "Install a supported build to use saves.", 14, SUBTLE);
+            addSaveLocation(page, game);
             return;
         }
         HostedSaves saves = hostedSaves(game);
         heading(page, "Quit the game before managing saves.", 14, SUBTLE);
+        heading(page, "Back up", 18, TEXT);
         var autoPrefs = getSharedPreferences("automatic-backups", MODE_PRIVATE);
         boolean auto = autoPrefs.getBoolean(game.titleId(), false);
         settingRow(page, "Automatic backups", auto ? "On · keep five local copies after returning to the library" : "Off", () -> {
@@ -1387,16 +1447,21 @@ public final class LibraryActivity extends Activity {
                             .setPositiveButton("Export ZIP", (dialog, which) -> openSavePicker(game, name))
                             .show();
                 }));
-        settingRow(page, getString(R.string.restore_saves), "Choose a local backup",
+        heading(page, "Restore", 18, TEXT);
+        settingRow(page, getString(R.string.restore_saves), "Replace the current save with a local backup",
                 () -> runSaveTask(saves::backups, names -> chooseSaveBackup(game, saves, names)));
-        settingRow(page, getString(R.string.import_saves), "Choose a compatible save ZIP from Android storage",
+        heading(page, "Import", 18, TEXT);
+        settingRow(page, getString(R.string.import_saves), "Replace the current save with a compatible ZIP",
                 () -> openSavePicker(game, null));
         LibraryFiles files = new LibraryFiles(this);
         LibraryFiles.Vita3kSource vita3k = files.vita3kSource();
         if (vita3k != null && vita3k.users() != null) {
-            settingRow(page, "Import " + vita3k.app() + " save", "Copy a save for this title from the linked folder",
+            settingRow(page, "Import " + vita3k.app() + " save", "Replace the current save with one from the linked folder",
                     () -> chooseVita3kSave(game, files, vita3k.app()));
         }
+        heading(page, "Storage details", 18, TEXT);
+        addSaveLocation(page, game);
+        heading(page, "Delete save data", 18, TEXT);
         settingRow(page, getString(R.string.delete_save_data), "Back up and remove the current save",
                 () -> confirmSaveChange("Delete save data?", game, "Delete", () -> runSaveTask(() -> {
                     saves.delete();
@@ -1501,19 +1566,13 @@ public final class LibraryActivity extends Activity {
         saveResult(message);
     }
 
-    private void addSaveLocation(LinearLayout page, Game game, String label) {
+    private void addSaveLocation(LinearLayout page, Game game) {
         String path = saveLocation(game);
-        if (path == null) {
-            heading(page, label, 16, TEXT);
-            heading(page, "Save location unavailable", 14, SUBTLE);
-            return;
-        }
-        settingRow(page, label, path, () -> {
+        if (path == null) return;
+        settingRow(page, "Copy save path", hostedSetup(game) != null
+                ? "Vita Native private storage" : "Standalone app storage", () -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Save location", path));
-        });
-        heading(page, hostedSetup(game) != null
-                ? "Vita Native private storage · Select path to copy"
-                : "Standalone app storage · Select path to copy", 13, SUBTLE);
+        }).setContentDescription("Copy save path for " + game.name());
     }
 
     private void chooseSaveBackup(Game game, HostedSaves saves, List<String> names) {
@@ -1534,8 +1593,9 @@ public final class LibraryActivity extends Activity {
     }
 
     private void confirmSaveChange(String title, Game game, String action, Runnable change) {
+        String effect = "Delete".equals(action) ? "This removes the current save." : "This replaces the current save.";
         new AlertDialog.Builder(this).setTitle(title)
-                .setMessage(game.name() + "\n\nVita Native backs up any current save before making this change.")
+                .setMessage(game.name() + "\n\n" + effect + " Vita Native backs up any current save first.")
                 .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton(action, (dialog, which) -> change.run()).show();
     }
@@ -1752,20 +1812,21 @@ public final class LibraryActivity extends Activity {
             return;
         }
         String[] sections = switch (section) {
-            case CONSOLE -> new String[]{"Runtime", "Game", "Audio", "Online"};
+            case CONSOLE -> new String[]{"Game", "Audio"};
             case GRAPHICS -> new String[]{"Image", "Performance", "Driver", "Advanced"};
             case CONTROLS -> new String[]{"Navigation", "Game controls", "Touch", "Sticks", "Motion", "Button mapping", "Keyboard", "Mouse"};
-            case SCREENS -> new String[]{"Displays", "Android", "Picture"};
+            case SCREENS -> new String[]{"Displays", "Picture"};
             case USERS -> new String[]{"Profiles", "Vita3K"};
-            case APP -> new String[]{"Startup", "Android"};
+            case APP -> new String[]{"Startup"};
             case HELP -> new String[]{"Guides", "Support", "Language"};
             case DEVELOPER -> new String[]{"Diagnostics", "Runtime"};
-            case ABOUT -> new String[]{"Overview", "Credits", "Future updates", getString(R.string.updates)};
+            case ABOUT -> new String[]{"Overview", "Credits", "Roadmap", getString(R.string.updates)};
             default -> throw new IllegalStateException();
         };
         String[] groups = java.util.Arrays.copyOf(sections, sections.length + 1);
         groups[sections.length] = "Reset";
-        if (settingsPage < sections.length && !showSettingsTab(game, groups[settingsPage])) {
+        if (settingsPage < 0 || settingsPage >= groups.length
+                || !showSettingsTab(game, groups[settingsPage])) {
             settingsPage = section == Section.CONTROLS ? 1 : 0;
         }
         HorizontalScrollView groupRail = new HorizontalScrollView(this);
@@ -1800,8 +1861,12 @@ public final class LibraryActivity extends Activity {
         page.addView(panel, position);
         if (settingsPage == sections.length) buildResetSettings(panel, game);
         else {
-            buildGroupedSettings(panel, game);
-            buildRuntimeOptions(panel, game, groups[settingsPage]);
+            if (section == Section.CONTROLS && "Touch".equals(groups[settingsPage]))
+                buildTouchSettings(panel, game);
+            else {
+                buildGroupedSettings(panel, game, groups[settingsPage]);
+                buildRuntimeOptions(panel, game, groups[settingsPage]);
+            }
         }
     }
 
@@ -1809,28 +1874,116 @@ public final class LibraryActivity extends Activity {
         if (game == null) return true;
         return switch (group) {
             case "Navigation" -> false;
-            case "Online", "Advanced" -> !runtimeOptions(game, group).isEmpty();
+            case "Advanced" -> (section == Section.GRAPHICS && hostedSetup(game) != null)
+                    || !runtimeOptions(game, group).isEmpty();
             default -> true;
         };
     }
 
     private List<org.json.JSONObject> runtimeOptions(Game game, String group) {
-        return runtimeSettings.group(section.name(), group).stream()
-                .filter(option -> "frame_rate".equals(option.optString("key")) ? game != null && installed(game)
-                        : game == null || option.optString("requires").isEmpty()
+        var options = runtimeSettings.group(section.name(), group);
+        if (section == Section.CONSOLE && "Game".equals(group)) {
+            // Profile defaults are only for settings shared by compatible games.
+            // A game-specific option needs both a receiver and the matching title capability.
+            Intent launch = game == null ? null : buildIntent(game);
+            boolean compatible = game == null || acceptsGameSettings(launch);
+            if (!compatible) return java.util.List.of();
+            return options.stream().filter(option -> {
+                String name = option.optString("key");
+                String required = option.optString("requires");
+                if ("frame_rate".equals(name)) return game != null && hostedSetup(game) != null && installed(game);
+                if ("online".equals(name)) return game != null && supportsOnlinePlay(game);
+                return required.isEmpty() || game != null && supportsGameOption(game, launch, required);
+            }).collect(java.util.stream.Collectors.toList());
+        }
+        if (section == Section.GRAPHICS && "Advanced".equals(group)) {
+            Intent launch = game == null ? null : buildIntent(game);
+            if (game != null && !acceptsGameSettings(launch)) return java.util.List.of();
+            boolean ambient = game != null && supportsAmbientOcclusion(game, launch);
+            String strengthMode = ambient ? RuntimeSettings.effective(preferences, game, "ssao") : "";
+            return options.stream().filter(option -> switch (option.optString("key")) {
+                case "ssao" -> ambient;
+                case "ssao_strength" -> GraphicsImageOptions.showAmbientStrength(ambient, strengthMode);
+                default -> true;
+            }).collect(java.util.stream.Collectors.toList());
+        }
+        if (section == Section.SCREENS && "Picture".equals(group)) return options;
+        return options.stream()
+                .filter(option -> game == null || option.optString("requires").isEmpty()
                         || supportsRuntimeOption(game, option.optString("requires")))
                 .collect(java.util.stream.Collectors.toList());
+    }
+
+    private boolean acceptsGameSettings(Intent launch) {
+        return acceptsGameSettingsMetadata(runtimeMetadata(launch));
+    }
+
+    private static boolean acceptsGameSettingsMetadata(Bundle meta) {
+        if (meta == null || !meta.getBoolean(NATIVE_GRAPHICS)) return false;
+        return meta.getBoolean("dev.vitanative.settings.v3") || hasRuntimeCapability(meta, "settings");
+    }
+
+    private boolean supportsGameOption(Game game, Intent launch, String option) {
+        Bundle meta = runtimeMetadata(launch);
+        if (!hasRuntimeCapability(meta, option)) return false;
+        if (!launch.hasExtra("experimental_title")) return true;
+        // The shared hosted activity's metadata is for the bundled game. An experimental
+        // build must also declare the option in its own launch profile.
+        try (var input = java.nio.file.Files.newInputStream(hostedBuildFor(game).modules.resolve("launch.txt"))) {
+            byte[] bytes = StreamReads.read(input, 32769);
+            if (bytes.length > 32768) return false;
+            for (String line : new String(bytes, java.nio.charset.StandardCharsets.UTF_8).split("\\R")) {
+                String prefix = "env RECOMP_GAME_OPTIONS=";
+                if (line.startsWith(prefix))
+                    return java.util.Arrays.asList(line.substring(prefix.length()).split(",")).contains(option);
+            }
+        } catch (java.io.IOException | SecurityException unavailable) { return false; }
+        return false;
+    }
+
+    private boolean supportsOnlinePlay(Game game) {
+        Intent launch = hostedSetup(game);
+        if (launch == null || !installed(game) || !hasRuntimeCapability(runtimeMetadata(launch), "online")) return false;
+        boolean experimental = launch.hasExtra("experimental_title");
+        try (var input = experimental
+                ? java.nio.file.Files.newInputStream(hostedBuildFor(game).modules.resolve("launch.txt"))
+                : getAssets().open("nativ/launch.txt")) {
+            byte[] bytes = StreamReads.read(input, 32769);
+            return bytes.length <= 32768 && OnlineLaunch.available(
+                    new String(bytes, java.nio.charset.StandardCharsets.UTF_8), experimental);
+        } catch (java.io.IOException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     private void buildRuntimeOptions(LinearLayout page, Game game, String group) {
         List<org.json.JSONObject> options = runtimeOptions(game, group);
         if (options.isEmpty()) return;
+        if (section == Section.HELP && "Language".equals(group)) {
+            buildLanguageSettings(page, game, options);
+            return;
+        }
+        if (section == Section.SCREENS && "Picture".equals(group)) {
+            buildPictureSettings(page, game, options);
+            return;
+        }
+        if (section == Section.CONTROLS && ("Keyboard".equals(group) || "Mouse".equals(group))) {
+            heading(page, "Applies on next launch", 15, SUBTLE);
+            if ("Keyboard".equals(group)) buildKeyboardSettings(page, game, options);
+            else buildMouseSettings(page, game, options);
+            return;
+        }
+        if (section == Section.CONTROLS && "Motion".equals(group)) {
+            buildMotionSettings(page, game, options);
+            return;
+        }
         if (section == Section.CONTROLS && "Button mapping".equals(group)) {
-            settingRow(page, "Map by pressing a button", game == null ? "Profile defaults" : game.name(),
-                    () -> runtimeSettings.capture(this, preferences, game, () -> refreshSettings(false)));
-            heading(page, "Bind R2 for the rear touch cursor and L2 for the front. Adjust stick dead zones under Sticks.", 14, SUBTLE);
+            buildButtonMapping(page, game, options);
+            return;
         }
         if (section == Section.CONTROLS && "Sticks".equals(group)) {
+            heading(page, "Applies on next launch", 15, SUBTLE);
+            heading(page, "If a stick moves in-game while you are not touching it, raise its dead zone a little.", 14, SUBTLE);
             settingRow(page, "Set both dead zones", "Apply to the left and right sticks", () ->
                     new AlertDialog.Builder(this).setTitle("Stick dead zones")
                             .setItems(new String[]{"0%", "5%", "10%", "15%", "20%", "25%", "30%"}, (d, i) -> {
@@ -1839,31 +1992,272 @@ public final class LibraryActivity extends Activity {
                                         .putString(key(game, "runtime.stick_r_dead"), value).apply();
                                 refreshSettings(false);
                             }).show());
+            for (String side : new String[]{"l", "r"}) {
+                heading(page, side.equals("l") ? "Left stick" : "Right stick", 18, TEXT);
+                for (var option : options)
+                    if (option.optString("key").startsWith("stick_" + side + "_"))
+                        runtimeOptionRow(page, game, option);
+            }
+            return;
         }
         if (section != Section.GRAPHICS) heading(page, "Applies on next launch", 15, SUBTLE);
+        if (section == Section.CONTROLS && "Game controls".equals(group)) {
+            heading(page, "Automatic follows your most recent input. Changing the default Vita L/R buttons keeps your custom bindings.", 14, SUBTLE);
+        }
         for (org.json.JSONObject definition : options) {
             org.json.JSONObject option = definition.optString("key").equals("frame_rate")
                     ? RuntimeSettings.frameRates(definition, supportedFrameRates(game)::contains)
                     : definition;
-            String label = option.optString("label");
-            String current = RuntimeSettings.label(preferences, game, option);
-            String tag = "runtime." + option.optString("key");
-            settingRow(page, label, current, () -> {
-                boolean controller = !getWindow().getDecorView().isInTouchMode();
-                RuntimeSettings.edit(this, preferences, game, option, () -> {
-                    showPage(false);
-                    View target = getWindow().getDecorView().findViewWithTag(tag);
-                    if (controller && target != null) target.requestFocusFromTouch();
-                });
-            }).setTag(tag);
+            if ("frame_rate".equals(option.optString("key")) && option.optJSONArray("values").length() == 1) {
+                heading(page, "Frame rate: this build uses the game's original timing.", 15, SUBTLE);
+                continue;
+            }
+            boolean audio = section == Section.CONSOLE && "Audio".equals(group);
+            String optionKey = option.optString("key");
+            if (audio && "audio_sync_trim_ms".equals(optionKey)) heading(page, "Troubleshooting", 18, TEXT);
+            if (section == Section.GRAPHICS && "Advanced".equals(group) && "perf_log".equals(optionKey))
+                heading(page, "Diagnostics", 19, TEXT);
+            runtimeOptionRow(page, game, option);
+            if ("online".equals(optionKey))
+                heading(page, "Allows supported online features on next launch. It does not restore the original game servers.", 15, SUBTLE);
+            if ("full_res_world".equals(optionKey))
+                heading(page, "Only affects games configured for higher-resolution effects. It can cost performance.", 15, SUBTLE);
+            if (audio && "audio_buffers".equals(optionKey))
+                heading(page, "Try more buffering for crackling or dropouts. It can add delay.", 15, SUBTLE);
         }
     }
 
+    private void runtimeOptionRow(LinearLayout page, Game game, org.json.JSONObject option) {
+        String label = option.optString("label");
+        String current = RuntimeSettings.label(preferences, game, option);
+        String tag = "runtime." + option.optString("key");
+        settingRow(page, label, current, () -> {
+            boolean controller = !getWindow().getDecorView().isInTouchMode();
+            RuntimeSettings.edit(this, preferences, game, option, () -> {
+                showPage(false);
+                View target = getWindow().getDecorView().findViewWithTag(tag);
+                if (controller && target != null) target.requestFocusFromTouch();
+            });
+        }).setTag(tag);
+    }
+
+    private void buildLanguageSettings(LinearLayout page, Game game, List<org.json.JSONObject> options) {
+        heading(page, "App interface", 18, TEXT).setAccessibilityHeading(true);
+        if (Build.VERSION.SDK_INT >= 33) {
+            Intent appLanguage = new Intent(Settings.ACTION_APP_LOCALE_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            if (appLanguage.resolveActivity(getPackageManager()) != null) {
+                settingRow(page, "App interface language", "Open Android's language settings for Vita Native",
+                        () -> openSystem(appLanguage));
+            } else heading(page, "Android's per-app language screen is unavailable on this device.", 14, SUBTLE);
+        } else heading(page, "On this Android version, the app follows Android's language.", 14, SUBTLE);
+        heading(page, "Some launcher text may still appear in English.", 14, SUBTLE);
+
+        heading(page, "In-game menu", 18, TEXT).setAccessibilityHeading(true);
+        for (var option : options) runtimeOptionRow(page, game, option);
+        heading(page, "Applies to Quick Settings when you next launch a game. This does not change the game's own language.", 14, SUBTLE);
+
+        heading(page, "Game language", 18, TEXT).setAccessibilityHeading(true);
+        heading(page, "For game text or audio, go to Console > Game > Game language. Available languages depend on the game and version.", 14, SUBTLE);
+    }
+
+    private static String keyboardBindingGroup(String key) {
+        if (key.startsWith("bind_move_")) return "Movement";
+        if (key.startsWith("bind_look_")) return "Camera";
+        return switch (key) {
+            case "bind_up", "bind_down", "bind_left", "bind_right" -> "D-pad";
+            default -> "Vita buttons";
+        };
+    }
+
+    private void buildKeyboardSettings(LinearLayout page, Game game, List<org.json.JSONObject> options) {
+        for (String group : new String[]{"Movement", "Camera", "D-pad", "Vita buttons"}) {
+            heading(page, group, 18, TEXT);
+            for (var option : options)
+                if (group.equals(keyboardBindingGroup(option.optString("key")))) runtimeOptionRow(page, game, option);
+        }
+    }
+
+    private void buildMouseSettings(LinearLayout page, Game game, List<org.json.JSONObject> options) {
+        boolean showTuning = SettingsValues.mouseLookTuningVisible(
+                RuntimeSettings.effective(preferences, game, "mouse_look"));
+        for (var option : options) {
+            String key = option.optString("key");
+            if (!"mouse_look".equals(key) && !showTuning) continue;
+            runtimeOptionRow(page, game, option);
+            if ("raw_look".equals(key))
+                heading(page, "Games without direct aim use right-stick input instead.", 14, SUBTLE);
+        }
+    }
+
+    private static String bindingGroup(String key) {
+        return switch (key) {
+            case "pad_bind_cross", "pad_bind_circle", "pad_bind_square", "pad_bind_triangle" -> "Face buttons";
+            case "pad_bind_up", "pad_bind_down", "pad_bind_left", "pad_bind_right" -> "D-pad";
+            case "pad_bind_l", "pad_bind_r", "pad_bind_l2", "pad_bind_r2" -> "Shoulders and touch cursors";
+            default -> "Stick clicks and system buttons";
+        };
+    }
+
+    private void buildButtonMapping(LinearLayout page, Game game, List<org.json.JSONObject> options) {
+        settingRow(page, "Map by pressing a button", game == null ? "Profile defaults" : game.name(),
+                () -> runtimeSettings.capture(this, preferences, game, () -> refreshSettings(false)));
+        heading(page, "Bindings apply on next launch.", 15, SUBTLE);
+        heading(page, "Presets", 18, TEXT);
+        heading(page, "Save a layout in this profile to reuse it across games.", 14, SUBTLE);
+        for (int slot = 1; slot <= 3; slot++) {
+            final int preset = slot;
+            boolean used = preferences.getBoolean("mapping." + preset + ".used", false);
+            settingRow(page, "Preset " + preset, used ? "Saved layout" : "Empty",
+                    () -> openControllerPreset(game, preset, used));
+        }
+
+        heading(page, "Manual bindings", 20, TEXT);
+        for (String group : new String[]{"Face buttons", "D-pad", "Shoulders and touch cursors",
+                "Stick clicks and system buttons"}) {
+            heading(page, group, 18, TEXT);
+            if ("Shoulders and touch cursors".equals(group)) {
+                heading(page, "Use the buttons shown beside Front touch cursor and Rear touch cursor. "
+                        + "Tap a binding to pick a different button.", 14, SUBTLE);
+            }
+            for (var option : options)
+                if (group.equals(bindingGroup(option.optString("key")))) runtimeOptionRow(page, game, option);
+        }
+    }
+
+    private void openControllerPreset(Game game, int preset, boolean used) {
+        String label = "Preset " + preset;
+        String scope = game == null ? "this profile's default button bindings" : "the button bindings for " + game.name();
+        var picker = new AlertDialog.Builder(this).setTitle(label)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (!used) {
+            picker.setMessage("Save the current button bindings to this empty preset?")
+                    .setPositiveButton("Save", (d, n) -> saveControllerPreset(game, preset, true));
+        } else {
+            picker.setMessage("Apply this saved layout, or overwrite it with your current bindings.")
+                    .setNeutralButton("Overwrite", (d, n) -> new AlertDialog.Builder(this)
+                            .setTitle("Overwrite " + label + "?")
+                            .setMessage("This replaces the saved preset with the current bindings. It does not change active bindings.")
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton("Overwrite", (confirm, button) -> saveControllerPreset(game, preset, true))
+                            .show())
+                    .setPositiveButton("Apply", (d, n) -> new AlertDialog.Builder(this)
+                            .setTitle("Apply " + label + "?")
+                            .setMessage("This replaces " + scope + ". The saved preset stays unchanged.")
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton("Apply", (confirm, button) -> saveControllerPreset(game, preset, false))
+                            .show());
+        }
+        picker.show();
+    }
+
+    private void saveControllerPreset(Game game, int preset, boolean save) {
+        runtimeSettings.controllerSlot(preferences, game, preset, save);
+        refreshSettings(false);
+    }
+
+    private void buildMotionSettings(LinearLayout page, Game game, List<org.json.JSONObject> options) {
+        heading(page, "Applies on next launch", 15, SUBTLE);
+        heading(page, "Controller motion", 18, TEXT);
+        boolean gyroOn = SettingsValues.gyroTuningVisible(RuntimeSettings.effective(preferences, game, "gyro"));
+        for (var option : options) {
+            switch (option.optString("key")) {
+                case "gyro" -> runtimeOptionRow(page, game, option);
+                case "gyro_pose", "gyro_sens" -> {
+                    if (gyroOn) runtimeOptionRow(page, game, option);
+                }
+            }
+        }
+        if (gyroOn) {
+            settingChoice(page, "Calibrate gyro at launch", "gyro_calibrate", GRAPHICS_TOGGLE, game);
+            heading(page, "If calibration is on, hold the controller still when motion input starts. Hold it still again after reconnecting.", 14, SUBTLE);
+        }
+        heading(page, "Vita camera", 18, TEXT);
+        for (var option : options)
+            if ("camera".equals(option.optString("key"))) runtimeOptionRow(page, game, option);
+        heading(page, "Both sources are simulated. This app does not use the Android camera.", 14, SUBTLE);
+    }
+
+    private void buildTouchSettings(LinearLayout page, Game game) {
+        var options = runtimeOptions(game, "Touch");
+        heading(page, "Applies on next launch", 15, SUBTLE);
+        heading(page, "On-screen buttons", 18, TEXT);
+        settingChoice(page, "Show on-screen buttons", "touch_controls",
+                new String[]{"Default", "Automatic", "Always show", "Hide"}, game);
+        if (SettingsValues.touchButtonSizeVisible(effectiveChoice(game, "touch_controls"))) {
+            for (var option : options)
+                if ("osb_size".equals(option.optString("key"))) runtimeOptionRow(page, game, option);
+        }
+
+        heading(page, "Controller touch cursor", 18, TEXT);
+        heading(page, "Base speed applies to both Vita touch panels. The rear multiplier adjusts only the rear panel.", 14, SUBTLE);
+        for (var option : options)
+            if ("touch_cursor_speed".equals(option.optString("key"))) runtimeOptionRow(page, game, option);
+        settingChoice(page, "Rear speed multiplier", "rear_speed",
+                new String[]{"Default", "1×", "0.5×", "1.5×", "2×"}, game);
+        settingChoice(page, "Rear cursor axes", "rear_axis",
+                new String[]{"Default", "Standard", "Invert X", "Invert Y", "Invert both"}, game);
+        heading(page, "Swipe in from the left edge, press Back, or press the controller Guide button to open the game sidebar.", 15, SUBTLE);
+    }
+
+    private void buildPictureSettings(LinearLayout page, Game game, List<org.json.JSONObject> options) {
+        heading(page, "Applies on next launch", 15, SUBTLE);
+        Intent launch = game == null ? null : buildIntent(game);
+        Intent hosted = game == null ? null : hostedSetup(game);
+        GraphicsImageOptions capabilities = hostedImageOptions(game, hosted);
+        boolean customSupported = capabilities.aspect();
+        boolean compatible = customSupported || (hosted == null && acceptsGameSettings(launch)
+                && hasRuntimeCapability(runtimeMetadata(launch), "aspect"));
+        int ratioW = customSupported ? effectiveChoice(game, "ratio_w") : 0;
+        int ratioH = customSupported ? effectiveChoice(game, "ratio_h") : 0;
+        boolean custom = GraphicsImageOptions.customAspectActive(ratioW, ratioH);
+        String preset = RuntimeSettings.effective(preferences, game, "aspect_ratio");
+        double displayRatio = 0;
+        if (compatible && !custom && "window".equals(preset)) {
+            Display output = gameLaunchDisplay(game, launch);
+            if (output != null) {
+                Display.Mode mode = output.getMode();
+                int w = mode.getPhysicalWidth(), h = mode.getPhysicalHeight();
+                if (h > 0 && w > 0) displayRatio = (double) Math.max(w, h) / Math.min(w, h);
+            }
+        }
+        boolean showHud = GraphicsImageOptions.showWidescreenHud(compatible, ratioW, ratioH, preset, displayRatio);
+        for (var option : options) {
+            switch (option.optString("key")) {
+                case "aspect" -> {
+                    runtimeOptionRow(page, game, option);
+                    heading(page, "Fit keeps proportions and may leave bars. Fill crops to cover the screen. Stretch covers the screen but can distort the image.", 14, SUBTLE);
+                }
+                case "aspect_ratio" -> {
+                    if (game != null && !compatible) break;
+                    if (custom) {
+                        heading(page, "Using custom aspect ratio " + ratioW + ":" + ratioH
+                                + ". Set it to Automatic in Graphics > Image to use the widescreen preset.", 14, SUBTLE);
+                    } else {
+                        runtimeOptionRow(page, game, option);
+                        heading(page, game == null
+                                ? "For compatible games. A game's custom aspect ratio in Graphics > Image overrides this preset."
+                                : "A custom aspect ratio in Graphics > Image overrides this preset.", 14, SUBTLE);
+                    }
+                }
+                case "hud_layout" -> {
+                    if (showHud) runtimeOptionRow(page, game, option);
+                }
+            }
+        }
+        if (game == null)
+            heading(page, "HUD layout is available in game settings when a compatible game is set to a wider view.", 14, SUBTLE);
+    }
+
     private java.util.Set<String> supportedFrameRates(Game game) {
+        Display output = gameLaunchDisplay(game, buildIntent(game));
+        return GameFrameRates.supported(this, hostedSetup(game) == null ? null : hostedBuildFor(game), output);
+    }
+
+    private Display gameLaunchDisplay(Game game, Intent launch) {
         Display output = getDisplay();
         if (effectiveChoice(game, "game_display") == 1) {
             ActivityManager manager = getSystemService(ActivityManager.class);
-            Intent launch = buildIntent(game);
             for (Display display : secondaryDisplays()) {
                 if (launch != null && manager.isActivityStartAllowedOnDisplay(this, display.getDisplayId(), launch)) {
                     output = display;
@@ -1871,7 +2265,7 @@ public final class LibraryActivity extends Activity {
                 }
             }
         }
-        return GameFrameRates.supported(this, hostedSetup(game) == null ? null : hostedBuildFor(game), output);
+        return output;
     }
 
     private List<String> sectionPreferenceKeys() {
@@ -1943,153 +2337,130 @@ public final class LibraryActivity extends Activity {
     }
 
     private boolean supportsRuntimeOption(Game game, String option) {
-        Intent intent = buildIntent(game);
-        if (intent == null || intent.getComponent() == null) return false;
-        try {
-            Bundle meta = getPackageManager().getActivityInfo(intent.getComponent(), PackageManager.GET_META_DATA).metaData;
-            String capabilities = meta == null ? "" : meta.getString("dev.vitanative.features", "");
-            return java.util.Arrays.asList(capabilities.split(",")).contains(option);
-        } catch (PackageManager.NameNotFoundException error) { return false; }
+        return hasRuntimeCapability(runtimeMetadata(buildIntent(game)), option);
     }
 
-    private void buildGroupedSettings(LinearLayout page, Game game) {
+    private static boolean hasRuntimeCapability(Bundle meta, String option) {
+        return meta != null && java.util.Arrays.asList(
+                meta.getString("dev.vitanative.features", "").split(",")).contains(option);
+    }
+
+    private Bundle runtimeMetadata(Intent intent) {
+        if (intent == null || intent.getComponent() == null) return null;
+        try {
+            return getPackageManager().getActivityInfo(intent.getComponent(), PackageManager.GET_META_DATA).metaData;
+        } catch (PackageManager.NameNotFoundException error) { return null; }
+    }
+
+    private void buildGroupedSettings(LinearLayout page, Game game, String group) {
         Game target = game == null ? selected : game;
         switch (section) {
             case LIBRARY -> buildLibrarySettings(page);
             case CONSOLE -> {
                 if (settingsPage == 0) {
-                    heading(page, "Native Vita runtime", 23, TEXT);
-                    settingChoice(page, "Launch behavior", "launch", LAUNCH_CHOICES, game);
-                    heading(page, "Graphics defaults are applied by Vita Native when a compatible game starts.", 15, SUBTLE);
-                    heading(page, "Game, audio, display and control options are configured here and applied when a game starts.", 15, SUBTLE);
-                } else if (settingsPage == 1) {
-                    heading(page, target.name(), 23, TEXT);
-                    heading(page, target.titleId() + " · " + gameStatus(target), 15, SUBTLE);
-                    if (installed(target)) action(page, "Installed game details", false, () -> openSystem(
-                            new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + buildPackage(target)))));
+                    settingChoice(page, "When you press Play", "launch", LAUNCH_CHOICES, game);
+                    if (game == null) {
+                        heading(page, "Defaults for compatible games. Available languages depend on the game.", 15, SUBTLE);
+                    } else {
+                        heading(page, target.name(), 23, TEXT);
+                        heading(page, target.titleId() + " · " + gameStatus(target), 15, SUBTLE);
+                        Intent launch = buildIntent(target);
+                        if (!acceptsGameSettings(launch))
+                            heading(page, "No in-game settings are available for this build.", 15, SUBTLE);
+                        if (installed(target) && hostedSetup(target) == null)
+                            action(page, "Android app info", false, () -> openSystem(
+                                    new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + buildPackage(target)))));
+                    }
                 }
             }
             case GRAPHICS -> buildGraphicsSettings(page, game);
             case CONTROLS -> {
-                if (settingsPage == 0) {
-                    for (int i=1; i<=3; i++) {
-                        final int slot = i;
-                        String label = "Controller mapping " + slot;
-                        boolean used = preferences.getBoolean("mapping."+slot+".used",false);
-                        action(page,label + (used ? "" : " · empty"),false,() -> {
-                            var picker = new AlertDialog.Builder(this).setTitle(label)
-                                    .setMessage("Save the current button bindings for use across games in this user profile.")
-                                    .setNegativeButton(android.R.string.cancel,null)
-                                    .setNeutralButton(used ? "Overwrite" : "Save", (d,n) -> {
-                                        runtimeSettings.controllerSlot(preferences,game,slot,true);
-                                        refreshSettings(false);
-                                    });
-                            if (used) picker.setPositiveButton("Apply", (d,n) -> {
-                                runtimeSettings.controllerSlot(preferences,game,slot,false);
-                                refreshSettings(false);
-                            });
-                            picker.show();
-                        });
-                    }
-                    settingChoice(page,"Calibrate gyro at launch","gyro_calibrate",GRAPHICS_TOGGLE,game);
-                    heading(page,"Hold the controller still for two seconds when motion input starts. Calibration is repeated after a controller disconnect.",15,SUBTLE);
-                }
-                if (settingsPage == 0 && game == null) settingChoice(page, "L1/R1 launcher navigation", SHOULDER_NAV,
-                        new String[]{"On", "Off"}, null);
-                if (settingsPage == 0) heading(page, "Use the D-pad to move, confirm to select, and Back to return. Hold a game tile for its configuration.", 15, SUBTLE);
-                else if (settingsPage == 2) {
-                    settingChoice(page,"Rear cursor speed","rear_speed",new String[]{"Default","Normal","Half","1.5×","Double"},game);
-                    settingChoice(page,"Rear cursor axes","rear_axis",new String[]{"Default","Standard","Invert X","Invert Y","Invert both"},game);
-                    settingChoice(page, "Touch controls", "touch_controls",
-                            new String[]{"Default", "Automatic", "Always show", "Hide"}, game);
-                    heading(page, "Swipe in from the left edge, press Back, or press the controller Guide button to open the game sidebar.", 15, SUBTLE);
-
+                if ("Navigation".equals(group) && game == null) {
+                    settingChoice(page, "Use L1/R1 to switch library filters", SHOULDER_NAV,
+                            new String[]{"On", "Off"}, null);
+                    heading(page, "Use the D-pad to move, Confirm to select, and Back to return. To configure a title, select it and choose Game Settings.", 15, SUBTLE);
                 }
             }
             case SCREENS -> {
-                if (settingsPage == 2) {
-                    heading(page, "Games start fullscreen on Android.", 15, SUBTLE);
-                    break;
-                }
-                if (settingsPage == 1) {
-                    action(page, "Android display settings", false, () -> openSystem(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
-                    break;
-                }
+                if ("Picture".equals(group)) break;
                 settingChoice(page, "Game launch display", "game_display", DISPLAY_CHOICES, game);
                 connectedDisplay = heading(page, "", 15, SUBTLE);
-                heading(page, "Android uses its default display if the native build cannot open on a secondary screen.", 15, SUBTLE);
+                connectedDisplay.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                heading(page, "Applies when a game starts. If Android cannot open it on an external display, it opens normally.", 15, SUBTLE);
+                heading(page, "System settings", 18, TEXT);
+                action(page, "Open Android display settings", false, () -> openSystem(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
             }
             case USERS -> buildUserSettings(page);
             case APP -> {
-                if (settingsPage == 0) {
-                    settingChoice(page, "Startup page", STARTUP, new String[]{"Library", "Last main tab"}, null);
-                    action(page, getString(R.string.edit_setup), false, () -> openSetup(SetupStep.FOLDERS));
-                    action(page, getString(R.string.restart_setup), false, () -> {
-                        new LibraryFiles(this).restartSetup();
-                        openSetup(SetupStep.SOURCE);
-                    });
-                    break;
-                }
-                action(page, "Android app settings", false, () -> openSystem(
-                        new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+                settingChoice(page, "When Vita Native opens", STARTUP,
+                        new String[]{"Open Library", "Reopen last main tab"}, null);
+                heading(page, "Setup", 18, TEXT).setAccessibilityHeading(true);
+                settingRow(page, getString(R.string.edit_setup), "Review and edit your current folder links",
+                        () -> openSetup(SetupStep.FOLDERS));
+                settingRow(page, getString(R.string.restart_setup), "Start again from the first step", () -> {
+                    if (saving) return;
+                    new AlertDialog.Builder(this).setTitle("Restart setup guide?")
+                            .setMessage("This starts the guide from the first step without deleting linked folders, builds, or saves. "
+                                    + "If you close Vita Native before finishing, the guide can reopen on the next launch.")
+                            .setNegativeButton(getString(R.string.cancel), null)
+                            .setPositiveButton("Restart guide", (dialog, which) -> {
+                                if (saving) return;
+                                new LibraryFiles(this).restartSetup();
+                                openSetup(SetupStep.SOURCE);
+                            }).show();
+                });
+                heading(page, "System settings", 18, TEXT).setAccessibilityHeading(true);
+                settingRow(page, "Open Android app info", "Opens Android settings without making changes",
+                        () -> openSystem(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName()))));
+                heading(page, "Android's Clear storage can erase local app data, including saves stored inside Vita Native.", 14, SUBTLE);
             }
             case HELP -> {
-                if (settingsPage == 2) break;
-                if (settingsPage == 1) {
-                    action(page, "GitHub issues", false, () -> openWeb(PROJECT + "/issues"));
-                    break;
+                if ("Support".equals(group)) {
+                    heading(page, "Get help", 18, TEXT).setAccessibilityHeading(true);
+                    settingRow(page, "Discord", "Setup questions and build help",
+                            () -> openWeb("https://discord.gg/zcxVEgkZR"));
+                    settingRow(page, "GitHub Issues", "Search for known issues or report a reproducible bug",
+                            () -> openWeb(PROJECT + "/issues"));
+                    settingRow(page, "Copy bug report template", "Copy a checklist to fill in; nothing is posted", () -> {
+                        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(
+                                "Vita Native bug report template", DeviceReport.bugTemplate(version())));
+                        Toast.makeText(this, "Bug report template copied", Toast.LENGTH_SHORT).show();
+                    });
+                    heading(page, "Share only the relevant error lines. Remove private paths and identifiers. "
+                            + "Do not upload game files, firmware, keys, or licenses.", 14, SUBTLE);
+                    heading(page, "Diagnostics", 18, TEXT).setAccessibilityHeading(true);
+                    heading(page, "Reports open here for review. Nothing is sent automatically.", 14, SUBTLE);
+                    settingRow(page, "Device compatibility", "Preview device and graphics details", () -> showDeviceReport(false));
+                    settingRow(page, "Recent crash report", "Preview Android's recent exit history for this app", () -> showDeviceReport(true));
+                } else if ("Guides".equals(group)) {
+                    heading(page, "Offline guides", 18, TEXT).setAccessibilityHeading(true);
+                    for (int i = 0; i < SetupGuide.stepCount(); i++) {
+                        final int step = i;
+                        action(page, SetupGuide.stepTitle(step), false, () -> SetupGuide.show(this, step));
+                    }
+                    action(page, "Back up or transfer saves", false, () -> SetupGuide.showSaves(this));
+                    heading(page, "Online resources", 18, TEXT).setAccessibilityHeading(true);
+                    action(page, "Online build guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
+                    action(page, "Community compatibility", false, () -> new CommunityReports(this, ""));
                 }
-                action(page, "Step-by-step setup", false, () -> SetupGuide.show(this, 0));
-                action(page, "Community compatibility", false, () -> new CommunityReports(this, ""));
-                action(page, "Device compatibility", false, () -> showDeviceReport(false));
-                action(page, "Recent crash report", false, () -> showDeviceReport(true));
-                action(page, "Build and setup guide", false, () -> openWeb(PROJECT + "#build-and-use-the-app"));
             }
             case DEVELOPER -> {
-                if (settingsPage == 1) {
-                    heading(page, target.titleId() + " · " + gameStatus(target), 19, TEXT);
-                    heading(page, supportsGraphics(buildIntent(target))
-                            ? "Vita Native graphics integration available" : "Graphics integration unavailable for this build", 15, SUBTLE);
+                if ("Runtime".equals(group)) {
+                    buildDeveloperRuntime(page, target);
                     break;
                 }
-                String diagnostics = diagnostics(target);
-                action(page, "Recent crash report", false, () -> showDeviceReport(true));
-                heading(page, diagnostics, 15, SUBTLE);
-                action(page, "Copy diagnostics", false, () -> {
-                    getSystemService(ClipboardManager.class).setPrimaryClip(
-                            ClipData.newPlainText("Vita Native diagnostics", diagnostics));
-                    status.setText("Diagnostics copied.");
-                });
+                buildDeveloperDiagnostics(page, target);
             }
             case ABOUT -> {
-                if (settingsPage == 0) {
-                    heading(page, "Vita Native " + version(), 23, TEXT);
-                    heading(page, "Your Vita game library and native Android build settings.", 15, SUBTLE);
-                    action(page, "GitHub project", false, () -> openWeb(PROJECT));
-                    action(page, getString(R.string.support_on_ko_fi), false,
-                            () -> openWeb("https://ko-fi.com/emmaxepie"));
+                if ("Overview".equals(group)) {
+                    buildAboutOverview(page);
                 } else if (settingsPage == 1) {
-                    action(page, "Project Nativ", false, () -> openWeb("https://github.com/TheLostPantheon/nativ"));
-                    action(page, "nativ-SP", false, () -> openWeb("https://github.com/Luufen/nativ-SP"));
-                    action(page, "Peanuts Native", false, () -> openWeb("https://github.com/igawa6/peanuts-native"));
-                    action(page, "Vita3K", false, () -> openWeb("https://github.com/Vita3K/Vita3K"));
+                    buildAboutCredits(page);
                 } else if (settingsPage == 2) {
-                    action(page, "Feature roadmap", false, () -> openWeb(PROJECT + "/blob/main/TODO.md"));
+                    buildAboutRoadmap(page);
                 } else {
-                    heading(page, getString(R.string.update_installed, version()), 18, TEXT);
-                    if (!appUpdates.supported()) {
-                        heading(page, getString(R.string.update_dev_only), 15, SUBTLE);
-                        break;
-                    }
-                    settingRow(page, getString(R.string.update_automatic), appUpdates.automatic()
-                                    ? getString(R.string.update_on) : getString(R.string.update_off), () -> {
-                                appUpdates.setAutomatic(!appUpdates.automatic());
-                                refreshSettings(false);
-                            });
-                    action(page, getString(R.string.update_check_now), false, appUpdates::checkNow);
-                    if (appUpdates.hasDownload()) {
-                        action(page, getString(R.string.update_install_download), false, appUpdates::installDownload);
-                    }
+                    buildAboutUpdates(page);
                 }
             }
         }
@@ -2135,10 +2506,7 @@ public final class LibraryActivity extends Activity {
     }
 
     private void buildLibrarySettings(LinearLayout page) {
-        librarySettings.show(page,
-                () -> action(page, selected.name() + " settings", false, this::openGameSettings)
-                        .setEnabled(canOpenGameSettings(selected)),
-                () -> buildResetSettings(page, null));
+        librarySettings.show(page, () -> buildResetSettings(page, null));
     }
 
     private void nativeSetupAction(LinearLayout page, Game game) {
@@ -2148,6 +2516,11 @@ public final class LibraryActivity extends Activity {
     private void buildGraphicsSettings(LinearLayout page, Game game) {
         if (settingsPage == 2) {
             driverSettings(page, game);
+            driverTroubleshooting(page, game);
+            return;
+        }
+        if (settingsPage == 3) {
+            buildAdvancedGraphics(page, game);
             return;
         }
         Game target = game == null ? selected : game;
@@ -2155,81 +2528,28 @@ public final class LibraryActivity extends Activity {
         heading(page, supportsGraphics(launch)
                 ? "Applies on next launch"
                 : "These settings require a compatible native build to take effect.", 15, SUBTLE);
-        if (settingsPage == 3) return;
         if (settingsPage == 1) {
+            performanceProfile(page, game);
             settingChoice(page, "FPS overlay", "fps_overlay", OSD_CHOICES, game);
             if (game == null || hostedSetup(game) != null) {
-                settingChoice(page, "ARM64 build optimization", "guest_lto",
-                        new String[]{"Default", "Standard", "Whole module · ThinLTO"}, game);
-                settingChoice(page, "Profile-guided layout", "guest_profile",
-                        new String[]{"Default", "Off", "Collect on next build", "Optimize on next build"}, game);
-                heading(page, "Build with Collect, play representative scenes, then rebuild with Optimize. Collection adds CPU overhead. Profiles stay in the local cache.", 15, SUBTLE);
-                settingChoice(page, "Snapdragon thread scheduling", "cpu_hint", GRAPHICS_TOGGLE, game);
-                settingChoice(page, "Dynamic render scale", "dynamic_scale",
-                        new String[]{"Default", "Off", "Target 30 FPS", "Target 60 FPS"}, game);
-                heading(page, "Uses the starting render scale as a ceiling. Choose 2× or higher for dynamic scaling.", 15, SUBTLE);
-                heading(page, "ThinLTO optimizes across generated files on the next build. It needs more memory and may increase build time.", 15, SUBTLE);
-                settingChoice(page, "Build-time shaders", "shader_build",
-                        new String[]{"Default", "Fast build", "Balanced", "Maximum precompilation"}, game);
-                heading(page, "Fast skips precompilation. Balanced allows 32 MB of shaders and 16 MB of textures. Maximum allows 128 MB of shaders and 64 MB of textures. Unmatched assets load during play.", 15, SUBTLE);
-                settingChoice(page, "Shader warm-up", "shader_warmup",
-                        new String[]{"Default", "Light", "Balanced", "Aggressive"}, game);
-                settingChoice(page, "Vulkan pipeline precompilation", "pipelines",
-                        new String[]{"Default", "On demand", "Recorded pipelines", "Recorded + predicted"}, game);
-                heading(page, "Recorded pipelines reuse previous sessions. Prediction also prepares likely combinations on the active driver and may add load.", 15, SUBTLE);
-                heading(page, "Controls background shader work during play. Aggressive warm-up may increase CPU load.", 15, SUBTLE);
-                action(page, "Full overlay metrics", false, () -> chooseMetrics(game));
-                settingChoice(page, "Overlay position", "hud_position",
-                        new String[]{"Default", "Top left", "Top right", "Bottom left", "Bottom right"}, game);
-                settingChoice(page, "Overlay size", "hud_size",
-                        new String[]{"Default", "Small", "Medium", "Large"}, game);
-                settingChoice(page, "Overlay opacity", "hud_opacity",
-                        new String[]{"Default", "55%", "85%", "100%"}, game);
+                int overlay = effectiveChoice(game, "fps_overlay");
+                if (overlay == 3) action(page, "Full overlay metrics", false, () -> chooseMetrics(game));
+                if (overlay >= 2) {
+                    settingChoice(page, "Overlay position", "hud_position",
+                            new String[]{"Default", "Top left", "Top right", "Bottom left", "Bottom right"}, game);
+                    settingChoice(page, "Overlay size", "hud_size",
+                            new String[]{"Default", "Small", "Medium", "Large"}, game);
+                    settingChoice(page, "Overlay opacity", "hud_opacity",
+                            new String[]{"Default", "55%", "85%", "100%"}, game);
+                }
+                if (PerformanceOptions.dynamicScaleVisible(effectiveChoice(game, "render_scale"))) {
+                    settingChoice(page, "Dynamic render scale", "dynamic_scale",
+                            new String[]{"Default", "Off", "Target 30 FPS", "Target 60 FPS"}, game);
+                    heading(page, "Lowers render scale as needed. It does not raise the game’s native frame-rate limit.", 15, SUBTLE);
+                } else heading(page, "Choose at least 2× render scale to use dynamic scaling.", 15, SUBTLE);
             }
-            if (FrameGeneration.available(this) && (game == null || hostedSetup(game) != null)) {
-                boolean ready = FrameGeneration.ready(this);
-                boolean zero = FrameGeneration.zeroAvailable(this);
-                int suggestion = GraphicsPolicy.recommend(this);
-                String advice = suggestion == 3 ? "ZeroFG 2×" : suggestion == 2 ? "Lossless Scaling 2×" : "Off";
-                heading(page, "Suggested for this device · " + advice
-                        + ". Based on display refresh, Vulkan support, memory, power and available engines."
-                        + (suggestion == 1 ? "" : " Applies Performance quality and adaptive pacing."), 15, SUBTLE);
-                action(page, "Apply suggestion · " + advice, false, () -> {
-                    var edit = preferences.edit().putInt(key(game, "lsfg"), suggestion);
-                    if (suggestion != 1) edit.putInt(key(game, "fg_multiplier"), 1)
-                            .putInt(key(game, "adaptive_fg"), 2).putInt(key(game, "fg_quality"), 1);
-                    edit.apply();
-                    showPage(false);
-                });
-                settingChoice(page, "Battery and thermal guard", "power_guard", GRAPHICS_TOGGLE, game);
-                heading(page, "Temporarily use 1× rendering and pause interpolation in battery saver, at 20% or less while unplugged, or during severe thermal pressure.", 15, SUBTLE);
-                settingChoice(page, "Protect HUD and subtitles", "protect_text", GRAPHICS_TOGGLE, game);
-                heading(page, "Skips interpolation when sharp text-like edges change near the screen borders. Adds CPU sampling.", 15, SUBTLE);
-                settingChoice(page, "Frame generation · experimental", "lsfg",
-                        new String[]{"Default", "Off", ready ? "Lossless Scaling" : "Lossless Scaling · import DLL first",
-                                zero ? "ZeroFG" : "ZeroFG · unavailable in this build"}, game);
-                if (zero) heading(page, "ZeroFG uses Vulkan 1.3 and needs no DLL.", 15, SUBTLE);
-                settingChoice(page, "Interpolation quality", "fg_quality",
-                        new String[]{"Default", "Performance", "Quality"}, game);
-                settingChoice(page, "Output multiplier", "fg_multiplier",
-                        new String[]{"Default", "2×", "3×", "4×"}, game);
-                heading(page, "Quality uses ZeroFG’s layered model or the standard Lossless Scaling model. Higher multipliers require more GPU memory.", 15, SUBTLE);
-                settingChoice(page, "ZeroFG interpolation resolution", "zero_scale",
-                        new String[]{"Default", "100%", "75%", "50%"}, game);
-                settingChoice(page, "Lossless Scaling motion resolution", "fg_flow",
-                        new String[]{"Default", "Follow quality", "25%", "50%", "75%", "100%"}, game);
-                heading(page, "Motion estimation runs at 50% in Performance and 100% in Quality unless overridden. Game resolution stays unchanged.", 15, SUBTLE);
-                settingChoice(page, "Frame generation pacing", "adaptive_fg",
-                        new String[]{"Default", "Fixed", "Adaptive"}, game);
-                heading(page, "Adaptive pauses interpolation when game FPS approaches the display limit or processing falls behind. It retries when there is room.", 15, SUBTLE);
-                settingChoice(page, "Scene change detection", "fg_cuts", GRAPHICS_TOGGLE, game);
-                heading(page, "Skip intermediate frames across abrupt scene changes. Reading frame samples can add overhead.", 15, SUBTLE);
-                action(page, ready ? "Replace Lossless.dll shaders" : "Import Lossless.dll", false, () ->
-                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_LSFG));
-                heading(page, "Use your own Steam Lossless Scaling DLL. Only converted shaders are kept. "
-                        + "Interpolation may add latency and visual artifacts. Applies on next hosted launch.", 15, SUBTLE);
-            }
+            if (FrameGeneration.available(this) && (game == null || hostedSetup(game) != null))
+                frameGenerationSettings(page, game);
             if (game != null && installed(game) && GameFrameRates.offersTrial(this, hostedBuildFor(game))) {
                 String trial = key(game, "trial60");
                 boolean enabled = preferences.getBoolean(trial, false);
@@ -2245,9 +2565,154 @@ public final class LibraryActivity extends Activity {
                             }).show();
                 });
             }
-            heading(page, "Choose the frame rate under Game options → Game. Available rates depend on the build and display.", 15, SUBTLE);
+            heading(page, "Choose the game’s native frame rate under Game options → Game. Available rates depend on the build and display.", 15, SUBTLE);
             return;
         }
+        settingChoice(page, "Render scale", "render_scale", RENDER_SCALES, game);
+        heading(page, "Changes the resolution the game renders at. Higher scales can cost performance.", 15, SUBTLE);
+        if (game == null || hostedSetup(game) != null) {
+            dimensions(page, game, "output", "Output resolution");
+            heading(page, "Sets the output size, not the game’s render scale.", 15, SUBTLE);
+        }
+        settingChoice(page, "Anti-aliasing", "post_aa", GRAPHICS_TOGGLE, game);
+        if (game != null) buildCompatibleImageOptions(page, game);
+    }
+
+    private void buildAdvancedGraphics(LinearLayout page, Game game) {
+        if (game == null || hostedBuildFor(game).canBuild()) {
+            heading(page, "Next build", 19, TEXT);
+            settingChoice(page, "Compiler optimization", "guest_lto",
+                    new String[]{"Default", "Standard", "Whole module · ThinLTO"}, game);
+            heading(page, "ThinLTO may use more memory and take longer.", 15, SUBTLE);
+            settingChoice(page, "Profile-guided optimization", "guest_profile",
+                    new String[]{"Default", "Off", "Collect on next build", "Optimize on next build"}, game);
+            String training = game == null ? "Training data is stored per game." : hasTrainingData(game)
+                    ? "Training data found for this game."
+                    : "No usable training data found for this game. Optimize won't apply without it.";
+            heading(page, training + " Build with Collect, play a few representative scenes, then rebuild with Optimize.", 15, SUBTLE);
+            settingChoice(page, "Build-time shaders", "shader_build",
+                    new String[]{"Default", "Fast build", "Balanced", "Maximum precompilation"}, game);
+            heading(page, "Fast skips precompilation. Balanced allows 32 MB of shaders and 16 MB of textures. Maximum allows 128 MB of shaders and 64 MB of textures.", 15, SUBTLE);
+        }
+        if (game == null || acceptsGameSettings(buildIntent(game))) heading(page, "Next launch", 19, TEXT);
+        if (game == null || hostedSetup(game) != null) {
+            settingChoice(page, "Battery and thermal guard", "power_guard", GRAPHICS_TOGGLE, game);
+            heading(page, "Temporarily use 1× rendering and pause interpolation in battery saver, at 20% or less while unplugged, or during severe thermal pressure.", 15, SUBTLE);
+            if (GraphicsPolicy.qualcomm())
+                settingChoice(page, "Snapdragon thread scheduling", "cpu_hint", GRAPHICS_TOGGLE, game);
+            settingChoice(page, "Shader warm-up", "shader_warmup",
+                    new String[]{"Default", "Light", "Balanced", "Aggressive"}, game);
+            heading(page, "Aggressive warm-up may increase CPU load.", 15, SUBTLE);
+            settingChoice(page, "Vulkan pipeline precompilation", "pipelines",
+                    new String[]{"Default", "On demand", "Recorded pipelines", "Recorded + predicted"}, game);
+            heading(page, "Recorded pipelines reuse previous sessions. Prediction also prepares likely combinations on the active driver.", 15, SUBTLE);
+        }
+    }
+
+    private boolean hasTrainingData(Game game) {
+        try {
+            return ShaderCache.isTrainingProfile(ShaderCache.profile(this, game.titleId()));
+        } catch (java.io.IOException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    private boolean supportsAmbientOcclusion(Game game, Intent launch) {
+        if (!hasRuntimeCapability(runtimeMetadata(launch), "ssao")) return false;
+        if (!launch.hasExtra("experimental_title")) return true;
+        try (var input = java.nio.file.Files.newInputStream(hostedBuildFor(game).modules.resolve("launch.txt"))) {
+            byte[] bytes = StreamReads.read(input, 32769);
+            return bytes.length <= 32768 && GraphicsImageOptions.fromLaunch(
+                    new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).ssao();
+        } catch (java.io.IOException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    private void frameGenerationSettings(LinearLayout page, Game game) {
+        heading(page, "Frame generation (experimental)", 18, TEXT);
+        heading(page, "Adds generated frames between game frames. It does not raise the game’s native FPS.", 15, SUBTLE);
+        boolean ready = FrameGeneration.ready(this);
+        boolean zero = FrameGeneration.zeroAvailable(this);
+        boolean inherited = game != null && !preferences.contains(key(game, "lsfg"));
+        int savedEngine = effectiveChoice(game, "lsfg");
+        var engine = PerformanceOptions.engine(savedEngine, ready, zero);
+        boolean unavailable = engine == PerformanceOptions.Engine.OFF && savedEngine > 1;
+        settingRow(page, "Frame generation engine", RuntimeSettings.settingValue(
+                unavailable ? "Off · saved engine unavailable" : engine.label, savedEngine <= 1, inherited),
+                () -> chooseFrameGenerationEngine(game, ready, zero)).setTag("frame-generation-engine");
+        int suggestion = GraphicsPolicy.recommend(this);
+        String advice = suggestion == 3 ? "ZeroFG 2×" : suggestion == 2 ? "Lossless Scaling 2×" : "Off";
+        heading(page, "Suggested for this device · " + advice
+                + ". Based on display refresh, Vulkan support, memory, power and available engines."
+                + (suggestion == 1 ? "" : " Applies Performance quality and adaptive pacing."), 15, SUBTLE);
+        action(page, "Apply suggestion · " + advice, false, () -> {
+            var edit = preferences.edit().putInt(key(game, "lsfg"), suggestion);
+            if (suggestion != 1) edit.putInt(key(game, "fg_multiplier"), 1)
+                    .putInt(key(game, "adaptive_fg"), 2).putInt(key(game, "fg_quality"), 1);
+            edit.apply();
+            showPage(false);
+        });
+        if (!ready || engine == PerformanceOptions.Engine.LOSSLESS) {
+            action(page, ready ? "Replace Lossless Scaling DLL" : "Import Lossless Scaling DLL", false, () ->
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_LSFG));
+            heading(page, "Use your own Steam Lossless Scaling DLL. Only converted shaders are kept.", 15, SUBTLE);
+        }
+        if (engine == PerformanceOptions.Engine.OFF) return;
+        if (engine == PerformanceOptions.Engine.ZERO_FG)
+            heading(page, "ZeroFG uses Vulkan 1.3 and does not need a DLL.", 15, SUBTLE);
+        heading(page, "Interpolation may add latency or visual artifacts.", 15, SUBTLE);
+        settingChoice(page, "Protect HUD and subtitles", "protect_text", GRAPHICS_TOGGLE, game);
+        heading(page, "Skips interpolation when sharp text-like edges change near the screen borders. Adds CPU sampling.", 15, SUBTLE);
+        settingChoice(page, "Interpolation quality", "fg_quality",
+                new String[]{"Default", "Performance", "Quality"}, game);
+        settingChoice(page, "Output multiplier", "fg_multiplier",
+                new String[]{"Default", "2×", "3×", "4×"}, game);
+        heading(page, "Quality uses ZeroFG’s layered model or the standard Lossless Scaling model. Higher multipliers require more GPU memory.", 15, SUBTLE);
+        if (engine == PerformanceOptions.Engine.ZERO_FG) {
+            settingChoice(page, "ZeroFG interpolation resolution", "zero_scale",
+                    new String[]{"Default", "100%", "75%", "50%"}, game);
+        } else {
+            settingChoice(page, "Lossless Scaling motion resolution", "fg_flow",
+                    new String[]{"Default", "Follow quality", "25%", "50%", "75%", "100%"}, game);
+            heading(page, "Motion estimation resolution does not change game resolution.", 15, SUBTLE);
+        }
+        settingChoice(page, "Frame generation pacing", "adaptive_fg",
+                new String[]{"Default", "Fixed", "Adaptive"}, game);
+        heading(page, "Adaptive pauses interpolation when game FPS approaches the display limit or processing falls behind. It retries when there is room.", 15, SUBTLE);
+        settingChoice(page, "Scene change detection", "fg_cuts", GRAPHICS_TOGGLE, game);
+        heading(page, "Skip intermediate frames across abrupt scene changes. Reading frame samples can add overhead.", 15, SUBTLE);
+    }
+
+    private void chooseFrameGenerationEngine(Game game, boolean losslessReady, boolean zeroAvailable) {
+        String key = key(game, "lsfg");
+        var choices = PerformanceOptions.engineChoices(losslessReady, zeroAvailable);
+        boolean inherit = game != null;
+        var labels = new java.util.ArrayList<String>();
+        if (inherit) labels.add("Use global default");
+        int checked = inherit ? 0 : -1;
+        int saved = preferences.getInt(key, 1);
+        for (var engine : choices) {
+            if ((!inherit || preferences.contains(key)) && (saved == engine.stored
+                    || (saved == 0 && engine == PerformanceOptions.Engine.OFF))) checked = labels.size();
+            labels.add(engine.label + (engine == PerformanceOptions.Engine.OFF ? " (default)" : ""));
+        }
+        boolean controller = !getWindow().getDecorView().isInTouchMode();
+        new AlertDialog.Builder(this).setTitle("Frame generation engine")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
+                    var edit = preferences.edit();
+                    if (inherit && index == 0) edit.remove(key);
+                    else edit.putInt(key, choices.get(index - (inherit ? 1 : 0)).stored);
+                    edit.apply();
+                    dialog.dismiss();
+                    refreshSettings(false);
+                    View row = getWindow().getDecorView().findViewWithTag("frame-generation-engine");
+                    if (controller && row != null) row.requestFocusFromTouch();
+                }).setNegativeButton(getString(R.string.cancel), null).show();
+    }
+
+    private void performanceProfile(LinearLayout page, Game game) {
         settingRow(page, "Performance profile", GamePreferences.current(preferences, game), () ->
                 new AlertDialog.Builder(this).setTitle("Performance profile")
                         .setItems(GamePreferences.NAMES, (dialog, which) ->
@@ -2258,27 +2723,55 @@ public final class LibraryActivity extends Activity {
                                             GamePreferences.preset(preferences, game, which);
                                             refreshSettings(false);
                                         }).show()).show());
-        settingRow(page, "Mali and low-power preset", "System driver · native resolution · anti-aliasing off", () -> {
-            preferences.edit().putString(key(game, "driver_uri"), "")
-                    .putInt(key(game, "render_scale"), 1).putInt(key(game, "post_aa"), 1)
-                    .putString(key(game, "runtime.sharpen"), "0").apply();
-            refreshSettings(false);
-        });
+    }
+
+    private void driverTroubleshooting(LinearLayout page, Game game) {
+        heading(page, "Troubleshooting", 18, TEXT);
+        savedDriverTroubleshooting(page, game);
         settingChoice(page, "Precise shader conversion", "exact_half", GRAPHICS_TOGGLE, game);
-        heading(page, "Try On for broken lighting or shader glitches on Mali. This can reduce performance.", 14, SUBTLE);
-        settingChoice(page, "Render scale", "render_scale", RENDER_SCALES, game);
-        if (game == null || hostedSetup(game) != null) {
-            dimensions(page, game, "ratio", "Custom aspect ratio");
-            dimensions(page, game, "output", "Output resolution");
-            heading(page, "Aspect overrides require a widescreen-compatible game. Match the output buffer to the display shape to avoid stretching.", 15, SUBTLE);
+        heading(page, "Try this if lighting or shaders look wrong on Mali. It can reduce performance.", 15, SUBTLE);
+        settingRow(page, "Mali and low-power preset", "System driver · native render scale · anti-aliasing off",
+                () -> new AlertDialog.Builder(this).setTitle("Apply the Mali and low-power preset?")
+                        .setMessage("For " + (game == null ? "this profile’s defaults" : game.name())
+                                + ", this selects the system driver, sets render scale to 1×, and turns off anti-aliasing and sharpening.")
+                        .setNegativeButton(getString(R.string.cancel), null)
+                        .setPositiveButton("Apply preset", (dialog, button) -> {
+                            preferences.edit().putString(key(game, "driver_uri"), "")
+                                    .putInt(key(game, "render_scale"), 1).putInt(key(game, "post_aa"), 1)
+                                    .putString(key(game, "runtime.sharpen"), "0").apply();
+                            refreshSettings(false);
+                        }).show());
+    }
+
+    private GraphicsImageOptions hostedImageOptions(Game game, Intent launch) {
+        if (supportsGraphics(launch)) {
+            try (var input = launch.hasExtra("experimental_title")
+                    ? java.nio.file.Files.newInputStream(hostedBuildFor(game).modules.resolve("launch.txt"))
+                    : getAssets().open("nativ/launch.txt")) {
+                byte[] bytes = StreamReads.read(input, 32769);
+                if (bytes.length <= 32768)
+                    return GraphicsImageOptions.fromLaunch(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException | SecurityException unavailable) {
+                // The launch profile could not be read; don't advertise optional settings.
+            }
+        }
+        return new GraphicsImageOptions(false, false, false);
+    }
+
+    private void buildCompatibleImageOptions(LinearLayout page, Game game) {
+        Intent launch = hostedSetup(game);
+        GraphicsImageOptions capabilities = hostedImageOptions(game, launch);
+        if (capabilities.aspect()) dimensions(page, game, "ratio", "Custom aspect ratio");
+        if (!capabilities.fsr() || !hasRuntimeCapability(runtimeMetadata(launch), "fsr")) return;
+        heading(page, "Upscaling", 18, TEXT);
+        buildRuntimeOptions(page, game, "Upscaling");
+        if (GraphicsImageOptions.showFsrTuning(RuntimeSettings.effective(preferences, game, "fsr"),
+                effectiveChoice(game, "render_scale"))) {
             settingChoice(page, "FSR input scale", "fsr_input",
                     new String[]{"Default", "Game setting", "Quality · one scale lower", "Performance · half scale"}, game);
             settingChoice(page, "FSR sharpening", "fsr_sharp",
                     new String[]{"Default", "Game setting", "Off", "Light", "Medium", "Strong"}, game);
-            heading(page, "Requires active FSR in a supported game. Upscaling requires at least 2× render scale. Custom sharpening replaces final CAS during FSR.", 15, SUBTLE);
-        }
-        settingChoice(page, "Anti-aliasing", "post_aa", GRAPHICS_TOGGLE, game);
-
+        } else heading(page, "Turn on FSR and use at least 2× render scale to see the tuning options.", 15, SUBTLE);
     }
 
     private String driverUri(Game game) {
@@ -2300,37 +2793,36 @@ public final class LibraryActivity extends Activity {
         String x = prefix + "_w", y = prefix + "_h";
         boolean ratio = prefix.equals("ratio");
         int w = effectiveChoice(game, x), h = effectiveChoice(game, y);
-        String current = w == 0 ? "Automatic" : w + (ratio ? ":" : " × ") + h;
-        action(page, label + " · " + current, false, () -> {
-            var field = new android.widget.EditText(this);
-            field.setSingleLine(true);
-            field.setHint(ratio ? "21:9" : "1920x1080");
-            if (w > 0) field.setText(w + (ratio ? ":" : "x") + h);
-            var builder = new AlertDialog.Builder(this).setTitle(label).setView(field)
-                    .setNegativeButton("Automatic", (d,i) -> {
-                        preferences.edit().putInt(key(game,x),0).putInt(key(game,y),0).apply();
-                        showPage(false);
-                    }).setPositiveButton("Save", null);
-            if (game != null) builder.setNeutralButton("Use global", (d,i) -> {
-                preferences.edit().remove(key(game,x)).remove(key(game,y)).apply();
-                showPage(false);
-            });
-            var dialog = builder.show();
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String value = field.getText().toString().trim();
-                if (value.matches("[0-9]{1,4}\\s*[:xX×]\\s*[0-9]{1,4}")) {
-                    String[] parts = value.split("\\s*[:xX×]\\s*");
-                    int a = Integer.parseInt(parts[0]), b = Integer.parseInt(parts[1]);
-                    if (ratio ? b > 0 && a >= 1.324*b && a <= 4.41*b : GraphicsPolicy.valid(a,b)) {
-                        preferences.edit().putInt(key(game,x),a).putInt(key(game,y),b).apply();
+        boolean inherited = game != null && !preferences.contains(key(game, x))
+                && !preferences.contains(key(game, y));
+        String current = SettingsValues.dimensionLabel(ratio, w, h);
+        String tag = "dimensions." + prefix;
+        settingRow(page, label, RuntimeSettings.settingValue(current, false, inherited), () -> {
+            boolean controller = !getWindow().getDecorView().isInTouchMode();
+            var values = SettingsValues.dimensions(ratio, w, h);
+            java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+            int offset = game != null ? 1 : 0;
+            if (offset != 0) labels.add("Use global default");
+            int checked = inherited ? 0 : -1;
+            for (var value : values) {
+                labels.add(value.label());
+                if (!inherited && value.width() == w && value.height() == h) checked = labels.size() - 1;
+            }
+            new AlertDialog.Builder(this).setTitle(label)
+                    .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
+                        var edit = preferences.edit();
+                        if (offset != 0 && index == 0) edit.remove(key(game, x)).remove(key(game, y));
+                        else {
+                            var value = values.get(index - offset);
+                            edit.putInt(key(game, x), value.width()).putInt(key(game, y), value.height());
+                        }
+                        edit.apply();
                         dialog.dismiss();
                         showPage(false);
-                        return;
-                    }
-                }
-                field.setError(ratio ? "Use a ratio between 4:3 and 4.41:1" : "Use even dimensions from 320×240 to 3840×2160");
-            });
-        });
+                        View target = getWindow().getDecorView().findViewWithTag(tag);
+                        if (controller && target != null) target.requestFocusFromTouch();
+                    }).setNegativeButton("Cancel", null).show();
+        }).setTag(tag);
     }
 
     private void chooseMetrics(Game game) {
@@ -2358,80 +2850,17 @@ public final class LibraryActivity extends Activity {
     }
 
     private void driverSettings(LinearLayout page, Game game) {
-        String uri = driverUri(game);
         GpuDrivers drivers = new GpuDrivers(this);
-        heading(page, drivers.label(uri), 23, TEXT);
-        String saved = preferences.getString(key(game,"preferred_driver"), null);
-        String avoided = preferences.getString(key(game,"avoid_revision"), "");
-        List<GpuDrivers.Driver> choices = drivers.all();
-        boolean usable = saved != null && (saved.isEmpty() || (!drivers.revision(saved).isEmpty()
-                && android.os.Build.FINGERPRINT.equals(preferences.getString(key(game,"preferred_device"), ""))
-                && !drivers.revision(saved).equals(avoided)
-                && drivers.revision(saved).equals(preferences.getString(key(game,"preferred_revision"), ""))));
-        String recommended = usable ? saved : "";
-        heading(page, "Suggested · " + drivers.label(recommended) + (usable
-                ? " · saved preference for this profile"
-                : GraphicsPolicy.qualcomm() ? " · baseline until you confirm a specific Adreno driver"
-                : " · custom Adreno drivers require compatible Qualcomm hardware"), 15, SUBTLE);
-        if (saved != null && !usable) heading(page, "Saved revision unavailable, flagged or device software changed. Review the driver before saving again.", 15, SUBTLE);
-        if (!usable) {
-            for (GpuDrivers.Driver item : choices) {
-                if (drivers.candidate(item) && !item.revision().equals(avoided)) {
-                    heading(page, "Alternative for this GPU family · " + item.label()
-                            + ". Based on ZIP metadata only. Confirm game compatibility before saving.", 15, SUBTLE);
-                    break;
-                }
-            }
+        String uri = driverUri(game);
+        boolean inherited = game != null && !preferences.contains(key(game, "driver_uri"));
+        heading(page, "Current driver", 20, TEXT);
+        settingRow(page, "Select GPU driver", drivers.label(uri) + (inherited ? " · inherited" : ""),
+                () -> chooseGpuDriver(game, drivers, driverUri(game))).setTag("gpu-driver-picker");
+        if (drivers.mismatch(drivers.lookup(uri))) {
+            heading(page, "The selected ZIP declares a different GPU family. Choose the system driver.", 15, SUBTLE);
         }
-        if (!recommended.equals(uri)) action(page, "Apply suggested driver", false, () -> {
-            preferences.edit().putString(key(game,"driver_uri"), recommended).apply();
-            showPage(false);
-        });
-        if (game != null) {
-            action(page, "Remember current driver for this game", false, () -> {
-                var edit = preferences.edit().putString(key(game,"preferred_driver"),uri)
-                        .putString(key(game,"preferred_device"),android.os.Build.FINGERPRINT)
-                        .putString(key(game,"preferred_revision"),drivers.revision(uri));
-                if (avoided.equals(drivers.revision(uri))) edit.remove(key(game,"avoid_revision"));
-                edit.apply();
-                showPage(false);
-            });
-            if (!drivers.revision(uri).isEmpty()) action(page, "Flag this revision and use system driver", false, () -> {
-                preferences.edit().putString(key(game,"avoid_revision"),drivers.revision(uri))
-                        .putString(key(game,"driver_uri"),"").apply();
-                showPage(false);
-            });
-            if (!avoided.isEmpty()) action(page, "Clear flagged revision", false, () -> {
-                preferences.edit().remove(key(game,"avoid_revision")).apply();
-                showPage(false);
-            });
-            if (saved != null) action(page, "Forget driver preference", false, () -> {
-                preferences.edit().remove(key(game,"preferred_driver")).remove(key(game,"preferred_revision"))
-                        .remove(key(game,"preferred_device")).apply();
-                showPage(false);
-            });
-        }
-        action(page, "Select GPU driver", false, () -> {
-            List<GpuDrivers.Driver> available = drivers.all();
-            String[] labels = new String[available.size() + 1];
-            labels[0] = "System GPU driver (default)";
-            int checked = 0;
-            for (int i = 0; i < available.size(); i++) {
-                var item = available.get(i);
-                labels[i + 1] = item.label() + "\n" + (!avoided.isEmpty() && avoided.equals(item.revision())
-                        ? "Flagged for this game" : drivers.compatibility(item));
-                if (available.get(i).uri().equals(uri)) checked = i + 1;
-            }
-            new AlertDialog.Builder(this).setTitle("Select GPU driver")
-                    .setSingleChoiceItems(labels, checked, (dialog, index) -> {
-                        preferences.edit().putString(key(game, "driver_uri"), index == 0 ? "" : available.get(index - 1).uri()).apply();
-                        dialog.dismiss();
-                        showPage(false);
-                    }).setNegativeButton(getString(R.string.cancel), null).show();
-        });
-        heading(page, "Driver changes apply on the next game start. Incompatible drivers fall back to the system driver.", 15, SUBTLE);
+        heading(page, "Driver changes apply on the next game start. ZIP checks do not verify game compatibility.", 15, SUBTLE);
         action(page, "Import GPU driver ZIP", false, () -> {
-            driverScope = key(game, "driver_uri");
             Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/zip")
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
@@ -2440,13 +2869,87 @@ public final class LibraryActivity extends Activity {
             try { startActivityForResult(picker, IMPORT_DRIVER); }
             catch (ActivityNotFoundException error) { status.setText("No Android file picker is available."); }
         });
-        action(page, "Use system driver", false, () -> {
-            preferences.edit().putString(key(game, "driver_uri"), "").apply();
-            showPage(false);
+        heading(page, "Import adds drivers to the library without selecting them.", 15, SUBTLE);
+    }
+
+    private void chooseGpuDriver(Game game, GpuDrivers drivers, String current) {
+        String key = key(game, "driver_uri");
+        boolean inherited = game != null && !preferences.contains(key);
+        String flagged = preferences.getString(key(game, "avoid_revision"), "");
+        var labels = new java.util.ArrayList<String>();
+        var choices = new java.util.ArrayList<String>();
+        if (game != null) {
+            choices.add(null);
+            labels.add("Use global driver");
+        }
+        int checked = inherited ? 0 : current.isEmpty() ? choices.size() : -1;
+        choices.add("");
+        labels.add("System GPU driver (default)");
+        for (var item : drivers.all()) {
+            if (drivers.mismatch(item)) continue;
+            if (!inherited && item.uri().equals(current)) checked = choices.size();
+            choices.add(item.uri());
+            labels.add(item.label() + "\n" + drivers.compatibility(item)
+                    + (!flagged.isEmpty() && flagged.equals(item.revision()) ? " · Flagged for this game" : ""));
+        }
+        boolean controller = !getWindow().getDecorView().isInTouchMode();
+        new AlertDialog.Builder(this).setTitle("Select GPU driver")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
+                    var changes = preferences.edit();
+                    String selected = choices.get(index);
+                    if (selected == null) changes.remove(key);
+                    else changes.putString(key, selected);
+                    changes.apply();
+                    dialog.dismiss();
+                    refreshSettings(false);
+                    View row = getWindow().getDecorView().findViewWithTag("gpu-driver-picker");
+                    if (controller && row != null) row.requestFocusFromTouch();
+                }).setNegativeButton(getString(R.string.cancel), null).show();
+    }
+
+    private void savedDriverTroubleshooting(LinearLayout page, Game game) {
+        if (game == null) return;
+        GpuDrivers drivers = new GpuDrivers(this);
+        String current = driverUri(game);
+        String preferred = preferences.getString(key(game, "preferred_driver"), null);
+        String flagged = preferences.getString(key(game, "avoid_revision"), "");
+        String revision = drivers.revision(current);
+        if (current.isEmpty() || (!revision.isEmpty() && !drivers.mismatch(drivers.lookup(current)))) {
+            action(page, "Remember current driver for this game", false, () -> {
+                var changes = preferences.edit().putString(key(game, "preferred_driver"), current)
+                        .putString(key(game, "preferred_device"), android.os.Build.FINGERPRINT)
+                        .putString(key(game, "preferred_revision"), revision);
+                if (flagged.equals(revision)) changes.remove(key(game, "avoid_revision"));
+                changes.apply();
+                refreshSettings(false);
+            });
+        }
+        if (preferred != null) {
+            String rememberedRevision = drivers.revision(preferred);
+            boolean usable = preferred.isEmpty() || (!rememberedRevision.isEmpty()
+                    && rememberedRevision.equals(preferences.getString(key(game, "preferred_revision"), ""))
+                    && android.os.Build.FINGERPRINT.equals(preferences.getString(key(game, "preferred_device"), ""))
+                    && !rememberedRevision.equals(flagged) && !drivers.mismatch(drivers.lookup(preferred)));
+            heading(page, "Remembered driver: " + drivers.label(preferred) + (usable ? ""
+                    : " · unavailable, flagged, or device software changed"), 15, SUBTLE);
+            if (usable && !preferred.equals(current)) action(page, "Use remembered driver", false, () -> {
+                preferences.edit().putString(key(game, "driver_uri"), preferred).apply();
+                refreshSettings(false);
+            });
+            action(page, "Forget remembered driver", false, () -> {
+                preferences.edit().remove(key(game, "preferred_driver")).remove(key(game, "preferred_revision"))
+                        .remove(key(game, "preferred_device")).apply();
+                refreshSettings(false);
+            });
+        }
+        if (!revision.isEmpty()) action(page, "Flag this revision and use system driver", false, () -> {
+            preferences.edit().putString(key(game, "avoid_revision"), revision)
+                    .putString(key(game, "driver_uri"), "").apply();
+            refreshSettings(false);
         });
-        if (game != null) action(page, "Use global driver", false, () -> {
-            preferences.edit().remove(key(game, "driver_uri")).apply();
-            showPage(false);
+        if (!flagged.isEmpty()) action(page, "Clear flagged revision", false, () -> {
+            preferences.edit().remove(key(game, "avoid_revision")).apply();
+            refreshSettings(false);
         });
     }
 
@@ -2455,6 +2958,7 @@ public final class LibraryActivity extends Activity {
             primaryGameAction(selected);
             return;
         }
+        gameSavesFromDirectory = false;
         gameSettingsFromLibrary = active == Tab.LIBRARY;
         active = Tab.SETTINGS;
         editingGame = selected;
@@ -2486,6 +2990,95 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    private void buildAboutOverview(LinearLayout page) {
+        heading(page, "Vita Native", 23, TEXT).setAccessibilityHeading(true);
+        try {
+            var installed = getPackageManager().getPackageInfo(getPackageName(), 0);
+            String info = installed.versionName + " · Build " + installed.getLongVersionCode();
+            heading(page, info, 17, TEXT);
+            action(page, "Copy version info", false, () -> {
+                getSystemService(ClipboardManager.class).setPrimaryClip(
+                        ClipData.newPlainText("Vita Native version", "Vita Native " + info));
+                Toast.makeText(this, "Version info copied", Toast.LENGTH_SHORT).show();
+            });
+        } catch (PackageManager.NameNotFoundException unavailable) {
+            heading(page, "Installed version info unavailable.", 15, SUBTLE);
+        }
+        heading(page, "An Android launcher for building and running supported PS Vita games. "
+                + "Vita Native recompiles compatible games; it is not a general-purpose Vita emulator.", 15, SUBTLE);
+        heading(page, "Project links", 18, TEXT).setAccessibilityHeading(true);
+        action(page, "GitHub project", false, () -> openWeb(PROJECT));
+        action(page, getString(R.string.support_on_ko_fi), false, () -> openWeb("https://ko-fi.com/emmaxepie"));
+    }
+
+    private void buildAboutCredits(LinearLayout page) {
+        heading(page, "Build and runtime", 18, TEXT).setAccessibilityHeading(true);
+        creditLink(page, "Project Nativ", "The recompiler that turns supported PS Vita games into native code.",
+                "https://github.com/TheLostPantheon/nativ");
+        creditLink(page, "nativ-SP", "The Project Nativ fork used as the basis for the Android runtime.",
+                "https://github.com/Luufen/nativ-SP");
+        heading(page, "Related projects", 18, TEXT).setAccessibilityHeading(true);
+        creditLink(page, "Peanuts Native", "Inspiration for Vita Native's build and play experience.",
+                "https://github.com/igawa6/peanuts-native");
+        creditLink(page, "Vita3K", "A separate PS Vita emulator. Vita Native can import compatible saves from it.",
+                "https://github.com/Vita3K/Vita3K");
+        heading(page, "Third-party software", 18, TEXT).setAccessibilityHeading(true);
+        action(page, "Third-party sources and licenses", false,
+                () -> openWeb(PROJECT + "/blob/main/docs/third-party.md"));
+    }
+
+    private void creditLink(LinearLayout page, String name, String description, String url) {
+        action(page, name, false, () -> openWeb(url));
+        heading(page, description, 14, SUBTLE);
+    }
+
+    private void buildAboutRoadmap(LinearLayout page) {
+        heading(page, "What we're exploring", 18, TEXT).setAccessibilityHeading(true);
+        heading(page, "These are plans, not promises for a particular release.", 15, SUBTLE);
+
+        heading(page, "More games and regions", 16, TEXT).setAccessibilityHeading(true);
+        heading(page, "Expand support for more titles and regional editions.", 14, SUBTLE);
+        heading(page, "Graphics compatibility", 16, TEXT).setAccessibilityHeading(true);
+        heading(page, "Improve rendering and frame pacing across Android GPU drivers.", 14, SUBTLE);
+        heading(page, "PS5 DualSense touchpad", 16, TEXT).setAccessibilityHeading(true);
+        heading(page, "Explore using the touchpad for Vita front and rear touch.", 14, SUBTLE);
+
+        action(page, "Open full roadmap on GitHub", false, () -> openWeb(PROJECT + "/blob/main/TODO.md"));
+    }
+
+    private void buildAboutUpdates(LinearLayout page) {
+        heading(page, getString(R.string.update_installed, version()), 18, TEXT).setAccessibilityHeading(true);
+        if (!appUpdates.supported()) {
+            heading(page, getString(R.string.update_dev_only), 15, SUBTLE);
+            return;
+        }
+        settingRow(page, getString(R.string.update_automatic), appUpdates.automatic()
+                ? getString(R.string.update_on) : getString(R.string.update_off), () -> {
+            appUpdates.setAutomatic(!appUpdates.automatic());
+            refreshSettings(false);
+        });
+        heading(page, "Automatic checks only look for updates. You choose whether to download and install.",
+                14, SUBTLE);
+        updateCheckStatus = heading(page, appUpdates.checkStatus(), 16, TEXT);
+        updateCheckStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        action(page, getString(R.string.update_check_now), false, appUpdates::checkNow);
+        reviewUpdateButton = action(page, "Review available update", false, appUpdates::reviewAvailableRelease);
+        refreshUpdateCheckStatus();
+        if (appUpdates.hasDownload()) {
+            heading(page, "Downloaded update ready", 18, TEXT).setAccessibilityHeading(true);
+            action(page, getString(R.string.update_install_download), false, appUpdates::installDownload);
+            heading(page, "If Android asks for permission, allow it and return here to install the downloaded update.",
+                    14, SUBTLE);
+        }
+    }
+
+    private void refreshUpdateCheckStatus() {
+        if (active != Tab.SETTINGS || section != Section.ABOUT || settingsPage != 3
+                || updateCheckStatus == null || reviewUpdateButton == null) return;
+        updateCheckStatus.setText(appUpdates.checkStatus());
+        reviewUpdateButton.setVisibility(appUpdates.hasAvailableRelease() ? View.VISIBLE : View.GONE);
+    }
+
     private void showDeviceReport(boolean history) {
         String heading = history ? "Recent crash report" : "Device compatibility";
         runFileTask(heading, () -> "Vita Native " + version() + "\n" + DeviceReport.describe(this, history),
@@ -2495,35 +3088,103 @@ public final class LibraryActivity extends Activity {
                         .setPositiveButton("Close", null).show());
     }
 
-    private String diagnostics(Game game) {
-        return "Vita Native " + version() + "\n" + Build.MANUFACTURER + " " + Build.MODEL
+    private void buildDeveloperRuntime(LinearLayout page, Game game) {
+        heading(page, "Selected game", 18, TEXT).setAccessibilityHeading(true);
+        heading(page, game.name() + " (" + game.titleId() + ")", 20, TEXT);
+        if (gameStorageUnavailable(game)) {
+            heading(page, "Storage unavailable", 16, TEXT);
+            heading(page, "Reconnect the game's storage to check this build.", 14, SUBTLE);
+            return;
+        }
+        if (!installed(game)) {
+            String readiness = AndroidBuildService.building(game.titleId()) ? "Building"
+                    : AndroidBuildService.queued(game.titleId()) ? getString(R.string.build_queued)
+                    : hasBuildPath(game) ? "Not built yet" : "No launchable build";
+            heading(page, readiness, 16, TEXT);
+            heading(page, "Runtime support can be checked after a build is ready.", 14, SUBTLE);
+            return;
+        }
+
+        Intent hosted = hostedSetup(game);
+        Intent launch = hosted == null ? buildIntent(game) : hosted;
+        heading(page, "Build ready", 16, TEXT);
+        heading(page, hosted == null ? "Standalone Android app" : "Hosted by Vita Native", 14, SUBTLE);
+        heading(page, "Reported runtime support", 18, TEXT).setAccessibilityHeading(true);
+        Bundle metadata = runtimeMetadata(launch);
+        if (metadata == null) heading(page, "The build did not provide runtime details.", 15, SUBTLE);
+        else {
+            heading(page, "Vita Native graphics controls: "
+                    + (metadata.getBoolean(NATIVE_GRAPHICS) ? "Reported" : "Not reported"), 15, SUBTLE);
+            heading(page, "Vita Native game settings: "
+                    + (acceptsGameSettingsMetadata(metadata) ? "Reported" : "Not reported"), 15, SUBTLE);
+        }
+        heading(page, "This shows what the build reports. It does not test gameplay.", 14, SUBTLE);
+    }
+
+    private void buildDeveloperDiagnostics(LinearLayout page, Game game) {
+        String device = "Vita Native " + version() + "\n" + Build.MANUFACTURER + " " + Build.MODEL
                 + "\nAndroid " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
-                + "\nABIs: " + String.join(", ", Build.SUPPORTED_ABIS)
-                + "\n" + game.titleId() + " / " + buildPackage(game)
-                + (installed(game) ? " installed" : " missing");
+                + "\nABIs: " + String.join(", ", Build.SUPPORTED_ABIS);
+        String buildStatus;
+        if (gameStorageUnavailable(game)) buildStatus = getString(R.string.game_storage_unavailable);
+        else if (installed(game)) buildStatus = "Build ready to launch";
+        else if (AndroidBuildService.building(game.titleId())) buildStatus = "Building";
+        else if (AndroidBuildService.queued(game.titleId())) buildStatus = getString(R.string.build_queued);
+        else buildStatus = "No playable build";
+        String gameInfo = game.name() + " (" + game.titleId() + ")"
+                + "\nBuild status: " + buildStatus + "\nPackage target: " + buildPackage(game);
+
+        heading(page, "App and device", 18, TEXT).setAccessibilityHeading(true);
+        heading(page, device, 15, SUBTLE);
+        heading(page, "Selected game", 18, TEXT).setAccessibilityHeading(true);
+        heading(page, gameInfo, 15, SUBTLE);
+        settingRow(page, "Copy diagnostics", "Copies this summary only. Nothing is sent.", () -> {
+            String summary = "App and device\n" + device + "\n\nSelected game\n" + gameInfo;
+            getSystemService(ClipboardManager.class).setPrimaryClip(
+                    ClipData.newPlainText("Vita Native diagnostics", summary));
+            status.setText("Diagnostics copied.");
+        });
     }
 
     private void buildUserSettings(LinearLayout page) {
         UserProfiles.Profile current = profiles.active();
-        heading(page, "Each profile has its own launcher defaults and per-game overrides.", 15, SUBTLE);
         if (settingsPage == 1) {
-            action(page, "Import Vita3K user", false, this::pickVita3kUser);
-            heading(page, current.vita3kFolder() == null ? "No Vita3K user folder linked to this profile."
-                    : "Vita3K user folder linked to " + current.name(), 15, SUBTLE);
-            heading(page, "Import links a folder to a new profile. Native game saves are managed by the runtime.", 15, SUBTLE);
+            heading(page, "Transfer game saves", 20, TEXT).setAccessibilityHeading(true);
+            heading(page, "Link your Vita3K storage folder in Edit setup. Then open the game's Saves page "
+                    + "and choose Import Vita3K save. You don't need a new profile.", 15, SUBTLE);
+            var source = new LibraryFiles(this).vita3kSource();
+            String sourceStatus = source == null ? "No Vita3K source linked for save transfer."
+                    : !hasReadAccess(source.root()) ? "Android read access to the save source is missing."
+                    : source.users() == null ? "Source linked, but no Vita3K user folders were found."
+                    : "Vita3K save source linked.";
+            settingRow(page, "Open source setup", sourceStatus, () -> openSetup(SetupStep.FOLDERS));
+
+            heading(page, "Optional profile link", 20, TEXT).setAccessibilityHeading(true);
+            String profileStatus = current.vita3kFolder() == null ? "No Vita3K user folder linked to this profile."
+                    : hasReadAccess(Uri.parse(current.vita3kFolder())) ? "Profile folder linked; Android read access granted."
+                    : "Profile folder linked, but Android read access is missing.";
+            heading(page, profileStatus, 14, SUBTLE);
+            settingRow(page, "Create profile with a linked Vita3K folder",
+                    "Switches to the new profile. Does not copy saves.", this::pickVita3kUser);
             return;
         }
-        action(page, "Switch profile  ·  " + current.name(), false, this::chooseProfile);
-        action(page, "Add local profile", false, () -> addProfile(null));
+        heading(page, "Active profile", 18, TEXT).setAccessibilityHeading(true);
+        heading(page, current.name(), 22, TEXT);
+        heading(page, "Vita Native profiles are separate from Android users. Each profile has its own app settings "
+                + "and per-game overrides. Local game saves are shared by title within this Android user.", 15, SUBTLE);
+        if (profiles.all().size() > 1) action(page, "Switch profile", false, this::chooseProfile);
+        settingRow(page, "Add local profile", "Creating a profile switches to it right away.", () -> addProfile(null));
         if (current.vita3kFolder() != null) {
             Uri folder = Uri.parse(current.vita3kFolder());
             boolean linked = hasReadAccess(folder);
             heading(page, linked ? "Vita3K user folder linked." : "Vita3K folder access expired.", 15, SUBTLE);
         }
-        heading(page, "Import links the folder to a new profile. Game saves are managed by the native build.",
-                15, SUBTLE);
         if (profiles.canRemove(current)) {
-            action(page, "Remove current profile", false, () -> confirmRemoveProfile(current));
+            heading(page, "Remove profile", 18, TEXT).setAccessibilityHeading(true);
+            settingRow(page, "Remove current profile", "Deletes its app settings and returns to Default",
+                    () -> confirmRemoveProfile(current));
+        } else {
+            heading(page, "The Default profile cannot be removed.", 14, SUBTLE);
         }
     }
 
@@ -2534,7 +3195,8 @@ public final class LibraryActivity extends Activity {
 
     private void confirmRemoveProfile(UserProfiles.Profile profile) {
         new AlertDialog.Builder(this).setTitle("Remove " + profile.name() + "?")
-                .setMessage("This deletes the profile's Vita Native preferences. Game saves stay in their original folders.")
+                .setMessage("This deletes this profile's Vita Native settings and switches to Default. "
+                        + "Local game saves are shared by title and are not deleted.")
                 .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Remove profile", (dialog, which) -> {
                     profiles.remove(profile);
@@ -2572,9 +3234,9 @@ public final class LibraryActivity extends Activity {
     }
 
     private void pickVita3kUser() {
-        new AlertDialog.Builder(this).setTitle("Import Vita3K user")
+        new AlertDialog.Builder(this).setTitle("Link a Vita3K user folder to a new profile")
                 .setMessage("Choose the Vita3K user folder that contains savedata, such as ux0/user/00. "
-                        + "If Android hides your Vita3K folder, use a copy in shared storage.")
+                        + "If Android hides your Vita3K folder, use a copy in shared storage. This does not copy saves into Vita Native.")
                 .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Choose folder", (dialog, which) -> {
                     Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -2615,7 +3277,8 @@ public final class LibraryActivity extends Activity {
         nameField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(36)});
         if (vita3kFolder != null) nameField.setText("Vita3K user");
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(vita3kFolder == null ? "Add local profile" : "Import Vita3K user")
+                .setTitle(vita3kFolder == null ? "Add local profile" : "Create linked profile")
+                .setMessage("Vita Native switches to the new profile as soon as you create it.")
                 .setView(nameField).setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton("Create profile", null).create();
         dialog.setOnDismissListener(ignored -> pendingVita3kUser = null);
@@ -2693,17 +3356,6 @@ public final class LibraryActivity extends Activity {
             int checked = override && !preferences.contains(preference) ? 0 : stored - first + (override ? 1 : 0);
             new AlertDialog.Builder(this).setTitle(label)
                     .setSingleChoiceItems(choices.toArray(new String[0]), checked, (dialog, index) -> {
-                        if ("lsfg".equals(name)) {
-                            int engine = index - (override ? 1 : 0) + first;
-                            if (engine == 2 && !FrameGeneration.ready(this)) {
-                                Toast.makeText(this, "Import Lossless.dll first.", Toast.LENGTH_SHORT).show();
-                                return;
-                            }
-                            if (engine == 3 && !FrameGeneration.zeroAvailable(this)) {
-                                Toast.makeText(this, "This build does not include ZeroFG.", Toast.LENGTH_SHORT).show();
-                                return;
-                            }
-                        }
                         if (override && index == 0) preferences.edit().remove(preference).apply();
                         else preferences.edit().putInt(preference, index - (override ? 1 : 0) + first).apply();
                         rememberTab();
@@ -2728,11 +3380,15 @@ public final class LibraryActivity extends Activity {
             availableSpace.setText(Formatter.formatFileSize(this, free) + " free on internal storage\n"
                     + BuildFolderSpace.summary(this, new VitaNativeStorage(this).location()));
         }
-        if (connectedDisplay != null) {
-            Display[] displays = secondaryDisplays();
-            connectedDisplay.setText(displays.length == 0 ? "No secondary display available."
-                    : "Secondary display available: " + displays[0].getName());
-        }
+        refreshConnectedDisplays();
+    }
+
+    private void refreshConnectedDisplays() {
+        if (connectedDisplay == null) return;
+        var names = java.util.Arrays.stream(secondaryDisplays()).map(Display::getName)
+                .collect(java.util.stream.Collectors.toList());
+        String latest = SettingsValues.externalDisplayStatus(names);
+        if (!latest.contentEquals(connectedDisplay.getText())) connectedDisplay.setText(latest);
     }
 
     private Display[] secondaryDisplays() {
@@ -3161,14 +3817,11 @@ public final class LibraryActivity extends Activity {
             return;
         }
         if (request == IMPORT_DRIVER) {
-            String scope = driverScope;
-            driverScope = null;
-            if (scope != null && result == RESULT_OK && data != null) {
+            if (result == RESULT_OK && data != null) {
                 java.util.ArrayList<Uri> imports = new java.util.ArrayList<>();
                 if (data.getClipData() != null) {
                     for (int i = 0; i < data.getClipData().getItemCount(); i++) imports.add(data.getClipData().getItemAt(i).getUri());
                 } else if (data.getData() != null) imports.add(data.getData());
-                SharedPreferences importingProfile = preferences;
                 status.setText("Reading driver packages…");
                 new Thread(() -> {
                     GpuDrivers drivers = new GpuDrivers(this);
@@ -3178,7 +3831,6 @@ public final class LibraryActivity extends Activity {
                             GpuDrivers.Driver driver = drivers.inspect(uri);
                             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                             drivers.add(driver);
-                            if (imports.size() == 1) importingProfile.edit().putString(scope, uri.toString()).apply();
                             added++;
                         } catch (Exception ignored) {
                             // Report rejected packages in the import result.

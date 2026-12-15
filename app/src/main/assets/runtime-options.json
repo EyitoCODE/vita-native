@@ -128,7 +128,7 @@
         "F24"
       ],
       "labels": [
-        "none",
+        "Unbound",
         "A",
         "B",
         "C",
@@ -338,7 +338,7 @@
     },
     {
       "key": "full_res_world",
-      "label": "Full-resolution world buffers",
+      "label": "Full-resolution effects",
       "section": "GRAPHICS",
       "group": "Advanced",
       "values": [
@@ -385,7 +385,7 @@
       "key": "fsr",
       "label": "FSR upscaling",
       "section": "GRAPHICS",
-      "group": "Advanced",
+      "group": "Upscaling",
       "values": [
         "0",
         "1"
@@ -401,7 +401,7 @@
       "key": "perf_log",
       "label": "Record performance log",
       "section": "GRAPHICS",
-      "group": "Performance",
+      "group": "Advanced",
       "values": [
         "0",
         "1"
@@ -505,7 +505,7 @@
     },
     {
       "key": "audio_buffers",
-      "label": "Audio buffers",
+      "label": "Audio buffering",
       "section": "CONSOLE",
       "group": "Audio",
       "values": [
@@ -515,10 +515,10 @@
         "4"
       ],
       "labels": [
-        "1 (low latency)",
-        "2",
-        "3",
-        "4"
+        "Low latency (1)",
+        "More buffering (2)",
+        "High buffering (3)",
+        "Maximum buffering (4)"
       ],
       "requires": "",
       "environment": "RECOMP_AUDIO_QUEUE",
@@ -526,7 +526,7 @@
     },
     {
       "key": "audio_sync_trim_ms",
-      "label": "Audio sync adjustment (ms)",
+      "label": "Audio sync adjustment",
       "section": "CONSOLE",
       "group": "Audio",
       "min": -100,
@@ -618,9 +618,9 @@
     },
     {
       "key": "online",
-      "label": "Online services",
+      "label": "Online play",
       "section": "CONSOLE",
-      "group": "Online",
+      "group": "Game",
       "values": [
         "0",
         "1"
@@ -669,7 +669,7 @@
     },
     {
       "key": "shoulder_buttons",
-      "label": "L/R shoulder buttons",
+      "label": "Default buttons for Vita L/R",
       "section": "CONTROLS",
       "group": "Game controls",
       "values": [
@@ -677,15 +677,15 @@
         "bumpers"
       ],
       "labels": [
-        "Triggers",
-        "Bumpers"
+        "L2/R2 (triggers)",
+        "L1/R1 (bumpers)"
       ],
       "requires": "",
       "default": "triggers"
     },
     {
       "key": "touch_cursor_speed",
-      "label": "Touch cursor speed",
+      "label": "Base cursor speed",
       "section": "CONTROLS",
       "group": "Touch",
       "min": 0.25,
@@ -696,7 +696,7 @@
     },
     {
       "key": "osb_size",
-      "label": "Touch button size",
+      "label": "On-screen button size",
       "section": "CONTROLS",
       "group": "Touch",
       "min": 0.75,
@@ -751,7 +751,7 @@
     },
     {
       "key": "gyro",
-      "label": "Gyroscope",
+      "label": "Controller gyroscope",
       "section": "CONTROLS",
       "group": "Motion",
       "values": [
@@ -799,12 +799,10 @@
       "group": "Motion",
       "values": [
         "light",
-        "webcam",
         "dark"
       ],
       "labels": [
         "Simulated lamp",
-        "Device camera",
         "Dark frame"
       ],
       "requires": "",
@@ -829,7 +827,7 @@
     },
     {
       "key": "raw_look",
-      "label": "Direct mouse aim",
+      "label": "Aim mode",
       "section": "CONTROLS",
       "group": "Mouse",
       "values": [
@@ -837,8 +835,8 @@
         "1"
       ],
       "labels": [
-        "Off",
-        "On"
+        "Right stick",
+        "Direct (supported games)"
       ],
       "requires": "",
       "default": "1"
@@ -856,7 +854,7 @@
     },
     {
       "key": "mouse_invert",
-      "label": "Invert mouse Y",
+      "label": "Invert vertical look",
       "section": "CONTROLS",
       "group": "Mouse",
       "values": [
@@ -1250,7 +1248,7 @@
     },
     {
       "key": "menu_lang",
-      "label": "In-game menu language",
+      "label": "Quick Settings language",
       "section": "HELP",
       "group": "Language",
       "values": [

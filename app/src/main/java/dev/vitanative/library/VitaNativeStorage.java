@@ -16,10 +16,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.security.DigestInputStream;
-import java.security.DigestOutputStream;
-import java.security.MessageDigest;
-import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -326,14 +322,11 @@ public final class VitaNativeStorage {
         return null;
     }
 
-    @FunctionalInterface
-    private interface Writer { void write(OutputStream output) throws Exception; }
-
     private void copyFile(Uri folder, String name, Path file) throws Exception {
         replace(folder, name, output -> Files.copy(file, output));
     }
 
-    private void replace(Uri folder, String name, Writer writer) throws Exception {
+    private void replace(Uri folder, String name, StorageCopy.Writer writer) throws Exception {
         synchronized (WRITES) {
             try (var channel = storageLock(); var lock = channel.lock()) {
                 replaceLocked(folder, name, writer);
@@ -346,36 +339,17 @@ public final class VitaNativeStorage {
                 StandardOpenOption.WRITE);
     }
 
-    private void replaceLocked(Uri folder, String name, Writer writer) throws Exception {
-        String transaction = UUID.randomUUID().toString();
-        Uri temp = create(folder, "application/octet-stream", "copy-" + transaction + ".part");
-        try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            try (var stream = resolver.openOutputStream(temp, "wt")) {
-                if (stream == null) throw new IOException("Android could not open the destination.");
-                writer.write(new DigestOutputStream(stream, digest));
+    private void replaceLocked(Uri folder, String name, StorageCopy.Writer writer) throws Exception {
+        StorageCopy.replace(new StorageCopy.Destination<Uri>() {
+            public Uri create(String label) throws IOException {
+                return VitaNativeStorage.this.create(folder, "application/octet-stream", label);
             }
-            byte[] expected = digest.digest();
-            try (var input = resolver.openInputStream(temp)) {
-                if (input == null) throw new IOException("Android could not reopen the destination.");
-                var verified = new DigestInputStream(input, digest);
-                byte[] buffer = new byte[128 * 1024];
-                while (verified.read(buffer) != -1) { /* Feed the digest. */ }
-            }
-            if (!MessageDigest.isEqual(expected, digest.digest())) throw new IOException("The storage copy did not verify.");
-            Uri old = find(folder, name, false);
-            Uri previous = old == null ? null : rename(old, "previous-" + transaction + ".zip");
-            try {
-                rename(temp, name);
-                temp = null;
-            } catch (IOException | RuntimeException failure) {
-                if (previous != null) rename(previous, name);
-                throw failure;
-            }
-            if (previous != null) discard(previous);
-        } finally {
-            if (temp != null) discard(temp);
-        }
+            public OutputStream openWrite(Uri file) throws IOException { return resolver.openOutputStream(file, "wt"); }
+            public java.io.InputStream openRead(Uri file) throws IOException { return resolver.openInputStream(file); }
+            public Uri find(String label) throws IOException { return VitaNativeStorage.this.find(folder, label, false); }
+            public Uri rename(Uri file, String label) throws IOException { return VitaNativeStorage.this.rename(file, label); }
+            public void discard(Uri file) { VitaNativeStorage.this.discard(file); }
+        }, name, writer);
     }
 
     private Uri rename(Uri file, String name) throws IOException {

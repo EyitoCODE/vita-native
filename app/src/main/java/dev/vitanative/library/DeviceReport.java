@@ -11,6 +11,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 
 final class DeviceReport {
+    static String bugTemplate(String version) {
+        return "Vita Native version: " + version + "\n"
+                + "Device model:\nAndroid version:\nGame title ID (if relevant):\n"
+                + "\nWhat failed (setup, build, launch, or gameplay):\n"
+                + "Steps to reproduce:\nExpected result:\nActual result:\n"
+                + "\nShort error excerpt (remove private paths and identifiers):\n";
+    }
+
     static String describe(Activity activity, boolean history) {
         var manager = activity.getSystemService(ActivityManager.class);
         var ram = new ActivityManager.MemoryInfo();

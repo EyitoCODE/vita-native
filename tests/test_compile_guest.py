@@ -85,7 +85,7 @@ Path(output).touch()
 
 
 class WorkerAuditTest(unittest.TestCase):
-    def measure(self, cap, memory_values):
+    def measure(self, cap, memory_values, profile="0", count=4):
         class Fixture:
             def __init__(self, *args):
                 self.done = False
@@ -114,9 +114,10 @@ class WorkerAuditTest(unittest.TestCase):
             for item in running:
                 item.done = True
 
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"VITA_QA_WORKER_CAP": cap}):
+        env = {"VITA_QA_WORKER_CAP": cap, "VITA_QA_COLD_PROFILE": profile, "VITA_QA_PEAK_MEMORY": "0"}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env):
             workspace = Path(tmp)
-            files = [workspace / f"{i}.c" for i in range(4)]
+            files = [workspace / f"fixture-private-name-{i}.c" for i in range(count)]
             for source in files:
                 source.touch()
             metrics = {}
@@ -141,6 +142,44 @@ class WorkerAuditTest(unittest.TestCase):
         self.assertIn("budget_wait_ms=0 live_wait_ms=100 both_wait_ms=0", live)
         self.assertIn("budget_wait_ms=0 live_wait_ms=0 both_wait_ms=100", both)
 
+    def test_profile_is_opt_in_and_does_not_require_a_cap(self):
+        self.assertEqual(self.measure("4", [], profile="yes"), {"compiled": 4, "peak_workers": 4})
+        measured = self.measure("4", [2100], profile="1")
+        self.assertEqual(measured["compiled"], 4)
+        self.assertNotIn("worker_audit", measured)
+        summary = measured["cold_profile"]
+        self.assertIn("slots=4 peak=2 samples=4 omitted=0", summary)
+        self.assertIn("occupied_slot_ms=400 pending_empty_slot_ms=200", summary)
+        self.assertIn("budget_wait_ms=100 live_wait_ms=0 both_wait_ms=0 drain_wait_ms=100", summary)
+        self.assertEqual(measured["cold_samples"], [(i, 0, 256, 100) for i in range(1, 5)])
+        self.assertNotIn("fixture-private-name", str(measured))
+
+    def test_profile_sample_count_is_bounded_without_dropping_work(self):
+        measured = self.measure("", [], profile="1", count=130)
+        self.assertEqual(measured["compiled"], 130)
+        self.assertIn("samples=128 omitted=2", measured["cold_profile"])
+        self.assertEqual(len(measured["cold_samples"]), 128)
+        self.assertEqual(measured["cold_samples"][-1][0], 128)
+
+    def test_profile_keeps_compiler_outputs_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "fixture.c"
+            src.write_text("fixture input", encoding="ascii")
+            command = [sys.executable, "-c",
+                       "import pathlib, sys; pathlib.Path(sys.argv[4]).write_bytes(pathlib.Path(sys.argv[2]).read_bytes())"]
+            artifacts = []
+            for profile in ("0", "1"):
+                work = root / profile
+                work.mkdir()
+                metrics = {}
+                env = {"VITA_QA_WORKER_CAP": "", "VITA_QA_COLD_PROFILE": profile}
+                with patch.dict(os.environ, env), patch.object(GUEST, "available_memory", return_value=3000 * GUEST.MIB):
+                    outputs = GUEST.compile_objects([src], work, command, 2, 3000 * GUEST.MIB, metrics)
+                artifacts.append(outputs[0].read_bytes())
+                self.assertEqual("cold_profile" in metrics, profile == "1")
+            self.assertEqual(artifacts, [b"fixture input", b"fixture input"])
+
     def test_unknown_memory_is_not_a_sample(self):
         info = self.measure("3", [0]*5)["worker_audit"]
         self.assertIn("min_free_mib=0 known_free=0 missing=5", info)
@@ -158,6 +197,61 @@ class CompilerPauseTest(unittest.TestCase):
                     sleep.assert_called_once()
                 self.assertFalse(control.requested())
 
+
+
+class CompilerRssTest(unittest.TestCase):
+    def process(self, proc, pid, parent, rss, hwm, children=b""):
+        root = proc / str(pid)
+        task = root / "task" / str(pid)
+        task.mkdir(parents=True)
+        (root / "status").write_bytes(
+            f"Name:\tprivate-fixture\nPPid:\t{parent}\nVmRSS:\t{rss} kB\nVmHWM:\t{hwm} kB\n".encode())
+        (task / "children").write_bytes(children)
+
+    def test_includes_nested_processes_once_without_opening_unrelated_pids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            self.process(proc, 21, 20, 1024, 2048, b"22 23 ")
+            self.process(proc, 22, 21, 3072, 4096, b"24 ")
+            self.process(proc, 23, 21, 512, 768)
+            self.process(proc, 24, 22, 256, 512)
+            task = proc / "21" / "task" / "99"
+            task.mkdir()
+            (task / "children").write_bytes(b"22 ")
+            self.process(proc, 400, 1, 99999, 99999)
+            self.assertEqual(GUEST.compiler_tree_rss(21, 20, proc), (2048, 4864, 3))
+
+    def test_races_or_unreadable_descendants_do_not_become_zero_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            self.process(proc, 21, 20, 90, 100, b"22 23 ")
+            self.process(proc, 22, 77, 99999, 99999)
+            self.assertEqual(GUEST.compiler_tree_rss(21, 20, proc), (100, None, 0))
+            self.assertEqual(GUEST.compiler_tree_rss(21, 99, proc), (None, None, 0))
+            self.assertEqual(GUEST.compiler_tree_rss(77, 20, proc), (None, None, 0))
+
+    def test_probe_is_rate_limited_and_tracks_incomplete_frames_separately(self):
+        class Child:
+            def __init__(self, pid):
+                self.pid = pid
+
+        left, right = Child(21), Child(22)
+        probe = GUEST.CompilerRssProbe()
+        running = {left: None, right: None}
+        objects = {left: (1,), right: (2,)}
+        with patch.object(GUEST, "compiler_tree_rss", side_effect=[
+                (1000, 1800, 1), (900, None, 0), (1200, 2000, 1), (1100, 1300, 0)]) as tree:
+            with patch.object(GUEST.time, "monotonic_ns", side_effect=[0, 1_000_000, 100_000_000,
+                                                                       500_000_000, 501_000_000]):
+                for _ in range(3):
+                    probe.tick(running, objects)
+            self.assertEqual(tree.call_count, 4)
+        metrics = {}
+        probe.report(metrics, [(1,), (2,), (3,)])
+        self.assertEqual(metrics["rss_profile"], "frames=2 complete_frames=1 probe_ms=2 peak_complete_rss_kib=3300")
+        self.assertEqual(metrics["rss_samples"], [(1, 2, 2, 2, 1200, 2000, 1),
+                                                   (2, 2, 2, 1, 1100, 1300, 0),
+                                                   (3, 0, 0, 0, 0, 0, 0)])
 
 
 class ObjectCacheTest(unittest.TestCase):
