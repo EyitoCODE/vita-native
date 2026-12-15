@@ -816,20 +816,65 @@ final class LibraryFiles {
                 throw new IOException("Cannot read that folder. Choose it again in Android's file picker.");
             }
         }
-        final String unreadable = "Could not read that ZIP. Save a local copy on this device and choose it again.";
+        return readBuildZip(source, BuildSourceInfo::readZip);
+    }
+
+    @FunctionalInterface
+    private interface BuildZipReader<T> {
+        T read(java.util.zip.ZipFile zip) throws IOException;
+    }
+
+    private <T> T readBuildZip(Uri source, BuildZipReader<T> reader) throws IOException {
         try (var descriptor = resolver.openFileDescriptor(source, "r")) {
-            if (descriptor == null) throw new IOException(unreadable);
-            java.util.zip.ZipFile zip;
+            if (descriptor == null) throw new IOException("The selected ZIP could not be opened.");
+            java.util.zip.ZipFile direct = null;
             try {
-                zip = new java.util.zip.ZipFile("/proc/self/fd/" + descriptor.getFd());
-            } catch (IOException badZip) {
-                throw new IOException(unreadable);
+                direct = new java.util.zip.ZipFile("/proc/self/fd/" + descriptor.getFd());
+            } catch (IOException | SecurityException cannotReopen) {
+                // A document grant gives access to the descriptor, not necessarily its backing path.
             }
-            try (zip) {
-                return BuildSourceInfo.readZip(zip);
+            if (direct != null) {
+                try (var zip = direct) {
+                    return reader.read(zip);
+                }
             }
+            return readBuildZipSnapshot(descriptor, reader);
         } catch (java.io.FileNotFoundException | SecurityException inaccessible) {
-            throw new IOException(unreadable);
+            throw new IOException("The selected ZIP cannot be read. Choose it again or reconnect its drive.");
+        }
+    }
+
+    private <T> T readBuildZipSnapshot(android.os.ParcelFileDescriptor descriptor,
+                                       BuildZipReader<T> reader) throws IOException {
+        var cache = context.getCacheDir();
+        long reserve = 512L * 1024 * 1024;
+        long limit = Math.max(0L, cache.getUsableSpace() - reserve);
+        String lowSpace = "Not enough internal space to check this ZIP. Free space or choose an extracted game folder.";
+        if (descriptor.getStatSize() > limit || limit == 0) throw new IOException(lowSpace);
+        var staged = java.nio.file.Files.createTempFile(cache.toPath(), "game-zip-check-", ".tmp");
+        try {
+            // A duplicate has independent lifetime. Nothing from this preview is imported.
+            try (var stream = new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    android.os.ParcelFileDescriptor.dup(descriptor.getFileDescriptor()));
+                 var out = java.nio.file.Files.newOutputStream(staged)) {
+                byte[] chunk = new byte[256 * 1024];
+                long total = 0;
+                for (int count; (count = stream.read(chunk)) != -1;) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new java.io.InterruptedIOException("ZIP check interrupted.");
+                    }
+                    if (count > limit - total) throw new IOException(lowSpace);
+                    out.write(chunk, 0, count);
+                    total += count;
+                }
+            }
+            try (var zip = new java.util.zip.ZipFile(staged.toFile())) {
+                return reader.read(zip);
+            } catch (java.util.zip.ZipException malformed) {
+                throw new IOException("The selected file is not a complete game ZIP.");
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(staged);
         }
     }
 
@@ -855,28 +900,11 @@ final class LibraryFiles {
         if (header.length < 4 || header[0] != 'P' || header[1] != 'K' || header[2] != 3 || header[3] != 4) {
             throw new IOException("Choose a readable game ZIP containing the extracted game files.");
         }
-        try (var descriptor = resolver.openFileDescriptor(source, "r")) {
-            if (descriptor == null) throw new IOException("The selected file cannot be opened. Choose it again.");
-            java.util.zip.ZipFile zip;
-            try {
-                zip = new java.util.zip.ZipFile("/proc/self/fd/" + descriptor.getFd());
-            } catch (java.util.zip.ZipException malformed) {
-                if (descriptor.getStatSize() >= 0) throw new IOException("The game ZIP is incomplete or damaged. Choose another copy.");
-                return new BuildFileCheck(null, false, true);
-            } catch (IOException notSeekable) {
-                // Some readable providers only stream the file. Import still validates it before compilation.
-                return new BuildFileCheck(null, false, true);
-            }
-            try (zip) {
-                VitaExecutable executable = BuildSourceInfo.checkZip(zip, titleId, requireMetadata);
-                if (executable == VitaExecutable.PFS) {
-                    if (!packageSupport) throw new IOException(context.getString(R.string.build_game_pfs));
-                } else executable.requireUsable(context, packageSupport);
-                return new BuildFileCheck(executable, false, false);
-            }
-        } catch (java.io.FileNotFoundException | SecurityException inaccessible) {
-            throw new IOException("The selected file cannot be read. Choose it again or reconnect its drive.");
-        }
+        VitaExecutable executable = readBuildZip(source, zip -> BuildSourceInfo.checkZip(zip, titleId, requireMetadata));
+        if (executable == VitaExecutable.PFS) {
+            if (!packageSupport) throw new IOException(context.getString(R.string.build_game_pfs));
+        } else executable.requireUsable(context, packageSupport);
+        return new BuildFileCheck(executable, false, false);
     }
 
     byte[] folderMetadata(Uri source) throws IOException {
