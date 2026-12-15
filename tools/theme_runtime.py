@@ -4,6 +4,65 @@ from pathlib import Path
 import shutil
 
 
+def apply_session_hold(path):
+    """Keep Android's explicit session hold independent of the native quick-menu pause."""
+    source = path.read_text(encoding="utf-8")
+    if "vitaSetSessionHold" in source:
+        return
+
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"Unsupported session pause anchor: {old}")
+        source = source.replace(old, new)
+
+    replace("#include <atomic>", "#include <atomic>\n#include <mutex>")
+    replace("static void apply_pause(void) { display_set_paused(g_open || g_paused); }", """static std::atomic<bool> g_vita_session_hold{false};
+static std::mutex g_vita_pause_lock;
+static void apply_pause(void) {
+    std::lock_guard<std::mutex> lock(g_vita_pause_lock);
+    display_set_paused(g_open || g_paused || g_vita_session_hold);
+}
+#ifdef __ANDROID__
+#include <jni.h>
+extern "C" JNIEXPORT void JNICALL
+Java_org_projectnativ_app_NativActivity_vitaSetSessionHold(JNIEnv *, jobject, jboolean on) {
+    g_vita_session_hold.store(on == JNI_TRUE);
+    apply_pause();
+}
+#endif""")
+    replace("int overlay_game_paused(void) { return g_ctx && (g_open || g_paused); }",
+            "int overlay_game_paused(void) { return g_vita_session_hold || (g_ctx && (g_open || g_paused)); }")
+    path.write_text(source, encoding="utf-8")
+
+
+
+def apply_android_menu_labels(path):
+    """Hide shortcut badges on Android actions without changing input bindings."""
+    source = path.read_text(encoding="utf-8")
+    if "vita_menu_shortcut(" in source:
+        return
+    anchor = "static void build_ui(void) {"
+    if source.count(anchor) != 1:
+        raise ValueError("Unsupported native menu builder")
+    source = source.replace(anchor, """#ifdef __ANDROID__
+static const char *vita_menu_shortcut(const char *) { return nullptr; }
+static const char *const vita_capture_label = "bar.capture";
+#else
+static const char *vita_menu_shortcut(const char *key) { return key; }
+static const char *const vita_capture_label = "foot.capture";
+#endif
+
+""" + anchor)
+    source = source.replace('ImGui::Button(ui_tr("foot.capture"))',
+                            'ImGui::Button(ui_tr(vita_capture_label))')
+    for label, key in (("bar.capture", "F12"), ("bar.full_menu", "F10"),
+                       ("bar.cycle", "F2"), ("bar.cycle", "F1")):
+        source = source.replace(f'MenuItem(ui_tr("{label}"), "{key}")',
+                                f'MenuItem(ui_tr("{label}"), vita_menu_shortcut("{key}"))')
+    path.write_text(source, encoding="utf-8")
+
+
 def apply_quick_menu(path):
     source = path.read_text(encoding="utf-8")
     if "Vita Native Android quick menu" in source:
@@ -175,9 +234,11 @@ def main():
             menu = menu.replace("ImGuiID *ids) {", "ImGuiID *ids, bool filled_selection = false) {", 1)
             menu = menu.replace("ui::tabs_row(p, n, &v)", "ui::tabs_row(p, n, &v, filled_selection)")
             shell.write_text(menu, encoding="utf-8")
+        apply_session_hold(overlay)
         apply_quick_menu(overlay)
         apply_compact_quick_menu(overlay)
         apply_quick_style(overlay)
+        apply_android_menu_labels(overlay)
     android = root / "runtime/platform/android"
     resources = Path(__file__).resolve().parents[1] / "app/src/main/res"
     shutil.copytree(resources, android / "vitanative-res", dirs_exist_ok=True)

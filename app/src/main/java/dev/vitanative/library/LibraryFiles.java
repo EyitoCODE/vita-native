@@ -514,6 +514,8 @@ final class LibraryFiles {
         if (version.isEmpty()) version = meta.getString(id+".version","");
         if (!label.equals(meta.getString(id+".title","")) || !version.equals(meta.getString(id+".version","")))
             meta.edit().putString(id+".title",label).putString(id+".version",version).apply();
+        var custom = CustomCovers.load(context, id);
+        if (custom != null) return new Entry(new Game(id,label,version),custom,entry.source());
         var art = entry.artwork();
         Uri cover = covers.get(id);
         if (cover != null) {

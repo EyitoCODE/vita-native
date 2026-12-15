@@ -61,7 +61,11 @@ public final class LibraryActivity extends Activity {
     private static final int IMPORT_GRAPHICS = 40;
     private static final int EXPORT_GRAPHICS = 41;
     private static final int EXPORT_FRONTEND = 42;
+    private static final int IMPORT_COVER = 43;
     private String frontendText;
+    private String coverPickerTitle, overviewCoverTitle;
+    private android.widget.ImageView overviewArt;
+    private Button overviewCoverPick, overviewCoverRemove;
     private String graphicsTitle, graphicsProfile;
     private static final java.util.concurrent.Executor SAVE_WORKER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -150,7 +154,10 @@ public final class LibraryActivity extends Activity {
         super.onCreate(state);
         RegionalEditions.load(this);
         runtimeSettings = new RuntimeSettings(this);
-        if (state != null) frontendText = state.getString("frontend_text");
+        if (state != null) {
+            frontendText = state.getString("frontend_text");
+            coverPickerTitle = state.getString("cover_picker_title");
+        }
         appUpdates = new AppUpdates(this, () -> {
             if (active == Tab.SETTINGS && section == Section.ABOUT && settingsPage == 3) refreshSettings(false);
         });
@@ -214,6 +221,7 @@ public final class LibraryActivity extends Activity {
                 if (isDestroyed() || isFinishing()) return;
                 List<LibraryFiles.Entry> previousEntries = libraryEntries;
                 libraryEntries = discovered.entries();
+                updateGameCover();
                 localUpdates = discovered.updates();
                 catalogLoaded = true;
                 unavailableLocations = discovered.unavailable();
@@ -289,6 +297,7 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("frontend_text",frontendText);
+        state.putString("cover_picker_title", coverPickerTitle);
         state.putString("selected", selected.titleId());
         state.putString("selected_name", selected.name());
         state.putString("selected_version", selected.version());
@@ -598,6 +607,9 @@ public final class LibraryActivity extends Activity {
     }
 
     private void showPage(boolean focusTab) {
+        overviewArt = null;
+        overviewCoverTitle = null;
+        overviewCoverPick = overviewCoverRemove = null;
         if (setupStep != null) {
             showSetup();
             return;
@@ -798,7 +810,9 @@ public final class LibraryActivity extends Activity {
             if (entry.artwork() != null) {
                 Drawable artwork = entry.artwork();
                 int artSize = dp(compact ? 36 : 100);
-                artwork.setBounds(0, 0, artSize, artSize);
+                int w = Math.max(1, artwork.getIntrinsicWidth()), h = Math.max(1, artwork.getIntrinsicHeight());
+                int edge = Math.max(w, h);
+                artwork.setBounds(0, 0, Math.max(1, w * artSize / edge), Math.max(1, h * artSize / edge));
                 card.setCompoundDrawables(null, artwork, null, null);
                 card.setCompoundDrawablePadding(dp(compact ? 3 : 8));
             } else addInstalledIcon(card, game, compact);
@@ -979,15 +993,11 @@ public final class LibraryActivity extends Activity {
         cardLayout.setMarginEnd(wide ? dp(14) : 0);
         cardLayout.bottomMargin = dp(12);
         layout.addView(gameCard, cardLayout);
-        Drawable artwork = libraryEntries.stream().filter(entry -> game.titleId().equals(entry.game().titleId()))
-                .map(LibraryFiles.Entry::artwork).filter(java.util.Objects::nonNull).findFirst().orElse(null);
-        if (artwork != null) {
-            android.widget.ImageView art = new android.widget.ImageView(this);
-            art.setImageDrawable(artwork);
-            art.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            gameCard.addView(art, new LinearLayout.LayoutParams(-1, dp(spacious && wide ? 120 : 48)));
-        }
+        overviewCoverTitle = game.titleId();
+        overviewArt = new android.widget.ImageView(this);
+        overviewArt.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        overviewArt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        gameCard.addView(overviewArt, new LinearLayout.LayoutParams(-1, dp(spacious && wide ? 120 : 48)));
         heading(gameCard, game.name(), spacious ? 22 : 20, TEXT).setAccessibilityHeading(true);
         heading(gameCard, game.titleId() + (game.version().isEmpty() ? "" : " · " + game.version()),
                 spacious ? 14 : 13, SUBTLE);
@@ -1010,6 +1020,10 @@ public final class LibraryActivity extends Activity {
         action(gameCard, canBuild || gameStorageUnavailable(game) ? primaryLabel(game) : getString(R.string.play), true,
                 () -> primaryGameAction(game)).setEnabled(installed(game) || canBuild || gameStorageUnavailable(game));
 
+        overviewCoverPick = action(gameCard, "Import cover art", false, () -> chooseCover(game));
+        overviewCoverRemove = action(gameCard, "Remove custom cover", false, () -> removeCover(game));
+        updateGameCover();
+
         LinearLayout areas = new LinearLayout(this);
         areas.setOrientation(LinearLayout.VERTICAL);
         layout.addView(areas, wide ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
@@ -1030,6 +1044,71 @@ public final class LibraryActivity extends Activity {
         var more = new java.util.LinkedHashMap<Section, Integer>();
         more.put(Section.GAME_TOOLS, R.string.game_menu_tools_summary);
         addGameSectionGroup(areas, 0, more, 1);
+    }
+
+    private void updateGameCover() {
+        if (overviewArt == null || editingGame == null || !editingGame.titleId().equals(overviewCoverTitle)) return;
+        Drawable artwork = libraryEntries.stream().filter(entry -> overviewCoverTitle.equals(entry.game().titleId()))
+                .map(LibraryFiles.Entry::artwork).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        if (artwork != null && artwork.getConstantState() != null)
+            artwork = artwork.getConstantState().newDrawable(getResources()).mutate();
+        overviewArt.setImageDrawable(artwork);
+        overviewArt.setVisibility(artwork == null ? View.GONE : View.VISIBLE);
+        boolean custom = CustomCovers.has(this, overviewCoverTitle);
+        overviewCoverPick.setText(custom ? "Change cover art" : "Import cover art");
+        if (!custom && overviewCoverRemove.hasFocus()) overviewCoverPick.requestFocus();
+        overviewCoverRemove.setVisibility(custom ? View.VISIBLE : View.GONE);
+    }
+
+    private void chooseCover(Game game) {
+        if (saving) return;
+        coverPickerTitle = game.titleId();
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                        new String[]{"image/png", "image/jpeg", "image/webp"})
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(picker, IMPORT_COVER); }
+        catch (ActivityNotFoundException error) {
+            coverPickerTitle = null;
+            saveResult("No Android file picker is available.");
+        }
+    }
+
+    private void previewCover(String title, Uri uri) {
+        runFileTask("Could not read cover art", () -> CustomCovers.preview(this, uri), image -> {
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(20), dp(8), dp(20), dp(8));
+            var preview = new android.widget.ImageView(this);
+            preview.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            preview.setImageBitmap(image);
+            preview.setContentDescription("Selected cover art preview");
+            body.addView(preview, new LinearLayout.LayoutParams(-1, dp(220)));
+            new AlertDialog.Builder(this).setTitle("Preview cover art").setView(body)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton("Use cover", (dialog, which) ->
+                            runFileTask("Could not save cover art", () -> {
+                                CustomCovers.save(this, title, image);
+                                return "Cover art updated.";
+                            }, this::coverChanged)).show();
+        });
+    }
+
+    private void removeCover(Game game) {
+        new AlertDialog.Builder(this).setTitle("Remove custom cover?")
+                .setMessage("The library will return to its automatic artwork, if available.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Remove", (dialog, which) ->
+                        runFileTask("Could not remove cover art", () -> {
+                            CustomCovers.remove(this, game.titleId());
+                            return "Custom cover removed.";
+                        }, this::coverChanged)).show();
+    }
+
+    private void coverChanged(String message) {
+        updateGameCover();
+        refreshLibrary();
+        saveResult(message);
     }
 
     private void addGameSectionGroup(LinearLayout parent, int title,
@@ -2998,6 +3077,13 @@ public final class LibraryActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == IMPORT_COVER) {
+            String title = coverPickerTitle;
+            coverPickerTitle = null;
+            if (HostedBuild.validTitle(title) && result == RESULT_OK && data != null && data.getData() != null)
+                previewCover(title, data.getData());
+            return;
+        }
         if (request == EXPORT_FRONTEND) {
             String content = frontendText;
             frontendText = null;

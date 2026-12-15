@@ -73,7 +73,8 @@ public final class AndroidBuildActivity extends Activity {
     private TextView batteryCheck;
     private TextView cpuCheck;
     private long nextCpuRead;
-    private boolean cpuDenied;
+    private boolean cpuSampling;
+    private boolean cpuPermissionDenied;
     private Button gameButton;
     private Button gameFolderButton;
     private TextView gameFeedback;
@@ -765,28 +766,46 @@ public final class AndroidBuildActivity extends Activity {
 
     private void renderCpuTemperature() {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (cpuDenied || now < nextCpuRead) return;
+        if (cpuSampling || now < nextCpuRead) return;
         nextCpuRead = now + 5000;
-        try {
-            android.os.HardwarePropertiesManager monitor =
-                    getSystemService(android.os.HardwarePropertiesManager.class);
-            if (monitor == null) return;
-            float max = Float.NEGATIVE_INFINITY;
-            float[] readings = monitor.getDeviceTemperatures(
-                    android.os.HardwarePropertiesManager.DEVICE_TEMPERATURE_CPU,
-                    android.os.HardwarePropertiesManager.TEMPERATURE_CURRENT);
-            for (float reading : readings) {
-                if (Float.isFinite(reading) && reading != android.os.HardwarePropertiesManager.UNDEFINED_TEMPERATURE) {
-                    max = Math.max(max, reading);
+        cpuSampling = true;
+        new Thread(() -> {
+            float value = readCpuTemperature();
+            runOnUiThread(() -> {
+                cpuSampling = false;
+                if (isFinishing() || isDestroyed()) return;
+                cpuCheck.setText(Float.isFinite(value)
+                        ? getString(R.string.build_cpu_temperature, value)
+                        : getString(R.string.build_cpu_unavailable));
+            });
+        }, "vita-cpu-temperature").start();
+    }
+
+    private float readCpuTemperature() {
+        if (!cpuPermissionDenied) {
+            try {
+                android.os.HardwarePropertiesManager monitor =
+                        getSystemService(android.os.HardwarePropertiesManager.class);
+                if (monitor != null) {
+                    float[] values = monitor.getDeviceTemperatures(
+                            android.os.HardwarePropertiesManager.DEVICE_TEMPERATURE_CPU,
+                            android.os.HardwarePropertiesManager.TEMPERATURE_CURRENT);
+                    float max = Float.NEGATIVE_INFINITY;
+                    if (values != null) for (float value : values) {
+                        if (Float.isFinite(value) && value > 0 && value <= 150
+                                && value != android.os.HardwarePropertiesManager.UNDEFINED_TEMPERATURE) {
+                            max = Math.max(max, value);
+                        }
+                    }
+                    if (Float.isFinite(max)) return max;
                 }
+            } catch (SecurityException denied) {
+                cpuPermissionDenied = true;
+            } catch (RuntimeException unavailable) {
+                // Some Android builds return no hardware readings.
             }
-            cpuCheck.setText(Float.isFinite(max) ? getString(R.string.build_cpu_temperature, max)
-                    : getString(R.string.build_cpu_unavailable));
-        } catch (SecurityException denied) {
-            cpuDenied = true;
-        } catch (RuntimeException unavailable) {
-            cpuCheck.setText(R.string.build_cpu_unavailable);
         }
+        return CpuTemperature.read(java.nio.file.Paths.get("/sys/class/thermal"));
     }
 
     private void renderBuildTelemetry(boolean activeBuild) {

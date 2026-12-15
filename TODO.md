@@ -13,6 +13,8 @@
 
 ## Future roadmap
 
+- **PS5 DualSense touchpad** - Map the controller touchpad to either the Vita front touchscreen or rear touch panel, with a per-game setting and a controller shortcut to switch surfaces. Prototype USB and Bluetooth support on Android first; fall back to existing touch controls when touchpad input is unavailable.
+
 - **Game shortcuts** — Verify home-screen pinning and copied Android intents on the final release candidate. Add frontend-specific exports where needed.
 - **Frontend integration** — Explore ES-DE, Daijishō and Beacon launch formats.
 - **Performance profiles** — Measure battery saver, balanced, performance and custom settings on the final release candidate.

@@ -12,6 +12,8 @@ Launchers that accept links can use `vitanative://play/PCSE00240`. Replace the e
 
 ## Library
 
+- In a title's **Game settings**, choose **Import cover art**, pick a PNG, JPEG, or WebP (up to 4 MiB), and confirm the preview. The app keeps a local resized copy for that exact title ID. Change it or choose **Remove custom cover** to return to automatic artwork. Different regional editions can have different covers. There is no Vita3K requirement, download, or game rebuild.
+
 - Place a PNG, JPEG or WebP named after the title ID in a linked game folder. Keep it under 4 MiB. The scanner uses this cover before embedded artwork and retains local thumbnails and title metadata. No network scraping is required.
 - In game settings, **Local compatibility and recommendations** keeps a personal rating and graphics snapshot by user, title and version. Saving a new snapshot replaces that version's previous one. Community reports remain separate.
 - A newer matching update PKG with readable metadata appears under build files for eligible games. Review it before building. The manual picker remains available.
@@ -22,6 +24,8 @@ Launchers that accept links can use `vitanative://play/PCSE00240`. Replace the e
 Save up to three button layouts per user in Controls. Applying a slot copies its bindings into the current settings scope. Rear cursor speed and axis inversion affect controller sticks. Gyro calibration estimates bias from a quiet interval after motion starts. Keep the controller still for two seconds.
 
 Use the game sidebar or **Ctrl+F9** for a PNG screenshot and **Ctrl+F10** to toggle a silent MP4. Tap the red indicator to stop. Clips target 30 FPS at up to 1280 × 720 and stop on pause or after five minutes. Capture uses the game surface, so separate Android overlays are excluded. Look in the Vita Native subfolders of Pictures and Movies.
+
+Tab S9 QA (Android 16): preview cancellation left the library unchanged; a bad PNG preserved the previous cover. PNG replacement remained visible after a cold restart, and removal restored the automatic-art fallback. The existing in-game save was unchanged.
 
 ## Storage
 

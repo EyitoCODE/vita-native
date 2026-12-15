@@ -268,12 +268,13 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
         super.onResume();
         if (saveSession != null) {{
             if (playtime == null) playtime = new dev.vitanative.library.HostedPlaytime(this, hostedTitle());
-            playtime.resume();
+            if (!vitaSessionHolding()) playtime.resume();
         }}
     }}
 
     @Override
     public void onPause() {{
+        vitaHoldGame(true);
         if (vitaCapture != null) vitaCapture.pause();
         if (playtime != null) playtime.pause();
         super.onPause();
@@ -298,6 +299,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
             throw new IllegalStateException(error.getMessage(), error);
         }}
         super.loadLibraries();
+        vitaPrimePauseBridge();
     }}
 
     @Override
@@ -310,13 +312,26 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
         }''')
     java = replace(java, 'import android.content.res.AssetManager;',
                    'import android.content.Intent;\nimport android.content.res.AssetManager;')
-    java = replace(java, '"Capture frame", "Exit to library"',
-                   '"Capture frame", "Export session logs", "Export performance CSV", "Screenshot to gallery · Ctrl+F9", "Start / stop silent clip · Ctrl+F10 (5 min)", "Exit to library"')
+    # Standalone and hosted builds both generate NativActivity, not a subclass.
+    java = replace(java, 'protected boolean vitaHostedPauseEnabled() { return false; }',
+                   'protected boolean vitaHostedPauseEnabled() { return saveSession != null; }')
+    java = replace(java, 'protected void vitaPauseChanged(boolean held) {}', """protected void vitaPauseChanged(boolean held) {
+        if (held && vitaCapture != null) vitaCapture.pause();
+        if (playtime != null) {
+            if (held) playtime.pause();
+            else playtime.resume();
+        }
+    }""")
+    java = replace(java, '"Pause game"};',
+                   '"Pause game", "Export session logs", "Export performance CSV", '
+                   '"Screenshot to gallery", "Start / stop silent clip (5 min)"};')
+    java = replace(java, 'new int[]{0, 5, 1, 2, 3, 4}', 'new int[]{0, 5, 1, 2, 3, 6, 7, 8, 9, 4}')
+    java = replace(java, 'new int[]{0, 1, 2, 3, 4}', 'new int[]{0, 1, 2, 3, 6, 7, 8, 9, 4}')
     java = replace(java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
-                   '                else if (action == 4) exportSessionLogs();\n'
-                   '                else if (action == 5 && gameHud != null) gameHud.export(EXPORT_HUD);\n'
-                   '                else if (action == 6 || action == 7) captureTools().capture(action == 7);\n'
-                   '                else if (action == 8) new android.app.AlertDialog.Builder(this)')
+                   '                else if (action == 6) exportSessionLogs();\n'
+                   '                else if (action == 7 && gameHud != null) gameHud.export(EXPORT_HUD);\n'
+                   '                else if (action == 8 || action == 9) captureTools().capture(action == 9);\n'
+                   '                else if (action == 4) new android.app.AlertDialog.Builder(this)')
     java = java.rstrip()[:-1] + '''
     private static final int EXPORT_SESSION_LOGS = 201;
     private static final int EXPORT_HUD = 202;
@@ -485,8 +500,9 @@ def add_activities(manifest, features, *, title, label, builder=False, debuggabl
     common = {'exported': 'false', 'process': ':game', 'screenOrientation': 'sensorLandscape',
               'theme': '@style/VitaNativeFullscreen',
               'taskAffinity': manifest.attrib['package'] + '.' + title.lower()}
+    # Keep the separate gameplay task in Recents so Home does not strand a paused session.
     setup = ET.SubElement(app, 'activity', {NS + key: value for key, value in dict(common,
-        name=SETUP, label=label, launchMode='singleTop', excludeFromRecents='true',
+        name=SETUP, label=label, launchMode='singleTop',
         configChanges='orientation|screenSize|keyboardHidden').items()})
     for name, value in (('dev.vitanative.graphics.v1', 'true'), ('dev.vitanative.features', features)):
         ET.SubElement(setup, 'meta-data', {NS + 'name': name, NS + 'value': value})

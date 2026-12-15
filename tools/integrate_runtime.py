@@ -11,6 +11,69 @@ SIDEBAR = r'''
     private float vitaEdgeX, vitaEdgeY;
     private boolean vitaPanel, vitaSwipeConsumed;
     private boolean vitaQuickStateAvailable = true;
+    private boolean vitaSessionHeld, vitaHoldBridgeAvailable = true, vitaResumeKeyDown;
+    private android.widget.FrameLayout vitaResumeOverlay;
+    private native void vitaSetSessionHold(boolean hold);
+
+    // Standalone exports keep their original lifecycle until they opt in to this hosted feature.
+    protected boolean vitaHostedPauseEnabled() { return false; }
+    protected void vitaPauseChanged(boolean held) {}
+    protected boolean vitaSessionHolding() { return vitaSessionHeld; }
+
+    protected void vitaPrimePauseBridge() {
+        if (!vitaHostedPauseEnabled()) return;
+        try { vitaSetSessionHold(false); }  // A newly loaded session does not inherit a previous hold.
+        catch (UnsatisfiedLinkError olderRuntime) { vitaHoldBridgeAvailable = false; }
+    }
+
+    protected void vitaHoldGame(boolean hold) {
+        if (!vitaHostedPauseEnabled() || !vitaHoldBridgeAvailable || vitaSessionHeld == hold
+                || isFinishing() || isDestroyed()) return;
+        try { vitaSetSessionHold(hold); }
+        catch (UnsatisfiedLinkError olderRuntime) {
+            vitaHoldBridgeAvailable = false;
+            if (hold && hasWindowFocus() && !vitaPanel) {
+                android.widget.Toast.makeText(this, "Pause needs an updated game runtime.",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        vitaSessionHeld = hold;
+        vitaResumeKeyDown = false;
+        vitaPauseChanged(hold);
+        if (!hold) {
+            if (vitaResumeOverlay != null) {
+                android.view.ViewParent owner = vitaResumeOverlay.getParent();
+                if (owner instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) owner).removeView(vitaResumeOverlay);
+                }
+                vitaResumeOverlay = null;
+            }
+            return;
+        }
+        vitaEdge = 0;
+        vitaSwipeConsumed = false;
+        android.widget.FrameLayout overlay = new android.widget.FrameLayout(this);
+        overlay.setBackgroundColor(0x70000000);
+        overlay.setClickable(true);  // Do not send taps outside Resume to the game.
+        int side = Math.round(88 * getResources().getDisplayMetrics().density);
+        android.widget.Button resume = new android.widget.Button(this);
+        resume.setText("\u25B6");
+        resume.setTextSize(32);
+        resume.setContentDescription("Resume game");
+        resume.setOnClickListener(view -> vitaHoldGame(false));
+        android.widget.FrameLayout.LayoutParams center = new android.widget.FrameLayout.LayoutParams(
+                side, side, android.view.Gravity.CENTER);
+        overlay.addView(resume, center);
+        vitaResumeOverlay = overlay;
+        addContentView(overlay, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        resume.requestFocus();
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (vitaSessionHeld) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
     private native boolean vitaQuickSettingsOpen();
 
     private boolean vitaQuickOpen() {
@@ -20,6 +83,7 @@ SIDEBAR = r'''
     }
 
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (vitaSessionHeld) return super.dispatchTouchEvent(event);
         int action = event.getActionMasked();
         float edge = 24 * getResources().getDisplayMetrics().density;
         if (action == android.view.MotionEvent.ACTION_DOWN) {
@@ -51,6 +115,23 @@ SIDEBAR = r'''
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int code = event.getKeyCode();
+        if (vitaSessionHeld) {
+            if (code == android.view.KeyEvent.KEYCODE_BUTTON_A || code == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                    || code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_BUTTON_START) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    vitaResumeKeyDown = true;
+                } else if (event.getAction() == android.view.KeyEvent.ACTION_UP && vitaResumeKeyDown) {
+                    vitaHoldGame(false);
+                }
+                return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_BUTTON_MODE) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) showVitaPanel();
+                return true;
+            }
+            if (code != android.view.KeyEvent.KEYCODE_VOLUME_UP && code != android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+                    && code != android.view.KeyEvent.KEYCODE_VOLUME_MUTE) return true;
+        }
         if (code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_BUTTON_MODE) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
                 boolean held = event.getEventTime() - event.getDownTime() >= 500;
@@ -95,12 +176,15 @@ SIDEBAR = r'''
             subtitle.setPadding(0, pad / 4, 0, pad / 2);
             box.addView(subtitle);
         }
-        String[] labels = {"Resume game", "Quick settings", "Toggle FPS overlay", "Capture frame", "Exit to library"};
+        String[] labels = {"Resume game", "Quick settings", "Toggle FPS overlay", "Capture frame", "Exit to library",
+                "Pause game"};
+        int[] actions = vitaHostedPauseEnabled() && vitaHoldBridgeAvailable && !vitaSessionHeld
+                ? new int[]{0, 5, 1, 2, 3, 4} : vitaSessionHeld ? new int[]{0, 4} : new int[]{0, 1, 2, 3, 4};
         android.widget.Button resume = null;
-        for (int i = 0; i < labels.length; i++) {
-            final int action = i;
+        for (int i = 0; i < actions.length; i++) {
+            final int action = actions[i];
             android.widget.Button button = new android.widget.Button(this);
-            button.setText(labels[i]);
+            button.setText(labels[action]);
             button.setAllCaps(false);
             button.setTextColor(0xFFE8F6FF);
             button.setTextSize(17);
@@ -124,7 +208,9 @@ SIDEBAR = r'''
             button.setLayoutParams(slot);
             button.setOnClickListener(view -> {
                 panel.dismiss();
-                if (action == 1) vitaKey(android.view.KeyEvent.KEYCODE_F10);
+                if (action == 0 && vitaSessionHeld) vitaHoldGame(false);
+                else if (action == 5) vitaHoldGame(true);
+                else if (action == 1) vitaKey(android.view.KeyEvent.KEYCODE_F10);
                 else if (action == 2) vitaKey(android.view.KeyEvent.KEYCODE_F1);
                 else if (action == 3) vitaKey(android.view.KeyEvent.KEYCODE_F12);
                 else if (action == 4) new android.app.AlertDialog.Builder(this)
