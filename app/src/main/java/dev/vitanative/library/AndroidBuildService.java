@@ -51,11 +51,15 @@ public final class AndroidBuildService extends Service {
     private static AndroidBuildService instance;
     private static Process activeProcess;
     private static int activeGroup;
+    private static final Object pauseLock = new Object();
+    private static Path pauseMarker;
+    private static volatile boolean pauseRequested;
+    private static volatile boolean pausedAtCheckpoint;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable advance = this::startNext;
     private NotificationManager notifications;
     private String notificationTitle = "Building game";
-    private Stage stage;
+    private volatile Stage stage;
     private long lastCopyUpdate;
 
     private enum Stage {
@@ -66,7 +70,49 @@ public final class AndroidBuildService extends Service {
 
     static boolean building(String id) { return id.equals(activeTitle); }
     static boolean queued(String id) { return queue.containsKey(id); }
-    static String status(String id) { return building(id) ? state : results.getOrDefault(id, ""); }
+    static String status(String id) {
+        if (!building(id)) return results.getOrDefault(id, "");
+        return pausedAtCheckpoint ? "Build paused." : pauseRequested ? "Pausing after current work." : state;
+    }
+    static boolean pauseRequested(String id) { return building(id) && pauseRequested; }
+    static boolean canPause(String id) {
+        AndroidBuildService service = instance;
+        return building(id) && !cancelled && service != null && service.stage != Stage.INSTALL;
+    }
+
+    static boolean togglePause(String id) {
+        synchronized (pauseLock) {
+            if (!canPause(id)) return false;
+            boolean next = !pauseRequested;
+            try {
+                if (pauseMarker != null) {
+                    if (next) Files.write(pauseMarker, new byte[0]);
+                    else Files.deleteIfExists(pauseMarker);
+                }
+            } catch (IOException failure) {
+                android.util.Log.w("VitaNativeBuild", "Could not change build pause state", failure);
+                return false;
+            }
+            pauseRequested = next;
+            if (!next) pausedAtCheckpoint = false;
+            pauseLock.notifyAll();
+        }
+        AndroidBuildService service = instance;
+        if (service != null) service.notifications.notify(NOTIFICATION, service.notification(status(id)));
+        return true;
+    }
+
+    private void waitForResume() throws IOException, InterruptedException {
+        synchronized (pauseLock) {
+            while (pauseRequested && !cancelled) {
+                pausedAtCheckpoint = true;
+                notifications.notify(NOTIFICATION, notification("Build paused."));
+                pauseLock.wait();
+            }
+            pausedAtCheckpoint = false;
+            checkCancelled();
+        }
+    }
     static int failedStep(String id) { return failedSteps.getOrDefault(id, 0); }
     static void clearResult(String id) {
         results.remove(id);
@@ -107,6 +153,7 @@ public final class AndroidBuildService extends Service {
     static void requestCancel(String id) {
         if (building(id)) {
             cancelled = true;
+            synchronized (pauseLock) { pauseLock.notifyAll(); }
             stopProcess();
         } else if (queue.remove(id) != null) {
             results.put(id, "Build cancelled.");
@@ -173,6 +220,11 @@ public final class AndroidBuildService extends Service {
             return;
         }
         next.remove();
+        synchronized (pauseLock) {
+            pauseRequested = false;
+            pausedAtCheckpoint = false;
+            pauseMarker = null;
+        }
         activeTitle = target.titleId;
         running = true;
         cancelled = false;
@@ -335,6 +387,11 @@ public final class AndroidBuildService extends Service {
         Path bin = new java.io.File(getApplicationInfo().nativeLibraryDir).toPath();
         Path gameStage = null;
         try {
+            synchronized (pauseLock) {
+                pauseMarker = work.resolve("user-paused");
+                if (pauseRequested) Files.write(pauseMarker, new byte[0]);
+            }
+            waitForResume();
             if (folderInput) inputs.checkBuildFolder(game, target.titleId, canPrepareSelf);
             Path tools = Files.createDirectory(work.resolve("tools"));
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
@@ -505,9 +562,12 @@ public final class AndroidBuildService extends Service {
                     android.util.Log.w("VitaShaders", "Using runtime shader translation", unavailable);
                 }
             }
-            checkCancelled();
-            timing.mark(BuildTimings.Phase.VERIFY_PUBLISH, SystemClock.elapsedRealtime());
-            update(Stage.INSTALL, "Verifying and installing the title’s build", -1);
+            synchronized (pauseLock) {
+                waitForResume();
+                // Publication is transactional and is not a pause point once started.
+                timing.mark(BuildTimings.Phase.VERIFY_PUBLISH, SystemClock.elapsedRealtime());
+                update(Stage.INSTALL, "Verifying and installing the title’s build", -1);
+            }
             // The loader needs both the compiled guest and its generated memory images.
             if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
             Files.createDirectories(target.fs);
@@ -542,6 +602,7 @@ public final class AndroidBuildService extends Service {
             throw failure;
         } finally {
             timing.mark(BuildTimings.Phase.CLEANUP, SystemClock.elapsedRealtime());
+            synchronized (pauseLock) { pauseMarker = null; }
             if (gameStage != null) HostedBuild.remove(gameStage);
             HostedBuild.remove(work);
         }
@@ -660,7 +721,9 @@ public final class AndroidBuildService extends Service {
         command.environment().put("ZIG_GLOBAL_CACHE_DIR", work.resolve("zig-cache").toString());
         command.environment().put("ZIG_LOCAL_CACHE_DIR", work.resolve("zig-local").toString());
         command.environment().put("TMPDIR", work.toString());
+        command.environment().remove("VITA_BUILD_PAUSE_FILE");
         if (script.equals("compile_guest.py")) {
+            command.environment().put("VITA_BUILD_PAUSE_FILE", work.resolve("user-paused").toString());
             command.environment().put("VITA_OBJECT_CACHE",
                     getCacheDir().toPath().resolve("guest-objects").toString());
             command.environment().remove("VITA_QA_WORKER_CAP");
@@ -676,16 +739,7 @@ public final class AndroidBuildService extends Service {
                 }
             }
         }
-        command.environment().remove(BuildThermals.ENV);
-        try (BuildThermals thermal = script.equals("compile_guest.py") ? BuildThermals.open(this, work) : null) {
-            if (thermal != null) command.environment().put(BuildThermals.ENV, thermal.file());
-            runCommand(command, log, script);
-        }
-    }
-
-    private void runCommand(ProcessBuilder command, Path log, String script)
-            throws IOException, InterruptedException {
-        checkCancelled();
+        waitForResume();
         Process process = command.start();
         synchronized (AndroidBuildService.class) {
             activeProcess = process;
@@ -729,6 +783,14 @@ public final class AndroidBuildService extends Service {
                     android.util.Log.i("VitaBuildTiming", line);
                     continue;
                 }
+                if (script.equals("compile_guest.py")
+                        && (line.equals("VITA_BUILD_PAUSED") || line.equals("VITA_BUILD_RESUMED"))) {
+                    synchronized (pauseLock) {
+                        pausedAtCheckpoint = pauseRequested && line.equals("VITA_BUILD_PAUSED");
+                    }
+                    notifications.notify(NOTIFICATION, notification(status(activeTitle)));
+                    continue;
+                }
                 if (!line.trim().isEmpty()) last = line;
                 if (script.equals("generate_guest.sh") && line.matches("Analyzing PCS[A-I][0-9]{5}")) {
                     update(Stage.ANALYZE, "Reading executable and firmware functions", -1);
@@ -737,11 +799,7 @@ public final class AndroidBuildService extends Service {
                 } else if (script.equals("precompile_shaders.py") && line.startsWith("Shader scan ")) {
                     update(Stage.LINK, "Translating game shaders · " + line.substring(12), -1);
                 } else if (script.equals("compile_guest.py")) {
-                    if (line.equals("Compiler waiting for device to cool")
-                            || line.equals("Compiler using one worker while device is warm")
-                            || line.equals("Compiler thermal limit cleared")) {
-                        update(Stage.COMPILE, line, sourceCount == 0 ? -1 : Math.min(1000, 1000 * compiled / sourceCount));
-                    } else if (line.matches("Compiling [0-9]+ native files")) {
+                    if (line.matches("Compiling [0-9]+ native files")) {
                         sourceCount = Integer.parseInt(line.split(" ")[1]);
                         update(Stage.COMPILE, "0 of " + sourceCount + " files compiled", 0);
                     } else if (line.startsWith("Optimizing linked ARM64")) {

@@ -71,6 +71,9 @@ public final class AndroidBuildActivity extends Activity {
     private boolean supportsPup;
     private TextView storageCheck;
     private TextView batteryCheck;
+    private TextView cpuCheck;
+    private long nextCpuRead;
+    private boolean cpuDenied;
     private Button gameButton;
     private Button gameFolderButton;
     private TextView gameFeedback;
@@ -88,6 +91,7 @@ public final class AndroidBuildActivity extends Activity {
     private ProgressBar progressBar;
     private Button buildButton;
     private Button cancelButton;
+    private Button pauseButton;
     private Button copyErrorButton;
     private String shareableError = "";
     private Button logButton;
@@ -160,6 +164,8 @@ public final class AndroidBuildActivity extends Activity {
         buildFolderSpace.setPadding(0, dp(4), 0, 0);
         batteryCheck = text(checksCard, "", 14, MUTED, false);
         batteryCheck.setPadding(0, dp(4), 0, 0);
+        cpuCheck = text(checksCard, getString(R.string.build_cpu_unavailable), 14, MUTED, false);
+        cpuCheck.setPadding(0, dp(4), 0, 0);
         TextView note = text(checksCard,
                 getString(R.string.build_background),
                 13, MUTED, false);
@@ -220,6 +226,13 @@ public final class AndroidBuildActivity extends Activity {
         buildButton = button(buildCard, getString(R.string.build_on_device), true, this::confirmBuild);
         button(buildCard, "Manage build queue", false, () -> AndroidBuildService.showQueue(this));
 
+        pauseButton = button(buildCard, getString(R.string.build_pause), false, () -> {
+            if (!AndroidBuildService.togglePause(target.titleId)) {
+                android.widget.Toast.makeText(this, R.string.build_pause_failed, android.widget.Toast.LENGTH_SHORT).show();
+            }
+            renderState();
+        });
+        pauseButton.setVisibility(View.GONE);
         cancelButton = button(buildCard, getString(R.string.build_cancel), false, () -> {
             AndroidBuildService.requestCancel(target.titleId);
             renderState();
@@ -695,6 +708,18 @@ public final class AndroidBuildActivity extends Activity {
         buildButton.setEnabled(ready || (!busy && !preparingFirmware && target.canBuild()
                 && hasGameInput() && firmware.ready()));
 
+        renderCpuTemperature();
+        boolean pausePending = activeBuild && AndroidBuildService.pauseRequested(target.titleId);
+        int pauseLabel = pausePending ? R.string.build_resume : R.string.build_pause;
+        if (!getString(pauseLabel).contentEquals(pauseButton.getText())
+                || pauseButton.getCompoundDrawablesRelative()[0] == null) {
+            pauseButton.setText(pauseLabel);
+            pauseButton.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    pausePending ? R.drawable.vn_build_resume : R.drawable.vn_build_pause, 0, 0, 0);
+            pauseButton.setCompoundDrawablePadding(dp(8));
+        }
+        boolean canPause = activeBuild && AndroidBuildService.canPause(target.titleId);
+        pauseButton.setVisibility(canPause ? View.VISIBLE : View.GONE);
         if (busy) {
             progressBar.setVisibility(View.VISIBLE);
             int pct = activeBuild ? AndroidBuildService.progress : -1;
@@ -736,6 +761,32 @@ public final class AndroidBuildActivity extends Activity {
         reportButton.setVisibility((!busy && hasLog) || ready ? View.VISIBLE : View.GONE);
         logButton.setVisibility(hasLog && !queuedBuild ? View.VISIBLE : View.GONE);
         exportLogButton.setVisibility(!busy && hasLog ? View.VISIBLE : View.GONE);
+    }
+
+    private void renderCpuTemperature() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (cpuDenied || now < nextCpuRead) return;
+        nextCpuRead = now + 5000;
+        try {
+            android.os.HardwarePropertiesManager monitor =
+                    getSystemService(android.os.HardwarePropertiesManager.class);
+            if (monitor == null) return;
+            float max = Float.NEGATIVE_INFINITY;
+            float[] readings = monitor.getDeviceTemperatures(
+                    android.os.HardwarePropertiesManager.DEVICE_TEMPERATURE_CPU,
+                    android.os.HardwarePropertiesManager.TEMPERATURE_CURRENT);
+            for (float reading : readings) {
+                if (Float.isFinite(reading) && reading != android.os.HardwarePropertiesManager.UNDEFINED_TEMPERATURE) {
+                    max = Math.max(max, reading);
+                }
+            }
+            cpuCheck.setText(Float.isFinite(max) ? getString(R.string.build_cpu_temperature, max)
+                    : getString(R.string.build_cpu_unavailable));
+        } catch (SecurityException denied) {
+            cpuDenied = true;
+        } catch (RuntimeException unavailable) {
+            cpuCheck.setText(R.string.build_cpu_unavailable);
+        }
     }
 
     private void renderBuildTelemetry(boolean activeBuild) {

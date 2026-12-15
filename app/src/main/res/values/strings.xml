@@ -89,6 +89,11 @@
     <string name="build_setup_native">Setup 3 of 3 · Build native module</string>
     <string name="build_on_device">Build on this device</string>
     <string name="build_cancel">Cancel build</string>
+    <string name="build_pause">Pause build</string>
+    <string name="build_resume">Resume build</string>
+    <string name="build_pause_failed">Could not change build pause state.</string>
+    <string name="build_cpu_temperature">CPU temperature: %1$.1f &#176;C</string>
+    <string name="build_cpu_unavailable">CPU temperature: unavailable</string>
     <string name="build_log">View build log</string>
     <string name="build_export_log">Export build log</string>
     <string name="build_game_ready">Game data ready</string>
