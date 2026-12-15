@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -80,6 +81,68 @@ Path(output).touch()
                 objects = GUEST.compile_objects(sources, workspace, [sys.executable, str(fixture)], 2, memory, metrics)
             self.assertEqual([path.name for path in objects], ["fast.o", "slow.o", "third.o"])
             self.assertEqual(metrics, {"compiled": 3, "peak_workers": 2})
+
+
+class WorkerAuditTest(unittest.TestCase):
+    def measure(self, cap, memory_values):
+        class Fixture:
+            def __init__(self, *args):
+                self.done = False
+
+            def poll(self):
+                return 0 if self.done else None
+
+            def kill(self):
+                self.done = True
+
+            def wait(self):
+                return self.poll()
+
+        running = []
+        now = 0
+        memory = iter(memory_values)
+
+        def make_process(*args):
+            item = Fixture()
+            running.append(item)
+            return item
+
+        def sleep(_):
+            nonlocal now
+            now += 100_000_000
+            for item in running:
+                item.done = True
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"VITA_QA_WORKER_CAP": cap}):
+            workspace = Path(tmp)
+            files = [workspace / f"{i}.c" for i in range(4)]
+            for source in files:
+                source.touch()
+            metrics = {}
+            with patch.object(GUEST, "available_memory", side_effect=lambda: next(memory, 2600) * GUEST.MIB):
+                with patch.object(GUEST.subprocess, "Popen", side_effect=make_process):
+                    with patch.object(GUEST.time, "sleep", side_effect=sleep):
+                        with patch.object(GUEST.time, "monotonic_ns", side_effect=lambda: now):
+                            GUEST.compile_objects(files, workspace, [], 4, 2600 * GUEST.MIB, metrics)
+            return metrics
+
+    def test_caps_and_invalid_input(self):
+        self.assertEqual(self.measure("2", [])["peak_workers"], 2)
+        self.assertEqual(self.measure("3", [])["peak_workers"], 3)
+        self.assertEqual(self.measure("4", []), {"compiled": 4, "peak_workers": 4})
+
+    def test_memory_gates_are_independent_and_exclusive(self):
+        fixed = self.measure("3", [2100])["worker_audit"]  # budget 564 MiB, two 256 MiB jobs
+        live = self.measure("3", [2600, 2600, 2600, 1750])["worker_audit"]
+        both = self.measure("3", [2100, 2600, 2600, 1750])["worker_audit"]
+        self.assertIn("peak=2 ", fixed)
+        self.assertIn("budget_wait_ms=100 live_wait_ms=0 both_wait_ms=0", fixed)
+        self.assertIn("budget_wait_ms=0 live_wait_ms=100 both_wait_ms=0", live)
+        self.assertIn("budget_wait_ms=0 live_wait_ms=0 both_wait_ms=100", both)
+
+    def test_unknown_memory_is_not_a_sample(self):
+        info = self.measure("3", [0]*5)["worker_audit"]
+        self.assertIn("min_free_mib=0 known_free=0 missing=5", info)
 
 
 if __name__ == "__main__":

@@ -244,7 +244,15 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
     pending = sorted(inputs, key=lambda item: item[1], reverse=True)
     running = {}
     # Reserve estimated job costs as well as checking current free memory before starting concurrent jobs.
-    budget = max(0, (available_memory() or initial_memory) - MEMORY_RESERVE)
+    start_free = available_memory()
+    budget = max(0, (start_free or initial_memory) - MEMORY_RESERVE)
+    cap = os.environ.get("VITA_QA_WORKER_CAP")
+    audit = cap in ("2", "3")
+    slots = min(cpu_count, int(cap)) if audit else cpu_count
+    min_free = start_free if start_free > 0 else None
+    missing = int(not start_free)
+    max_reserved = 0
+    waits = dict(cap=0, budget=0, live=0, both=0)
     peak = 0
     objects = []
     try:
@@ -258,13 +266,23 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                 del running[process]
                 objects.append(obj)
                 print(f"Compiled {path.name}", flush=True)
-            while pending and len(running) < cpu_count:
+            blocked = None
+            while pending and len(running) < slots:
                 reserved = sum(job[1] for job in running.values())
                 free = available_memory()
+                if audit:
+                    if free > 0:
+                        min_free = free if min_free is None else min(min_free, free)
+                    else:
+                        missing += 1
                 if running:
                     index = next((i for i, (_, cost) in enumerate(pending)
                                   if reserved + cost <= budget and (not free or free >= MEMORY_RESERVE + cost)), None)
                     if index is None:
+                        if audit:
+                            budget_ok = any(reserved + cost <= budget for _, cost in pending)
+                            live_ok = any(not free or free >= MEMORY_RESERVE + cost for _, cost in pending)
+                            blocked = "budget" if live_ok else "live" if budget_ok else "both"
                         break
                 else:
                     index = 0
@@ -274,11 +292,19 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                 obj = work / (path.stem + ".o")
                 process = subprocess.Popen([*compiler, "-c", str(path), "-o", str(obj)])
                 running[process] = (path, cost, obj)
+                if audit:
+                    max_reserved = max(max_reserved, reserved + cost)
             if len(running) > peak:
                 peak = len(running)
                 print(f"Compiler workers: {peak} / {cpu_count} CPU slots", flush=True)
             if running:
-                time.sleep(0.1)
+                reason = blocked or ("cap" if pending and len(running) >= slots else None)
+                if audit and reason:
+                    start_wait = time.monotonic_ns()
+                    time.sleep(0.1)
+                    waits[reason] += time.monotonic_ns() - start_wait
+                else:
+                    time.sleep(0.1)
     finally:
         for process in running:
             if process.poll() is None:
@@ -287,6 +313,13 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
             process.wait()
     if metrics is not None:
         metrics.update(compiled=len(objects), peak_workers=peak)
+        if audit:
+            metrics["worker_audit"] = (
+                f"cpu_slots={cpu_count} cap={cap} effective={slots} peak={peak} "
+                f"min_free_mib={(min_free or 0)//MIB} known_free={int(min_free is not None)} missing={missing} "
+                f"budget_mib={budget//MIB} reserved_mib={max_reserved//MIB} "
+                + " ".join(f"{key}_wait_ms={waits[key]//1_000_000}" for key in ("cap", "budget", "live", "both"))
+            )
     return sorted(objects)
 
 
@@ -462,6 +495,8 @@ def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memor
               f"sources={len(sources)} cache={metrics['cache_state']} hits={metrics['cache_hits']} "
               f"compiled={metrics['compiled']} peak_workers={metrics['peak_workers']} "
               f"link_workers={link_workers}", flush=True)
+        if "worker_audit" in metrics:
+            print(f"VN_WORKER_TIMING v1 {metrics['worker_audit']}", flush=True)
         print(f"Built {guest}", flush=True)
 
 

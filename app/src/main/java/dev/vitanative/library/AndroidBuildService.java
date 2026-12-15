@@ -660,8 +660,22 @@ public final class AndroidBuildService extends Service {
         command.environment().put("ZIG_GLOBAL_CACHE_DIR", work.resolve("zig-cache").toString());
         command.environment().put("ZIG_LOCAL_CACHE_DIR", work.resolve("zig-local").toString());
         command.environment().put("TMPDIR", work.toString());
-        if (script.equals("compile_guest.py")) command.environment().put("VITA_OBJECT_CACHE",
-                getCacheDir().toPath().resolve("guest-objects").toString());
+        if (script.equals("compile_guest.py")) {
+            command.environment().put("VITA_OBJECT_CACHE",
+                    getCacheDir().toPath().resolve("guest-objects").toString());
+            command.environment().remove("VITA_QA_WORKER_CAP");
+            if ("dev.vitanative.perfqa".equals(getPackageName())
+                    && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                try (var cap = Files.newInputStream(getFilesDir().toPath().resolve("qa-worker-cap"))) {
+                    int value = cap.read();
+                    if ((value == '2' || value == '3') && cap.read() == -1) {
+                        command.environment().put("VITA_QA_WORKER_CAP", Character.toString((char) value));
+                    }
+                } catch (IOException ignored) {
+                    // No in-app option; absent, unreadable or invalid fixture leaves production behavior intact.
+                }
+            }
+        }
         checkCancelled();
         Process process = command.start();
         synchronized (AndroidBuildService.class) {
@@ -697,6 +711,14 @@ public final class AndroidBuildService extends Service {
                         "VN_COMPILE_TIMING v1 mode=(standard|thin)( [a-z_]+=[a-z0-9]+)+")) {
                     android.util.Log.i("VitaBuildTiming", line);
                     continue;  // A successful compiler timing is not an error or progress message.
+                }
+                if (command.environment().containsKey("VITA_QA_WORKER_CAP")
+                        && line.matches("VN_WORKER_TIMING v1 cpu_slots=[0-9]+ cap=[23] effective=[0-9]+"
+                            + " peak=[0-9]+ min_free_mib=[0-9]+ known_free=[01] missing=[0-9]+"
+                            + " budget_mib=[0-9]+ reserved_mib=[0-9]+ cap_wait_ms=[0-9]+"
+                            + " budget_wait_ms=[0-9]+ live_wait_ms=[0-9]+ both_wait_ms=[0-9]+")) {
+                    android.util.Log.i("VitaBuildTiming", line);
+                    continue;
                 }
                 if (!line.trim().isEmpty()) last = line;
                 if (script.equals("generate_guest.sh") && line.matches("Analyzing PCS[A-I][0-9]{5}")) {
