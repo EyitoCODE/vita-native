@@ -363,6 +363,42 @@ final class LibrarySettings {
 
     private static final String[] TROPHY_GRADES = {"Platinum", "Gold", "Silver", "Bronze"};
 
+    private static final java.util.concurrent.Executor TROPHY_ICONS =
+            new java.util.concurrent.ThreadPoolExecutor(1, 1, 0,
+                    java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(24),
+                    task -> new Thread(task, "vita-trophy-icons"),
+                    new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+
+    private final class TrophyRow extends LinearLayout {
+        final android.widget.ImageView icon;
+        final TextView badge;
+        final TextView label;
+
+        TrophyRow() {
+            super(activity);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(dp(16), dp(8), dp(16), dp(8));
+            var art = new android.widget.FrameLayout(activity);
+            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            addView(art, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            icon = new android.widget.ImageView(activity);
+            icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            art.addView(icon, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            badge = text("", 21, FG, true);
+            badge.setGravity(Gravity.CENTER);
+            art.addView(badge, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            label = text("", 16, FG, false);
+            var placement = new LinearLayout.LayoutParams(0, -2, 1);
+            placement.setMarginStart(dp(12));
+            addView(label, placement);
+        }
+
+        void showIcon(android.graphics.Bitmap bitmap) {
+            icon.setImageBitmap(bitmap);
+            icon.setVisibility(bitmap == null ? View.GONE : View.VISIBLE);
+            badge.setVisibility(bitmap == null ? View.VISIBLE : View.GONE);
+        }
+    }
     private ScrollView trophyPage() {
         var scroll = new ScrollView(activity);
         scroll.setFillViewport(false);
@@ -424,16 +460,36 @@ final class LibrarySettings {
         // Use Android's recycling list so full catalogs do not allocate every row or decode every icon.
         list.addHeaderView(bodyForHeader(scroll, body), null, false);
         list.setBackgroundColor(PANEL);
+        // Cache is scoped to this dialog, and keys identify the exact trophy set and ID.
+        var icons = new android.util.LruCache<String, android.graphics.Bitmap>(2 * 1024 * 1024) {
+            @Override protected int sizeOf(String key, android.graphics.Bitmap icon) { return icon.getByteCount(); }
+        };
         list.setAdapter(new android.widget.BaseAdapter() {
             @Override public int getCount() { return total; }
             @Override public TrophyCatalog.Trophy getItem(int position) { return view.trophies().get(position); }
             @Override public long getItemId(int position) { return position; }
             @Override public View getView(int position, View reuse, android.view.ViewGroup parent) {
                 var trophy = getItem(position);
-                TextView label = reuse instanceof TextView existing ? existing : text("", 16, FG, false);
-                label.setPadding(dp(16), dp(11), dp(16), dp(11));
-                label.setText(trophyMarker(trophy) + "   " + trophy.name() + "\n       " + trophyStatus(trophy));
-                return label;
+                TrophyRow row = reuse instanceof TrophyRow existing ? existing : new TrophyRow();
+                String key = trophy.set() + ":" + trophy.id();
+                row.setTag(key);
+                row.label.setText(trophy.name() + "\n" + trophyStatus(trophy));
+                row.badge.setText(trophyMarker(trophy));
+                var cached = trophy.concealed() ? null : icons.get(key);
+                row.showIcon(cached);
+                if (!trophy.concealed() && cached == null) TROPHY_ICONS.execute(() -> {
+                    var image = icons.get(key);
+                    if (image == null) {
+                        image = decodeTrophyIcon(trophy.icon(false));
+                        if (image == null) return;
+                        icons.put(key, image);
+                    }
+                    var result = image;
+                    row.post(() -> {
+                        if (key.equals(row.getTag()) && row.isAttachedToWindow()) row.showIcon(result);
+                    });
+                });
+                return row;
             }
         });
         var shown = dialog.setView(list).create();
