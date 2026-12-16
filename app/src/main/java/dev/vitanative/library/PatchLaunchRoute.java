@@ -2,11 +2,18 @@ package dev.vitanative.library;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.regex.Pattern;
 
 /** Reserved for the patched runtime; no launcher entry until all native mounts are isolated. */
 final class PatchLaunchRoute implements AutoCloseable {
+    private static final String APP_STAGE = ".app0-stage-";
+    private static final Pattern APP_STAGE_NAME = Pattern.compile(Pattern.quote(APP_STAGE) + "[0-9]{1,20}");
     private final FileChannel titleSession;
     private final Path artifact, saveData, stockApp;
     private final String app0Digest;
@@ -89,7 +96,19 @@ final class PatchLaunchRoute implements AutoCloseable {
             }
             return fs.getParent();
         }
-        Path stage = Files.createTempDirectory(fs, ".app0-stage-");
+        // This copy runs synchronously under the title lock before native startup. If
+        // its process died, there cannot still be a writer using a prior staging folder.
+        try (var abandoned = Files.newDirectoryStream(fs, APP_STAGE + "*")) {
+            for (Path candidate : abandoned) {
+                if (!APP_STAGE_NAME.matcher(candidate.getFileName().toString()).matches()
+                        || !Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) continue;
+                checkpoint.check();
+                removeStage(candidate);
+            }
+        } catch (IOException failed) {
+            throw new IOException("Could not clear an interrupted patched game copy. Try again.", failed);
+        }
+        Path stage = Files.createTempDirectory(fs, APP_STAGE);
         try {
             PatchArtifacts.copyInputTree(stockApp, stage, checkpoint);
             if (!app0Digest.equals(PatchArtifacts.inputTree(stage, checkpoint))) {
@@ -100,11 +119,24 @@ final class PatchLaunchRoute implements AutoCloseable {
             return fs.getParent();
         } finally {
             if (Files.exists(stage, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                try (var stream = Files.walk(stage)) {
-                    for (Path item : stream.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(item);
-                }
+                removeStage(stage);
             }
         }
+    }
+
+    private static void removeStage(Path stage) throws IOException {
+        // Default traversal does not follow symbolic links.
+        Files.walkFileTree(stage, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
+                if (failure != null) throw failure;
+                Files.delete(directory);
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     private static void ensurePrivateDirectories(Path directory) throws IOException {

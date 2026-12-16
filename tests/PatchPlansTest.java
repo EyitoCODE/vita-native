@@ -59,7 +59,85 @@ public final class PatchPlansTest {
         store.add(new ByteArrayInputStream(ascii(contents)));
     }
 
+    private static void crashDuringPatchedCopy(Path root, String selection, String key, String digest,
+                                               String module) throws Exception {
+        try (var launch = PatchLaunchRoute.open(root, "default", TITLE, selection, key, module,
+                () -> new PatchLaunchRoute.Fingerprint(key, digest), () -> {})) {
+            Path fs = launch.saveData().getParent();
+            launch.stageAppData(() -> {
+                try (var dirs = Files.newDirectoryStream(fs, ".app0-stage-*")) {
+                    for (Path dir : dirs) {
+                        Path partial = dir.resolve("block.bin");
+                        if (Files.exists(partial)) {
+                            long size = Files.size(partial);
+                            if (size > 0 && size < 130_000) Runtime.getRuntime().halt(42);
+                        }
+                    }
+                }
+            });
+        }
+        throw new AssertionError("The fixture finished without interrupting a partial copy");
+    }
+
+    private static void patchCopyCrashRecovery(Path root, Path source, Path stockSave,
+                                               String selection, String key, String module) throws Exception {
+        Path fs = root.resolve("patch-sessions/default").resolve(TITLE).resolve(key).resolve("fs");
+        Files.delete(fs.resolve("app0/assets.bin"));
+        Files.delete(fs.resolve("app0/block.bin"));
+        Files.delete(fs.resolve("app0"));
+        Path patchedSave = Files.createDirectories(fs.resolve("savedata0")).resolve("patch-sentinel");
+        Files.writeString(patchedSave, "patch save");
+        Path other = Files.createDirectories(fs.resolve(".app0-stage-not-ours"));
+        Files.writeString(other.resolve("keep"), "unknown directory");
+        Path lookalike = Files.writeString(fs.resolve(".app0-stage-98765"), "not a directory");
+        Path otherProfile = Files.createDirectories(root.resolve("patch-sessions/second").resolve(TITLE)
+                .resolve(key).resolve("fs/.app0-stage-12345"));
+        Files.writeString(otherProfile.resolve("keep"), "another profile");
+        String digest = PatchArtifacts.inputTree(source.getParent(), () -> {});
+        String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        String javaBin = Path.of(System.getProperty("java.home"), "bin", executable).toString();
+        var crash = new ProcessBuilder(javaBin, "-cp", System.getProperty("java.class.path"),
+                PatchPlansTest.class.getName(), "--crash-copy", root.toString(), selection, key, digest, module)
+                .inheritIO().start();
+        try {
+            check(crash.waitFor(30, java.util.concurrent.TimeUnit.SECONDS), "crash fixture timed out");
+            check(crash.exitValue() == 42, "child stopped without running cleanup");
+        } finally { if (crash.isAlive()) crash.destroyForcibly(); }
+        check(Files.notExists(fs.resolve("app0")), "interrupted copy did not publish");
+        Path abandoned;
+        try (var entries = Files.list(fs)) {
+            abandoned = entries.filter(path -> path.getFileName().toString().matches("[.]app0-stage-[0-9]+"))
+                    .filter(Files::isDirectory).findFirst().orElseThrow();
+        }
+        check(Files.size(abandoned.resolve("block.bin")) == 65_536, "partial input block left on disk");
+        Path topLink = fs.resolve(".app0-stage-43210");
+        boolean links = true;
+        try {
+            Files.createSymbolicLink(abandoned.resolve("escape"), stockSave.getParent());
+            Files.createSymbolicLink(topLink, stockSave.getParent());
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable) { links = false; }
+        try (var launch = PatchLaunchRoute.open(root, "default", TITLE, selection, key, module,
+                () -> new PatchLaunchRoute.Fingerprint(key, digest), () -> {})) {
+            launch.prepare(() -> {});
+        }
+        check(Files.notExists(abandoned), "retry must reclaim the interrupted app0 copy");
+        check(Files.mismatch(source, fs.resolve("app0/assets.bin")) == -1, "retry publishes a verified copy");
+        check(Files.mismatch(source.resolveSibling("block.bin"), fs.resolve("app0/block.bin")) == -1,
+                "retry recopies every byte of the interrupted file");
+        check(Files.readString(stockSave).equals("stock"), "stock save survives recovery");
+        check(Files.readString(patchedSave).equals("patch save"), "patched save survives recovery");
+        check(Files.readString(other.resolve("keep")).equals("unknown directory"), "unknown directory untouched");
+        check(Files.readString(lookalike).equals("not a directory"), "non-directory untouched");
+        check(Files.readString(otherProfile.resolve("keep")).equals("another profile"), "other profile untouched");
+        if (links) check(Files.isSymbolicLink(topLink), "top-level symlink untouched");
+        System.out.println("Patched app0 process-death recovery passed; symlink cases " + (links ? "passed." : "unavailable."));
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length == 6 && "--crash-copy".equals(args[0])) {
+            crashDuringPatchedCopy(Path.of(args[1]), args[2], args[3], args[4], args[5]);
+            return;
+        }
         if (args.length == 3) {
             var restarted = new PatchPlanStore(Path.of(args[0]), "default", TITLE);
             check(restarted.load().selected().equals(Set.of(args[1], args[2])), "persisted across JVM restart");
@@ -158,6 +236,7 @@ public final class PatchPlansTest {
         String selection = PatchPlans.selectionKey(plan.entries());
         Path source = Files.createDirectories(root.resolve("games").resolve(TITLE).resolve("fs/app0")).resolve("assets.bin");
         Files.writeString(source, "stock bytes");
+        Files.write(source.resolveSibling("block.bin"), new byte[130_000]);
         String app0Hash = PatchArtifacts.inputTree(source.getParent(), () -> {});
         Path stockSave = Files.createDirectories(root.resolve("games").resolve(TITLE).resolve("fs/savedata0"))
                 .resolve("stock-sentinel");
@@ -201,6 +280,7 @@ public final class PatchPlansTest {
             }, "no longer matches stock");
             Files.writeString(copied, "stock bytes");
         }
+        patchCopyCrashRecovery(root, source, stockSave, selection, key, module);
         rejects(() -> launch(root, "default", "0".repeat(64), key, key, module), "selection changed");
         rejects(() -> launch(root, "second", selection, key, key, module), "selection changed");
         rejects(() -> launch(root, "default", selection, key, "0".repeat(64), module), "Stock inputs");
