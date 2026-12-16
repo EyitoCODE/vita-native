@@ -185,8 +185,45 @@ def main(argv=None):
     cross.add_argument("original", type=Path)
     cross.add_argument("patch", type=Path)
     cross.add_argument("candidate", type=Path)
+    for command in ("lint", "catalog", "init"):
+        sub = commands.add_parser(command)
+        sub.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+        if command == "catalog":
+            sub.add_argument("--check", action="store_true")
+        if command == "init":
+            for field in ("game", "id", "contributor", "title-id", "region",
+                          "version", "app-version", "source-sha256"):
+                sub.add_argument("--" + field, required=True)
+            sub.add_argument("--kind", required=True, choices=("fps", "fix", "offline-cheat"))
+    apply = commands.add_parser("apply", help="Apply selected offline patches to a new local copy.")
+    apply.add_argument("original", type=Path)
+    apply.add_argument("output", type=Path)
+    apply.add_argument("patches", nargs="+", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.command in ("lint", "catalog", "init", "apply"):
+            if __package__ in (None, ""):
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from tools import patch_catalog, patch_stack
+            if args.command == "init":
+                folder = patch_catalog.scaffold(args.root, args.game, args.id, args.kind, args.contributor,
+                                                args.title_id, args.region, args.version, args.app_version,
+                                                args.source_sha256)
+                print("Scaffold created at", folder)
+            elif args.command == "lint":
+                print(f"Validated {len(patch_catalog.read_manifests(args.root))} regional target(s).")
+            elif args.command == "catalog":
+                patch_catalog.catalog(args.root, check=args.check)
+                print("Patch catalog and regional support table " + ("verified." if args.check else "generated."))
+            else:
+                if len(args.patches) > 32:
+                    raise ValueError("Choose at most 32 patches.")
+                payloads = [decode_payload(read_bounded(path, MAX_PAYLOAD)) for path in args.patches]
+                out = patch_stack.compose(read_elf(args.original), payloads)
+                with args.output.open("xb") as target:
+                    target.write(out)
+                print("Wrote a new local copy. Output SHA-256:", digest(out))
+            return
         original = read_elf(args.original)
         if args.command == "fingerprint":
             print(digest(original))

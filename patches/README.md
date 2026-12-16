@@ -1,5 +1,7 @@
 # Vita Native game patches
 
+[See game patch support by region](SUPPORT.md). The public table and machine-readable catalog are generated from the reviewed manifests. They do not automatically enable new patches in Android.
+
 Patch files describe same-length byte edits for a matching decrypted executable. Vita Native downloads the payload from a pinned GitHub commit and verifies its SHA-256 before use. Each record uses a file offset, expected bytes, and replacement bytes. The payload also identifies the source and expected output digests.
 
 ## Gravity Rush US 60 FPS
@@ -38,3 +40,25 @@ Report the highest evidence level reached, separately for each game build and de
 The documented Gravity Rush US apple-fall and Episode 1 walking comparisons above are examples of timing evidence. They are not evidence for the EU executable.
 
 Maintainers review the edits, confirm the declared build and device targets, and pin approved payloads in the catalog. A generated file is not automatically installed; do not edit the catalog to mark a device verified without testing. The workflow is for offline game enhancements, not multiplayer cheats or arbitrary runtime memory-write scripts.
+
+## Submit a game, region, FPS patch, fix, or offline cheat
+
+On the development branch, create a folder under `patches/games/<game>/<patch>/`. Use one manifest per patch with one target per exact region/build; two targets may point to the same variant only if their source SHA-256 matches. A different build needs its own independently verified payload.
+
+```sh
+python tools/game_patch.py init --game example-game --id fps-60 --kind fps --contributor your-handle --title-id PCSA00001 --region "North America" --version 01.00 --app-version 01.00 --source-sha256 YOUR_EXECUTABLE_SHA256
+python tools/game_patch.py create --id fps-60 original.elf edited.elf patches/games/example-game/fps-60/variants/fps-60.json
+python tools/game_patch.py verify original.elf patches/games/example-game/fps-60/variants/fps-60.json
+python tools/game_patch.py lint
+python tools/game_patch.py catalog
+```
+
+Replace the draft description and `TESTING.md` with your own report before linting. Open a source-only PR that includes the manifest, variant JSON, test report, and regenerated support table/catalog. Keep new submissions `review-only`. CI validates the structure and tests the tooling on synthetic fixtures; it cannot verify gameplay or your private game files.
+
+To try one or more explicitly selected patches on a **new local build-input copy**:
+
+```sh
+python tools/game_patch.py apply original.elf staged-example.elf first.json second.json
+```
+
+Each patch must match the original, not a previously modified executable. The CLI verifies each patch independently, fails before writing on overlapping edits, and refuses to overwrite any existing file. Never put the patched ELF in your PR. Offline single-player enhancements only. No scripts, online cheats, or live memory writes. Android still uses its separate, device-gated FPS catalog; new community submissions aren't automatic in-app downloads or toggles.

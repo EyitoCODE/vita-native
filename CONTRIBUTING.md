@@ -84,3 +84,7 @@ Use the RP6 or another supported Android device to exercise the normal entry poi
 Keep game data, firmware, keys, saves, private signing files, private APKs, and generated game modules out of Git and issue attachments. Use synthetic test inputs and review logs for local paths and identifiers before sharing.
 
 See [Releasing Vita Native](docs/releasing.md) for the RP6 dev install and the workflow for promoting tested source to a public release.
+
+## Community game patches
+
+See the [patch authoring guide](patches/README.md) and [regional support table](patches/SUPPORT.md). Submit only reviewable patch JSON, a manifest, and test evidence.

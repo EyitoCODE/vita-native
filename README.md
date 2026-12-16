@@ -53,6 +53,8 @@ To change your folders later, use **Settings → App → Startup → Edit setup*
 
 ## Tested hardware and compatibility
 
+See the [regional game patch support table](patches/SUPPORT.md) for exact game versions, contributors, patch effects, and what was tested.
+
 The library and settings screenshots above show a signed v0.13.0 test build on a Galaxy Tab S9 (Android 16). The gameplay image below comes from earlier testing on a [Retroid Pocket 6](https://www.goretroid.com/products/retroid-pocket-6-handheld) running Android 13. It is an overlay example, not a performance benchmark.
 
 ![Muramasa Rebirth gameplay in a snowy forest, with Vita Native’s FPS and frame-time overlay visible in the upper left](docs/screenshots/gameplay-fps.png)

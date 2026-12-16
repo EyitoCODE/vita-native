@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "game": "Gravity Rush",
+  "name": "60 FPS",
+  "description": "Raises the game's FPS target from 30 to 60",
+  "kind": "fps",
+  "contributors": [
+    "notquite28",
+    "h5nlol",
+    "EyitoCODE"
+  ],
+  "experimental": true,
+  "targets": [
+    {
+      "region": "North America",
+      "title_id": "PCSA00011",
+      "version": "01.01",
+      "app_version": "01.00",
+      "variant": "gravity-rush-us-01.01-60-r1",
+      "source_sha256": "e73b0aaa69ac389c2c51811e2d447812b38bc36d3e406f388f6fcb636aada325",
+      "evidence": "boots",
+      "availability": "device-limited"
+    },
+    {
+      "region": "Europe",
+      "title_id": "PCSF00024",
+      "version": "01.00",
+      "app_version": "01.00",
+      "variant": "gravity-rush-us-01.01-60-r1",
+      "source_sha256": "e73b0aaa69ac389c2c51811e2d447812b38bc36d3e406f388f6fcb636aada325",
+      "evidence": "boots",
+      "availability": "review-only"
+    }
+  ]
+}
