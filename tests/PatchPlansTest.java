@@ -21,6 +21,14 @@ public final class PatchPlansTest {
         catch (IOException error) { check(error.getMessage().contains(message), error.getMessage()); }
     }
 
+    private static void launch(Path root, String profile, String selection, String wanted, String current,
+                               String module) throws IOException {
+        try (var route = PatchLaunchRoute.open(root, profile, TITLE, selection, wanted, module,
+                () -> current, () -> {})) {
+            throw new AssertionError("Unexpected successful patched route");
+        } catch (InterruptedException cancelled) { throw new IOException(cancelled); }
+    }
+
     private static byte[] elf() {
         byte[] stock = new byte[160];
         byte[] ident = {0x7f, 'E', 'L', 'F', 1, 1, 1};
@@ -137,6 +145,39 @@ public final class PatchPlansTest {
             try { PatchArtifacts.exact(partial, key, module, () -> {}); }
             catch (InterruptedException io) { throw new IOException(io); }
         }, "invalid");
+        String selection = PatchPlans.selectionKey(plan.entries());
+        Path stockSave = Files.createDirectories(root.resolve("games").resolve(TITLE).resolve("fs/savedata0"))
+                .resolve("stock-sentinel");
+        Files.writeString(stockSave, "stock");
+        Path sealed = root.resolve("patch-artifacts/default").resolve(TITLE).resolve(key);
+        Files.createDirectories(sealed.getParent());
+        Files.move(artifacts, sealed);
+        try (var launch = PatchLaunchRoute.open(root, "default", TITLE, selection, key, module,
+                () -> key, () -> {})) {
+            check(launch.artifact().equals(sealed), "exact route never points at stock");
+            check(launch.saveData().equals(root.resolve("patch-sessions/default").resolve(TITLE)
+                    .resolve(key).resolve("fs/savedata0")), "save namespace uses exact profile/title/mix");
+            check(Files.notExists(launch.saveData()), "opening a route did not migrate saves");
+            rejects(() -> new HostedSaves(root.toFile(), TITLE).openSession().close(), "Quit the game");
+            check(Files.readString(stockSave).equals("stock"), "stock save unchanged");
+        }
+        rejects(() -> launch(root, "default", "0".repeat(64), key, key, module), "selection changed");
+        rejects(() -> launch(root, "second", selection, key, key, module), "selection changed");
+        rejects(() -> launch(root, "default", selection, key, "0".repeat(64), module), "Stock inputs");
+        rejects(() -> launch(root, "default", selection, "0".repeat(64), "0".repeat(64), module), "Build the exact mix");
+        Files.writeString(sealed.resolve("game.img"), "tampered launch fixture");
+        rejects(() -> launch(root, "default", selection, key, key, module), "failed validation");
+        Files.writeString(sealed.resolve("game.img"), "synthetic image");
+        try {
+            PatchLaunchRoute.open(root, "default", TITLE, selection, key, module,
+                    () -> key, () -> { throw new InterruptedException("synthetic launch cancelled"); });
+            throw new AssertionError("Interrupted patch launch succeeded");
+        } catch (InterruptedException cancelled) {
+            try (var released = new HostedSaves(root.toFile(), TITLE).openSession()) {
+                check(released.isOpen(), "cancelled patch launch released title lock");
+            }
+        }
+        Files.move(sealed, artifacts);
         Files.writeString(artifacts.resolve("game.img"), "modified image");
         rejects(() -> {
             try { PatchArtifacts.exact(artifacts, key, module, () -> {}); }
