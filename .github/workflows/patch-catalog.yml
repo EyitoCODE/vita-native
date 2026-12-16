@@ -6,6 +6,7 @@ on:
       - 'tools/game_patch.py'
       - 'tools/patch_catalog.py'
       - 'tools/patch_stack.py'
+      - 'tools/patch_bundle.py'
       - 'tests/test_*patch*.py'
       - 'app/src/main/assets/game-patches.json'
       - '.github/workflows/patch-catalog.yml'

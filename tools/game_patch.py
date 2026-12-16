@@ -199,8 +199,49 @@ def main(argv=None):
     apply.add_argument("original", type=Path)
     apply.add_argument("output", type=Path)
     apply.add_argument("patches", nargs="+", type=Path)
+    export = commands.add_parser("export", help="Create a portable .vnpatch file from two local ELFs.")
+    export.add_argument("--id", required=True)
+    export.add_argument("--region", required=True)
+    export.add_argument("original", type=Path)
+    export.add_argument("modified", type=Path)
+    export.add_argument("output", type=Path)
+    download = commands.add_parser("download", help="Get an exact catalog patch as JSON or a .vnpatch bundle.")
+    download.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    download.add_argument("--game", required=True)
+    download.add_argument("--id", required=True)
+    download.add_argument("--source-sha256")
+    download.add_argument("output", type=Path)
+    for sub in (export, download):
+        for field in ("title-id", "version", "app-version"):
+            sub.add_argument("--" + field, required=True)
+    info = commands.add_parser("inspect", help="Show target, fingerprints and edit count without game files.")
+    info.add_argument("patch", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.command in ("export", "download", "inspect", "verify", "compare", "apply"):
+            if __package__ in (None, ""):
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from tools import patch_bundle
+        if args.command == "inspect":
+            print(json.dumps(patch_bundle.inspect(args.patch), indent=2, ensure_ascii=True))
+            return
+        if args.command in ("export", "download"):
+            suffix = args.output.suffix.lower()
+            if args.command == "export":
+                if suffix != ".vnpatch":
+                    raise ValueError("Choose a new output ending in .vnpatch.")
+                target = patch_bundle.target_info(args.title_id, args.version, args.app_version, args.region)
+                raw = create(args.id, read_elf(args.original), read_elf(args.modified))
+            else:
+                if suffix not in (".json", ".vnpatch"):
+                    raise ValueError("Choose a new output ending in .json or .vnpatch.")
+                raw, target = patch_bundle.get_download(args.root, args.game, args.id, args.title_id,
+                                                       args.version, args.app_version, args.source_sha256)
+            artifact = raw if suffix == ".json" else patch_bundle.make_bundle(raw, target)
+            with args.output.open("xb") as output:
+                output.write(artifact)
+            print("Wrote patch only. Payload SHA-256:", digest(raw))
+            return
         if args.command in ("lint", "catalog", "init", "apply"):
             if __package__ in (None, ""):
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -218,7 +259,7 @@ def main(argv=None):
             else:
                 if len(args.patches) > 32:
                     raise ValueError("Choose at most 32 patches.")
-                payloads = [decode_payload(read_bounded(path, MAX_PAYLOAD)) for path in args.patches]
+                payloads = [patch_bundle.read_patch(path)[0] for path in args.patches]
                 out = patch_stack.compose(read_elf(args.original), payloads)
                 with args.output.open("xb") as target:
                     target.write(out)
@@ -235,8 +276,7 @@ def main(argv=None):
                 target.write(raw)
             print("Created patch. Payload SHA-256:", digest(raw))
         else:
-            raw = read_bounded(args.patch, MAX_PAYLOAD)
-            payload = decode_payload(raw)
+            payload, raw, _ = patch_bundle.read_patch(args.patch)
             if args.command == "verify":
                 count = verify(payload, original)
                 print(f"Verified {count} edit(s). Payload SHA-256:", digest(raw))
