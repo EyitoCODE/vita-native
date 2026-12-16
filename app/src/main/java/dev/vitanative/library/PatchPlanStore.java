@@ -111,6 +111,20 @@ final class PatchPlanStore {
         }
     }
 
+    @FunctionalInterface
+    interface Publication { void run() throws IOException; }
+
+    void withSelection(String expected, Publication work) throws IOException {
+        synchronized (LOCK) {
+            Snapshot snapshot = load();
+            List<PatchPlans.Choice> selected = PatchPlans.selected(snapshot.packs(), snapshot.selected());
+            if (selected.isEmpty() || !PatchPlans.selectionKey(selected).equals(expected)) {
+                throw new IOException("The saved patch selection changed. Verify it and build again.");
+            }
+            work.run();
+        }
+    }
+
     private void requireTitle(PatchPlans.Pack pack) throws IOException {
         if (!pack.entries().get(0).target().title().equals(title)) throw new IOException("Patch file is for a different title or region.");
     }

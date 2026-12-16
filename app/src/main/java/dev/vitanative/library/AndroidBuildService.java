@@ -49,6 +49,8 @@ public final class AndroidBuildService extends Service {
     private static volatile String activeTitle = "";
     private static final Map<String, Job> queue = new LinkedHashMap<>();
     private static final Map<String, String> results = new LinkedHashMap<>();
+    private static final Map<String, String> patchResults = new LinkedHashMap<>();
+    private static volatile PatchJob activePatch;
     private static final Map<String, BuildAttempt> diagnostics = new LinkedHashMap<>();
     private static volatile boolean userCancelled;
     private BuildAttempt attempt;
@@ -70,7 +72,33 @@ public final class AndroidBuildService extends Service {
         FIRMWARE, GAME, EXECUTABLES, ANALYZE, TRANSLATE, COMPILE, LINK, INSTALL
     }
 
-    private record Job(HostedBuild target, Uri game, Uri license, Uri updatePackage, long queuedAt) {}
+    private record Job(HostedBuild target, Uri game, Uri license, Uri updatePackage, long queuedAt,
+                       PatchJob patch) {}
+
+    private record PatchJob(String title, String profile, String selection) {
+        String statusKey() { return profile + "/" + title + "/" + selection; }
+    }
+
+    static String patchStatus(String title, String profile, String selection) {
+        PatchJob request = new PatchJob(title, profile, selection);
+        if (request.equals(activePatch)) return status(title);
+        return patchResults.getOrDefault(request.statusKey(), "");
+    }
+
+    private static void setPatchStatus(PatchJob job, String status) {
+        patchResults.remove(job.statusKey());
+        patchResults.put(job.statusKey(), status);
+        while (patchResults.size() > 24) patchResults.remove(patchResults.keySet().iterator().next());
+    }
+
+    private static void cancelledQueue(Job job) {
+        if (job.patch() != null) setPatchStatus(job.patch(), "Patch build cancelled.");
+        else results.put(job.target().titleId, "Build cancelled.");
+    }
+
+    private static final class PatchBuildRefused extends IOException {
+        PatchBuildRefused(String message) { super(message); }
+    }
 
     static boolean building(String id) { return id.equals(activeTitle); }
     static boolean queued(String id) { return queue.containsKey(id); }
@@ -159,7 +187,7 @@ public final class AndroidBuildService extends Service {
                                 queue.put(id,job);
                                 queue.putAll(rest);
                             } else if (action == 1) queue.put(id,job);
-                            else results.put(id,"Build cancelled.");
+                            else cancelledQueue(job);
                             scheduleChanged();
                         }
                         showQueue(activity);
@@ -171,9 +199,12 @@ public final class AndroidBuildService extends Service {
     static void requestCancel(String id) {
         if (building(id)) {
             stopActive(true);
-        } else if (queue.remove(id) != null) {
-            results.put(id, "Build cancelled.");
-            if (instance != null) instance.startNext();
+        } else {
+            Job job = queue.remove(id);
+            if (job != null) {
+                cancelledQueue(job);
+                if (instance != null) instance.startNext();
+            }
         }
     }
 
@@ -201,17 +232,39 @@ public final class AndroidBuildService extends Service {
         HostedBuild target = new HostedBuild(this, intent.getStringExtra("title_id"),
                 intent.getStringExtra("game_name"), intent.getStringExtra("game_version"));
         notifications = getSystemService(NotificationManager.class);
-        if (intent.getParcelableExtra("updatePackage") != null)
+        if (intent.getStringExtra("patch_selection") == null && intent.getParcelableExtra("updatePackage") != null)
             clearResult(target.titleId);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Game builds",
                 NotificationManager.IMPORTANCE_LOW));
         startForeground(NOTIFICATION, notification(running ? state : "Checking build queue…"));
+        String selection = intent.getStringExtra("patch_selection");
+        if (selection != null) {
+            String profile = intent.getStringExtra("patch_profile");
+            if (selection.matches("[a-f0-9]{64}") && profile != null && profile.matches("[a-z0-9-]{1,64}")
+                    && HostedBuild.validTitle(intent.getStringExtra("title_id"))) {
+                var patch = new PatchJob(target.titleId, profile, selection);
+                if (building(target.titleId) || queued(target.titleId)) {
+                    if (!patch.equals(activePatch) && (queue.get(target.titleId) == null
+                            || !patch.equals(queue.get(target.titleId).patch()))) {
+                        setPatchStatus(patch, "Wait for the current build of this title.");
+                    }
+                } else if (!target.ready() || !target.experimental()) {
+                    setPatchStatus(patch, "A ready, generated stock build is required.");
+                } else {
+                    queue.put(target.titleId, new Job(target, null, null, null,
+                            SystemClock.elapsedRealtime(), patch));
+                    setPatchStatus(patch, "Patch build queued.");
+                }
+            }
+            startNext();
+            return START_NOT_STICKY;
+        }
         if ((!target.ready() || intent.getParcelableExtra("updatePackage") != null)
                 && !building(target.titleId) && !queued(target.titleId)) {
             if (target.canBuild()) {
                 queue.put(target.titleId, new Job(target, intent.getParcelableExtra("game"),
                         intent.getParcelableExtra("license"), intent.getParcelableExtra("updatePackage"),
-                        SystemClock.elapsedRealtime()));
+                        SystemClock.elapsedRealtime(), null));
                 results.put(target.titleId, "Queued.");
             } else {
                 diagnostics.remove(target.titleId);
@@ -236,7 +289,8 @@ public final class AndroidBuildService extends Service {
         HostedBuild target = job.target();
         String wait = waitReason();
         if (wait != null) {
-            results.put(target.titleId, wait);
+            if (job.patch() != null) setPatchStatus(job.patch(), wait);
+            else results.put(target.titleId, wait);
             notificationTitle = "Waiting to build " + target.gameName;
             notifications.notify(NOTIFICATION, notification(wait));
             main.postDelayed(advance, 30000);
@@ -249,17 +303,19 @@ public final class AndroidBuildService extends Service {
             pauseMarker = null;
         }
         activeTitle = target.titleId;
+        activePatch = job.patch();
         running = true;
         cancelled = false;
         userCancelled = false;
-        diagnostics.remove(target.titleId);
+        if (job.patch() == null) diagnostics.remove(target.titleId);
         progress = -1;
         startedAt = SystemClock.elapsedRealtime();
         stageStartedAt = startedAt;
         stage = null;
         lastCopyUpdate = 0;
         state = "Preparing the build…";
-        notificationTitle = "Building " + target.gameName;
+        notificationTitle = job.patch() == null ? "Building " + target.gameName
+                : "Building patches for " + target.gameName;
         notifications.notify(NOTIFICATION, notification(state));
         BuildTimings timing = new BuildTimings(job.queuedAt(), startedAt);
         new Thread(() -> {
@@ -267,17 +323,25 @@ public final class AndroidBuildService extends Service {
             BuildAttempt.Outcome outcome = BuildAttempt.Outcome.INTERRUPTED;
             BuildFeedback.Cause cause = BuildFeedback.Cause.INTERRUPTED;
             int exit = 0;
-            attempt = BuildAttemptStore.start(this, target.titleId);
+            attempt = job.patch() == null ? BuildAttemptStore.start(this, target.titleId)
+                    : new BuildAttempt(java.util.UUID.randomUUID().toString(), android.os.Process.myPid(),
+                            System.currentTimeMillis(), 0, BuildAttempt.Outcome.RUNNING, BuildFeedback.Cause.UNKNOWN, 0);
             try {
                 wakeLock = getSystemService(PowerManager.class)
                         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VitaNative:GameBuild");
                 wakeLock.acquire(45 * 60 * 1000L);
                 checkCancelled();
-                build(target, job.game(), job.license(), job.updatePackage(), timing);
+                if (job.patch() == null) {
+                    build(target, job.game(), job.license(), job.updatePackage(), timing);
+                    state = "Build complete.";
+                } else {
+                    boolean cached = buildPatch(target, job.patch(), timing);
+                    state = cached ? "Exact patch build already verified; reused without compiling."
+                            : "Separate patch build completed. Stock Play is unchanged.";
+                }
                 progress = 1000;
                 outcome = BuildAttempt.Outcome.SUCCESS;
                 cause = BuildFeedback.Cause.UNKNOWN;
-                state = "Build complete.";
             } catch (Exception | LinkageError failure) {
                 if (cancelled) {
                     outcome = userCancelled ? BuildAttempt.Outcome.CANCELLED : BuildAttempt.Outcome.INTERRUPTED;
@@ -292,12 +356,15 @@ public final class AndroidBuildService extends Service {
                         cause = failure instanceof SecurityException
                                 ? BuildFeedback.Cause.ACCESS : BuildFeedback.classify(failure.getMessage());
                     }
-                    state = "Build failed. " + BuildFeedback.detail(cause, attempt.step(), exit);
+                    state = failure instanceof PatchBuildRefused
+                            ? "Patch build refused. " + failure.getMessage()
+                            : (job.patch() == null ? "Build failed. " : "Patch build failed. ")
+                            + BuildFeedback.detail(cause, attempt.step(), exit);
                 }
             } finally {
                 if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
                 BuildAttempt completed = attempt.finish(outcome, cause, exit);
-                BuildAttemptStore.write(this, target.titleId, completed);
+                if (job.patch() == null) BuildAttemptStore.write(this, target.titleId, completed);
                 attempt = null;
                 String completedState = outcome == BuildAttempt.Outcome.INTERRUPTED ? "Build interrupted." : state;
                 if (!timing.readyNoOp()) {
@@ -305,9 +372,13 @@ public final class AndroidBuildService extends Service {
                             timing.summary(SystemClock.elapsedRealtime(), outcome.name().toLowerCase(java.util.Locale.ROOT)));
                 }
                 main.post(() -> {
-                    results.put(target.titleId, completedState);
-                    if (completed.failed()) diagnostics.put(target.titleId, completed);
-                    else diagnostics.remove(target.titleId);
+                    if (job.patch() != null) setPatchStatus(job.patch(), completedState);
+                    else {
+                        results.put(target.titleId, completedState);
+                        if (completed.failed()) diagnostics.put(target.titleId, completed);
+                        else diagnostics.remove(target.titleId);
+                    }
+                    activePatch = null;
                     activeTitle = "";
                     running = false;
                     startNext();
@@ -360,7 +431,7 @@ public final class AndroidBuildService extends Service {
             stageStartedAt = SystemClock.elapsedRealtime();
             if (attempt != null) {
                 attempt = attempt.stage(next.ordinal() + 1);
-                BuildAttemptStore.write(this, activeTitle, attempt);
+                if (activePatch == null) BuildAttemptStore.write(this, activeTitle, attempt);
             }
         }
         state = BuildFeedback.stageText(next.ordinal() + 1)
@@ -384,6 +455,188 @@ public final class AndroidBuildService extends Service {
             }
         }
         if (activeProcess != null && activeProcess.isAlive()) activeProcess.destroyForcibly();
+    }
+
+    /** The request names only a profile, title and a digest; no path or patch bytes come from the Intent. */
+    private java.util.List<PatchPlans.Choice> loadPatchSelection(PatchJob request) throws IOException {
+        if (!request.profile().equals(new UserProfiles(this).active().id())) {
+            throw new PatchBuildRefused("Switch back to the profile that selected these patches.");
+        }
+        try {
+            var staged = new PatchPlanStore(getFilesDir().toPath(), request.profile(), request.title()).load();
+            var choices = PatchPlans.selected(staged.packs(), staged.selected());
+            if (choices.isEmpty() || !request.selection().equals(PatchPlans.selectionKey(choices))) {
+                throw new PatchBuildRefused("The saved patch selection changed. Verify it and build again.");
+            }
+            return choices;
+        } catch (PatchBuildRefused refused) {
+            throw refused;
+        } catch (IOException unavailable) {
+            throw new PatchBuildRefused("The saved patch selection could not be verified again.");
+        }
+    }
+
+    private boolean buildPatch(HostedBuild target, PatchJob request, BuildTimings timing) throws Exception {
+        timing.mark(BuildTimings.Phase.PREFLIGHT, SystemClock.elapsedRealtime());
+        java.nio.channels.FileChannel lock;
+        try {
+            lock = new HostedSaves(getFilesDir(), target.titleId).openPatchBuildSession();
+        } catch (IOException busy) {
+            throw new PatchBuildRefused("Close the stock game or finish its recovery, then try again.");
+        }
+        try (var session = lock) {
+            if (!target.experimental() || !target.ready()) throw new PatchBuildRefused("Build the generated stock title first.");
+            Path app = target.fs.resolve("app0");
+            if (!Files.isDirectory(app, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    || !app.toRealPath().startsWith(getFilesDir().toPath().toRealPath())) {
+                throw new PatchBuildRefused("This patch build needs a stock copy in private internal storage.");
+            }
+            var choices = loadPatchSelection(request);
+            Path eboot;
+            PatchPlans.Plan plan;
+            try {
+                byte[] sfo;
+                try (var input = Files.newInputStream(app.resolve("sce_sys/param.sfo"),
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    sfo = StreamReads.read(input, 64 * 1024 + 1);
+                }
+                if (sfo.length > 64 * 1024 || !target.titleId.equals(LibraryFiles.readSfoString(sfo, "TITLE_ID")))
+                    throw new IOException("Unexpected stock metadata.");
+                eboot = VitaExecutable.requireElf(this, app);
+                // Full original and every expected output are checked before any workspace is created.
+                plan = PatchPlans.verify(choices, target.titleId, LibraryFiles.readSfoString(sfo, "VERSION"),
+                        LibraryFiles.readSfoString(sfo, "APP_VER"), eboot, this::waitForResume);
+            } catch (IOException refused) {
+                if (cancelled) throw refused;
+                throw new PatchBuildRefused("Selected patches no longer match this stock title, revision or executable. Verify the plan again.");
+            }
+            FirmwareArchive firmware;
+            try {
+                firmware = new FirmwareStore(this).read();
+            } catch (IOException missing) {
+                throw new PatchBuildRefused("Set up verified firmware before building patches.");
+            }
+            String inputs = PatchArtifacts.inputTree(app, this::waitForResume);
+            if (getApplicationInfo().splitSourceDirs != null && getApplicationInfo().splitSourceDirs.length != 0)
+                throw new PatchBuildRefused("Split app installs do not support this separate build yet.");
+            String recipe = PatchArtifacts.fileHash(Paths.get(getApplicationInfo().sourceDir),
+                    1024L * 1024 * 1024, this::waitForResume);
+            String key = PatchArtifacts.key(request.selection(), plan, request.profile(), inputs,
+                    firmware.patchBuildIdentity(), recipe);
+            Path root = getFilesDir().toPath().resolve("patch-artifacts").resolve(request.profile()).resolve(target.titleId);
+            Path artifact = root.resolve(key);
+            try {
+                return PatchArtifacts.reuseOrBuild(artifact, key, target.moduleName, this::waitForResume,
+                        () -> loadPatchSelection(request),
+                        () -> compilePatch(target, request, plan, app, eboot, firmware, root, artifact, key, timing));
+            } catch (PatchArtifacts.InvalidCache invalid) {
+                if (cancelled) throw invalid;
+                throw new PatchBuildRefused("An exact cached patch artifact failed validation; it was not overwritten.");
+            }
+        }
+    }
+
+    private void compilePatch(HostedBuild target, PatchJob request, PatchPlans.Plan plan, Path app, Path eboot,
+                              FirmwareArchive firmware, Path root, Path artifact, String key, BuildTimings timing)
+            throws Exception {
+        if (getFilesDir().getUsableSpace() < BuildPreflight.REQUIRED_SPACE_BYTES)
+            throw new PatchBuildRefused("Free at least 2 GB of internal storage.");
+        Files.createDirectories(root);
+        Path work = Files.createTempDirectory(root, ".patch-build-");
+        try {
+            synchronized (pauseLock) {
+                pauseMarker = work.resolve("user-paused");
+                if (pauseRequested) Files.write(pauseMarker, new byte[0]);
+            }
+            waitForResume();
+            Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
+            Path tools = Files.createDirectory(work.resolve("tools"));
+            Path bin = Paths.get(getApplicationInfo().nativeLibraryDir);
+            Path log = work.resolve("build.log");
+            timing.mark(BuildTimings.Phase.FIRMWARE, SystemClock.elapsedRealtime());
+            update(Stage.FIRMWARE, "Preparing firmware for the separate patch build", -1);
+            firmware.extractTo(firmwareDir);
+            timing.mark(BuildTimings.Phase.TOOLKIT, SystemClock.elapsedRealtime());
+            update(Stage.FIRMWARE, "Unpacking the Android build tools", -1);
+            unpackTools(tools, false);
+            timing.mark(BuildTimings.Phase.EXECUTABLES, SystemClock.elapsedRealtime());
+            update(Stage.EXECUTABLES, "Staging the verified patch mix without changing stock", -1);
+            Path edited = work.resolve("selected-plan.elf");
+            PatchPlans.materialize(plan, eboot, edited, this::waitForResume);
+            Path overlay = Files.createDirectory(work.resolve("app0-view"));
+            // Generic pack discovery prefers app0/eboot.bin.elf to elf/eboot.bin.elf.
+            // Both paths must resolve to the verified patched executable, never the stock sidecar.
+            try (var entries = Files.newDirectoryStream(app)) {
+                for (Path entry : entries) {
+                    String name = entry.getFileName().toString();
+                    if (!"eboot.bin".equals(name) && !"eboot.bin.elf".equals(name))
+                        Files.createSymbolicLink(overlay.resolve(name), entry);
+                }
+            }
+            Files.createSymbolicLink(overlay.resolve("eboot.bin"), edited);
+            Files.createSymbolicLink(overlay.resolve("eboot.bin.elf"), edited);
+            Path generation = work.resolve("generated");
+            timing.mark(BuildTimings.Phase.GUEST_GENERATION, SystemClock.elapsedRealtime());
+            update(Stage.ANALYZE, "Generating native sources for the selected patch mix", -1);
+            run(tools, work, log, "generate_guest.sh", bin.resolve("libvita_python.so"), tools.resolve("nativ"),
+                    tools.resolve("packs"), Paths.get(target.titleId), Paths.get(plan.output()), edited,
+                    firmwareDir, generation, overlay);
+            waitForResume();
+            Path generatedGame = generation.resolve("library/decrypted/" + target.titleId);
+            Path verifiedElf = generatedGame.resolve("elf/eboot.bin.elf");
+            if (!PatchArtifacts.fileHash(verifiedElf, 128L * 1024 * 1024, this::waitForResume)
+                    .equals(plan.output())) throw new PatchBuildRefused("The generated executable did not match the patch plan.");
+            Path primary = work.resolve("verify_patch_primary.py");
+            try (var input = getAssets().open("build/verify_patch_primary.py")) {
+                Files.copy(input, primary);
+            }
+            run(tools, work, log, "verify_patch_primary.py", bin.resolve("libvita_python.so"), primary,
+                    tools.resolve("nativ"), generation, Paths.get(target.titleId));
+            Path sources = generatedGame.resolve("recomp");
+            for (String file : GUEST_FILES) Files.copy(tools.resolve(file), sources.resolve(file));
+            Path module = Files.createDirectory(work.resolve("modules"));
+            Path compiler = work.resolve("compile_guest.py");
+            try (var input = getAssets().open("build/compile_guest.py")) {
+                Files.copy(input, compiler);
+            }
+            var memory = new ActivityManager.MemoryInfo();
+            getSystemService(ActivityManager.class).getMemoryInfo(memory);
+            timing.mark(BuildTimings.Phase.PATCH_COMPILE_LINK, SystemClock.elapsedRealtime());
+            update(Stage.COMPILE, "Compiling the selected patch mix using the verified object cache", -1);
+            // Same compiler and keyed object cache as stock; no reduced validation or thread/memory override.
+            run(tools, work, log, "compile_guest.py", bin.resolve("libvita_python.so"), compiler,
+                    bin.resolve("libvita_zig.so"), tools.resolve("kit"), sources, bin.resolve("libmain.so"),
+                    Paths.get(target.moduleName), module,
+                    Paths.get(Integer.toString(Runtime.getRuntime().availableProcessors())),
+                    Paths.get(Long.toString(memory.availMem)), Paths.get("standard"));
+            waitForResume();
+            timing.mark(BuildTimings.Phase.PACKAGE_IMAGES, SystemClock.elapsedRealtime());
+            try (var images = Files.newDirectoryStream(sources, "*.img")) {
+                for (Path image : images) Files.copy(image, module.resolve(image.getFileName()));
+            }
+            Files.copy(sources.resolve("launch.txt"), module.resolve("launch.txt"));
+            if (!target.completeModule(module)) throw new IOException("The compiler returned an incomplete build.");
+            PatchArtifacts.seal(module, key, target.moduleName, this::waitForResume);
+            loadPatchSelection(request);
+            synchronized (pauseLock) {
+                waitForResume();
+                timing.mark(BuildTimings.Phase.VERIFY_PUBLISH, SystemClock.elapsedRealtime());
+                update(Stage.INSTALL, "Finishing the separate patch build", -1);
+                checkCancelled();
+                new PatchPlanStore(getFilesDir().toPath(), request.profile(), request.title())
+                        .withSelection(request.selection(), () -> {
+                            if (!request.profile().equals(new UserProfiles(this).active().id()))
+                                throw new PatchBuildRefused("The selected profile changed. Nothing was installed.");
+                            if (!Files.notExists(artifact, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                                throw new PatchBuildRefused("The patch artifact already exists. Nothing was overwritten.");
+                            HostedBuild.move(module, artifact);
+                        });
+            }
+        } finally {
+            synchronized (pauseLock) { pauseMarker = null; }
+            timing.mark(BuildTimings.Phase.CLEANUP, SystemClock.elapsedRealtime());
+            HostedBuild.remove(work);
+        }
     }
 
     // Use a work directory under the title root so staged artifacts can be moved into place on the same filesystem.

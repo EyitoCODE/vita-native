@@ -183,6 +183,15 @@ final class PatchPlans {
     }
 
     static Plan verify(List<Choice> choices, String title, String version, String appVersion, Path elf) throws IOException {
+        try { return verify(choices, title, version, appVersion, elf, () -> {}); }
+        catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Patch plan verification was interrupted.", interrupted);
+        }
+    }
+
+    static Plan verify(List<Choice> choices, String title, String version, String appVersion, Path elf,
+                       PatchArtifacts.Checkpoint checkpoint) throws IOException, InterruptedException {
         if (choices.isEmpty() || choices.size() > MAX_SELECTED) throw invalid("Select at least one patch to verify.");
         Target target = choices.get(0).entry().target();
         List<Edit> combined = checkedEdits(choices);
@@ -197,20 +206,88 @@ final class PatchPlans {
             if (length * (choices.size() + 3L) > 512L * 1024 * 1024) {
                 throw invalid("This verification is too large for Android. Select fewer entries.");
             }
-            if (!virtualDigest(file, length, List.of()).equals(target.source())) throw invalid("Stock executable checksum does not match.");
+            if (!virtualDigest(file, length, List.of(), checkpoint).equals(target.source())) throw invalid("Stock executable checksum does not match.");
             for (Choice choice : choices) {
                 Entry entry = choice.entry();
-                if (!virtualDigest(file, length, entry.edits()).equals(entry.output())) {
+                if (!virtualDigest(file, length, entry.edits(), checkpoint).equals(entry.output())) {
                     throw invalid("A selected patch's expected output checksum does not match.");
                 }
             }
-            String output = virtualDigest(file, length, combined);
-            if (!virtualDigest(file, length, List.of()).equals(target.source())) throw invalid("Stock executable changed during verification.");
+            String output = virtualDigest(file, length, combined, checkpoint);
+            if (!virtualDigest(file, length, List.of(), checkpoint).equals(target.source())) throw invalid("Stock executable changed during verification.");
             return new Plan(target, List.copyOf(choices), output);
         }
     }
 
-    private static String virtualDigest(RandomAccessFile file, long length, List<Edit> edits) throws IOException {
+    static String selectionKey(List<Choice> choices) throws IOException {
+        checkedEdits(choices);
+        var digest = sha();
+        var keys = new java.util.TreeSet<String>();
+        for (Choice choice : choices) {
+            if (!keys.add(choice.key())) throw invalid("A patch entry was selected twice.");
+        }
+        for (String key : keys) {
+            digest.update(key.getBytes(StandardCharsets.US_ASCII));
+            digest.update((byte) 0);
+        }
+        return hex(digest.digest());
+    }
+
+    /** Read original once to create scratch output; both streamed digests must match the verified plan. */
+    static void materialize(Plan plan, Path original, Path edited, PatchArtifacts.Checkpoint checkpoint)
+            throws IOException, InterruptedException {
+        List<Edit> edits = checkedEdits(plan.entries());
+        MessageDigest source = sha(), output = sha();
+        boolean own = false;
+        try (var input = Files.newInputStream(original, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            try (var target = Files.newOutputStream(edited, java.nio.file.StandardOpenOption.CREATE_NEW)) {
+                own = true;
+                byte[] buffer = new byte[64 * 1024];
+                int cursor = 0;
+                for (Edit edit : edits) {
+                    while (cursor < edit.offset()) {
+                        checkpoint.check();
+                        int count = input.read(buffer, 0, Math.min(edit.offset() - cursor, buffer.length));
+                        if (count < 0) throw invalid("Stock executable changed while staging the selected plan.");
+                        source.update(buffer, 0, count);
+                        output.update(buffer, 0, count);
+                        target.write(buffer, 0, count);
+                        cursor += count;
+                    }
+                    byte[] before = new byte[edit.before().length];
+                    int read = 0;
+                    while (read < before.length) {
+                        int count = input.read(before, read, before.length - read);
+                        if (count < 0) throw invalid("Stock patch bytes changed while staging.");
+                        read += count;
+                    }
+                    if (!Arrays.equals(before, edit.before())) throw invalid("Stock patch bytes changed while staging.");
+                    source.update(before);
+                    output.update(edit.after());
+                    target.write(edit.after());
+                    cursor += before.length;
+                }
+                for (int count; (count = input.read(buffer)) >= 0;) {
+                    checkpoint.check();
+                    if (count > MAX_ELF - cursor) throw invalid("Stock executable grew while staging.");
+                    cursor += count;
+                    source.update(buffer, 0, count);
+                    output.update(buffer, 0, count);
+                    target.write(buffer, 0, count);
+                }
+                if (!hex(source.digest()).equals(plan.target().source()) || !hex(output.digest()).equals(plan.output())) {
+                    throw invalid("Patch plan materialization did not match the expected checksums.");
+                }
+            }
+        } catch (IOException | InterruptedException | RuntimeException error) {
+            if (own) try { Files.deleteIfExists(edited); }
+            catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            throw error;
+        }
+    }
+
+    private static String virtualDigest(RandomAccessFile file, long length, List<Edit> edits,
+                                        PatchArtifacts.Checkpoint checkpoint) throws IOException, InterruptedException {
         file.seek(0);
         byte[] header = new byte[52];
         file.readFully(header);
@@ -226,19 +303,21 @@ final class PatchPlans {
         MessageDigest digest = sha();
         for (Edit edit : edits) {
             if (edit.end() > length) throw invalid("Patch edit is outside the stock executable.");
-            hashSpan(file, digest, buffer, edit.offset());
+            hashSpan(file, digest, buffer, edit.offset(), checkpoint);
             byte[] original = new byte[edit.before().length];
             file.readFully(original);
             if (!Arrays.equals(original, edit.before())) throw invalid("Patch edit does not match the stock executable.");
             digest.update(edit.after());
         }
-        hashSpan(file, digest, buffer, length);
+        hashSpan(file, digest, buffer, length, checkpoint);
         return hex(digest.digest());
     }
 
-    private static void hashSpan(RandomAccessFile file, MessageDigest digest, byte[] buffer, long end) throws IOException {
+    private static void hashSpan(RandomAccessFile file, MessageDigest digest, byte[] buffer, long end,
+                                 PatchArtifacts.Checkpoint checkpoint) throws IOException, InterruptedException {
         long left = end - file.getFilePointer();
         while (left > 0) {
+            checkpoint.check();
             int length = (int)Math.min(left, buffer.length);
             file.readFully(buffer, 0, length);
             digest.update(buffer, 0, length);

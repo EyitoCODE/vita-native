@@ -1532,8 +1532,18 @@ public final class LibraryActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(20), dp(12), dp(20), dp(12));
         scroll.addView(list);
-        heading(list, "Select entries from your imported files. This preview verifies a build plan only. "
-                + "It does not build or activate patches, and it never changes your existing game.", 14, TEXT);
+        heading(list, "Select entries from your imported files. A verified mix can build separately "
+                + "without replacing stock. Patched gameplay and save isolation are not enabled yet.", 14, TEXT);
+        try {
+            var stored = PatchPlans.selected(view.packs(), view.selected());
+            if (!stored.isEmpty()) {
+                String key = PatchPlans.selectionKey(stored);
+                String status = AndroidBuildService.patchStatus(title, profile, key);
+                if (!status.isEmpty()) heading(list, status, 14, SUBTLE);
+            }
+        } catch (IOException unavailable) {
+            // A corrupt saved selection never gets a Build action; Verify and save will reject it.
+        }
         if (view.packs().isEmpty()) heading(list, "No files imported. Choose a .vnpack or .vnpatch file.", 14, SUBTLE);
         var dialog = new AlertDialog.Builder(this).setTitle("Patch build plan").setView(scroll)
                 .setNeutralButton("Import file", (d, which) -> choosePatchPlanFile(title, profile))
@@ -1544,11 +1554,22 @@ public final class LibraryActivity extends Activity {
                     runFileTask("Patch plan was not saved", () -> verifyPatchPlan(store, target,
                             java.util.Set.copyOf(chosen)), plan -> {
                         if (!profile.equals(profiles.active().id())) return;
-                        new AlertDialog.Builder(this).setTitle("Patch build plan")
-                                .setMessage(plan == null ? "No patches selected."
-                                        : "Verified " + plan.entries().size() + " selected entries. "
-                                        + "This plan is not compiled or active. Your existing game is unchanged.")
-                                .setPositiveButton("OK", null).show();
+                        if (plan == null) {
+                            saveResult("No patches selected.");
+                            return;
+                        }
+                        var ready = new AlertDialog.Builder(this).setTitle("Verified patch build plan");
+                        if (!target.ready() || !target.experimental()) {
+                            ready.setMessage("A ready, generated stock build is required. Nothing is active in the game.")
+                                    .setPositiveButton("OK", null).show();
+                        } else {
+                            ready.setMessage("Verified " + plan.entries().size() + " entries. "
+                                    + "Build this mix separately, or reuse an exact verified cached build. "
+                                    + "Stock Play and saves are unchanged.")
+                                    .setNegativeButton("Later", null)
+                                    .setPositiveButton("Build selected mix", (confirm, action) ->
+                                            startPatchBuild(title, profile, plan)).show();
+                        }
                     });
                 }).create();
         int file = 0;
@@ -1578,6 +1599,26 @@ public final class LibraryActivity extends Activity {
                     }).show());
         }
         dialog.show();
+    }
+
+    private void startPatchBuild(String title, String profile, PatchPlans.Plan plan) {
+        if (!profile.equals(profiles.active().id())) return;
+        if (AndroidBuildService.building(title) || AndroidBuildService.queued(title)) {
+            saveResult("Wait for the current build of this title.");
+            return;
+        }
+        try {
+            String key = PatchPlans.selectionKey(plan.entries());
+            Intent request = new Intent(this, AndroidBuildService.class)
+                    .putExtra("title_id", title).putExtra("patch_profile", profile).putExtra("patch_selection", key);
+            startForegroundService(request);
+            new AlertDialog.Builder(this).setTitle("Patch build requested")
+                    .setMessage("The existing build queue checks the exact saved mix before compiling. "
+                            + "Reopen the patch build plan for status. Stock Play and saves stay unchanged.")
+                    .setPositiveButton("OK", null).show();
+        } catch (IOException | RuntimeException unavailable) {
+            saveResult("Could not start the separate patch build.");
+        }
     }
 
     private PatchPlans.Plan verifyPatchPlan(PatchPlanStore store, HostedBuild build,

@@ -51,7 +51,7 @@ public final class PatchPlansTest {
         store.add(new ByteArrayInputStream(ascii(contents)));
     }
 
-    public static void main(String[] args) throws IOException, InterruptedException {
+    public static void main(String[] args) throws Exception {
         if (args.length == 3) {
             var restarted = new PatchPlanStore(Path.of(args[0]), "default", TITLE);
             check(restarted.load().selected().equals(Set.of(args[1], args[2])), "persisted across JVM restart");
@@ -82,8 +82,81 @@ public final class PatchPlansTest {
         var plan = profile.verifyAndSave(active, REV, REV, app);
         check(plan.output().equals(PatchPlans.digest(expected)), "combined virtual output checksum");
         check(plan.entries().size() == 2, "not all entries from a selected file");
+        Path edited = root.resolve("scratch.elf");
+        PatchPlans.materialize(plan, app, edited, () -> {});
+        check(Arrays.equals(Files.readAllBytes(edited), expected), "materialized exact mix in scratch");
+        rejects(() -> {
+            try { PatchPlans.materialize(plan, app, edited, () -> {}); }
+            catch (InterruptedException io) { throw new IOException(io); }
+        }, "scratch.elf");
+        check(Arrays.equals(Files.readAllBytes(edited), expected), "did not overwrite existing scratch");
+        Path stagingFailure = root.resolve("scratch-cancel.elf");
+        try {
+            PatchPlans.materialize(plan, app, stagingFailure, () -> { throw new InterruptedException("test"); });
+            throw new AssertionError("staging ignored cancellation");
+        } catch (InterruptedException expectedCancel) {
+            check(Files.notExists(stagingFailure), "cancelled stage must not leave output");
+        }
+        check(PatchPlans.selectionKey(plan.entries()).equals(PatchPlans.selectionKey(
+                List.of(plan.entries().get(1), plan.entries().get(0)))), "ordering is stable");
+        String key = PatchArtifacts.key(PatchPlans.selectionKey(plan.entries()), plan, "default",
+                "fixture-tree", "fixture-firmware", "fixture-apk");
+        check(!key.equals(PatchArtifacts.key(PatchPlans.selectionKey(plan.entries()), plan, "second",
+                "fixture-tree", "fixture-firmware", "fixture-apk")), "cache is profile specific");
+        check(!key.equals(PatchArtifacts.key(PatchPlans.selectionKey(plan.entries()), plan, "default",
+                "fixture-tree", "different-firmware", "fixture-apk")), "firmware change invalidates reuse");
+        Path artifacts = root.resolve("compiled");
+        String module = "libvitanative_pcsf00024.so";
+        check(!PatchArtifacts.exact(artifacts, key, module, () -> {}), "cache miss is explicit");
+        Files.createDirectory(artifacts);
+        Files.writeString(artifacts.resolve("game.img"), "synthetic image");
+        Files.writeString(artifacts.resolve("launch.txt"), "synthetic launch");
+        Files.writeString(artifacts.resolve(module), "synthetic module");
+        PatchArtifacts.seal(artifacts, key, module, () -> {});
+        check(PatchArtifacts.exact(artifacts, key, module, () -> {}), "verified exact sealed cache");
+        int[] counts = {0, 0};
+        check(PatchArtifacts.reuseOrBuild(artifacts, key, module, () -> {}, () -> counts[0]++,
+                () -> counts[1]++), "exact key reused");
+        check(counts[0] == 1 && counts[1] == 0, "no compiler callback on a cache hit");
+        Path missing = root.resolve("never-compiled");
+        check(!PatchArtifacts.reuseOrBuild(missing, key, module, () -> {}, () -> counts[0]++,
+                () -> counts[1]++), "missing key used compile path");
+        check(counts[0] == 2 && counts[1] == 1, "exactly one compiler callback on a cache miss");
+        Path partial = root.resolve("partial-stage");
+        try {
+            PatchArtifacts.reuseOrBuild(missing, key, module, () -> {}, () -> {}, () -> {
+                Files.createDirectory(partial);
+                Files.writeString(partial.resolve(module), "incomplete fixture");
+                throw new InterruptedException("synthetic compiler cancelled");
+            });
+            throw new AssertionError("Cancellation was swallowed");
+        } catch (InterruptedException cancelled) {
+            check(Files.notExists(missing), "cancelled compilation did not publish");
+        }
+        rejects(() -> {
+            try { PatchArtifacts.exact(partial, key, module, () -> {}); }
+            catch (InterruptedException io) { throw new IOException(io); }
+        }, "invalid");
+        Files.writeString(artifacts.resolve("game.img"), "modified image");
+        rejects(() -> {
+            try { PatchArtifacts.exact(artifacts, key, module, () -> {}); }
+            catch (InterruptedException io) { throw new IOException(io); }
+        }, "failed validation");
+        check(Files.readString(artifacts.resolve("game.img")).equals("modified image"), "invalid artifact was not rewritten");
+        Path inputs = Files.createDirectory(root.resolve("separate-inputs"));
+        Files.writeString(inputs.resolve("input"), "fixture one");
+        String firstTree = PatchArtifacts.inputTree(inputs, () -> {});
+        Files.writeString(inputs.resolve("input"), "fixture two");
+        check(!firstTree.equals(PatchArtifacts.inputTree(inputs, () -> {})), "game bytes change identity");
+
         var restarted = new PatchPlanStore(root, "default", TITLE);
         check(restarted.load().selected().equals(active), "per-title persisted across object restart");
+        rejects(() -> profile.withSelection("0".repeat(64), () -> {
+            throw new AssertionError("outdated queued selection reached publication");
+        }), "selection changed");
+        profile.withSelection(PatchPlans.selectionKey(plan.entries()), () -> {
+            check(restarted.load().selected().equals(active), "only current verified plan can publish");
+        });
         String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
         String java = Path.of(System.getProperty("java.home"), "bin", executable).toString();
         int exit = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),

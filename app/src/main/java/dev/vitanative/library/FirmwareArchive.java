@@ -128,6 +128,14 @@ final class FirmwareArchive {
 
     private FirmwareArchive(Map<String, byte[]> modules) { this.modules = modules; }
 
+    String patchBuildIdentity() {
+        var identity = new StringBuilder();
+        for (String name : new java.util.TreeSet<>(modules.keySet())) {
+            identity.append(name).append(' ').append(sha256(modules.get(name))).append('\n');
+        }
+        return sha256(identity.toString().getBytes(StandardCharsets.US_ASCII));
+    }
+
     void extractTo(Path folder) throws IOException {
         for (var file : modules.entrySet()) {
             Files.write(folder.resolve(file.getKey()), file.getValue(), StandardOpenOption.CREATE_NEW);

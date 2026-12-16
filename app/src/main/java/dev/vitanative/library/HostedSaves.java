@@ -70,6 +70,10 @@ public final class HostedSaves {
         return acquireSession(0, false);
     }
 
+    /** Patch build/play use the same lock without running recovery or changing stock data. */
+    FileChannel openPatchBuildSession() throws IOException {
+        return acquireSession(0, false);
+    }
     private FileChannel acquireSession(long waitMillis, boolean recover) throws IOException {
         if (recover) Files.createDirectories(saves.getParent());
         else if (!Files.isDirectory(saves.getParent(), LinkOption.NOFOLLOW_LINKS))
@@ -96,7 +100,7 @@ public final class HostedSaves {
                 }
             } else if (Files.exists(root.resolve(".update"), LinkOption.NOFOLLOW_LINKS)
                     || Files.exists(recovery, LinkOption.NOFOLLOW_LINKS)) {
-                throw new IOException("Finish the pending title recovery before importing trophies.");
+                throw new IOException("Finish the pending title recovery, then try again.");
             }
             acquired = true;
             return channel;
