@@ -85,7 +85,7 @@ final class TrophyCatalog {
             try {
                 Path directory = catalog.resolve(set);
                 if (Files.isDirectory(catalog, NO_LINKS) && Files.isDirectory(directory, NO_LINKS))
-                    readSet(directory.resolve("TROPHY.TRP"), definitions, names, icons);
+                    readSet(directory.resolve("TROPHY.TRP"), definitions, names, icons, false);
             } catch (IOException | SecurityException failure) {
                 partial = true;
             }
@@ -111,8 +111,12 @@ final class TrophyCatalog {
     static Map<Integer, Vita3kTrophyMerge.Definition> importDefinitions(Path catalog, String set) throws IOException {
         if (!set.matches(SET) || !Files.isDirectory(catalog, NO_LINKS) ||
                 !Files.isDirectory(catalog.resolve(set), NO_LINKS)) throw new IOException("The installed trophy set is unavailable.");
+        return importDefinitionsFile(catalog.resolve(set).resolve("TROPHY.TRP"));
+    }
+
+    static Map<Integer, Vita3kTrophyMerge.Definition> importDefinitionsFile(Path trp) throws IOException {
         Map<Integer, Definition> definitions = new TreeMap<>();
-        readSet(catalog.resolve(set).resolve("TROPHY.TRP"), definitions, new TreeMap<>(), new TreeMap<>());
+        readSet(trp, definitions, new TreeMap<>(), new TreeMap<>(), true);
         Map<Integer, Vita3kTrophyMerge.Definition> match = new TreeMap<>();
         for (var entry : definitions.entrySet()) {
             int grade = switch (entry.getValue().grade()) {
@@ -160,7 +164,7 @@ final class TrophyCatalog {
     }
 
     private static void readSet(Path path, Map<Integer, Definition> definitions,
-            Map<Integer, Text> names, Map<Integer, IconSource> icons) throws IOException {
+            Map<Integer, Text> names, Map<Integer, IconSource> icons, boolean strict) throws IOException {
         if (!Files.isRegularFile(path, NO_LINKS)) return;
         try (var file = new RandomAccessFile(path.toFile(), "r")) {
             if (file.length() < 64 || file.readInt() != 0xdca24d00) throw new IOException("Invalid trophy archive");
@@ -171,6 +175,7 @@ final class TrophyCatalog {
                 throw new IOException("Invalid trophy entry table");
             Map<String, Entry> wanted = new TreeMap<>();
             byte[] field = new byte[32];
+            boolean configSeen = false;
             for (int slot = 0; slot < count; slot++) {
                 file.seek(64L + (long) slot * stride);
                 file.readFully(field);
@@ -179,6 +184,10 @@ final class TrophyCatalog {
                 String name = new String(field, 0, end, java.nio.charset.StandardCharsets.US_ASCII);
                 boolean icon = name.matches("TROP[0-9]{3}\\.PNG");
                 if (!icon && !List.of("TROPCONF.SFM", "TROP_01.SFM", "TROP.SFM").contains(name)) continue;
+                if (strict && "TROPCONF.SFM".equals(name)) {
+                    if (configSeen) throw new IOException("Ambiguous trophy definitions");
+                    configSeen = true;
+                }
                 long offset = file.readLong(), length = file.readLong();
                 if (offset < tableEnd || length < 1 || length > (icon ? 256 * 1024 : XML_LIMIT) || offset > file.length() - length)
                     continue;
@@ -192,14 +201,14 @@ final class TrophyCatalog {
             Entry config = wanted.get("TROPCONF.SFM");
             if (config == null) return;
             Map<Integer, Definition> parsed = new TreeMap<>();
-            parseXml(file, config, new Handler(parsed, null));
+            parseXml(file, config, new Handler(parsed, null, strict));
             definitions.putAll(parsed);
             for (String locale : List.of("TROP_01.SFM", "TROP.SFM")) {
                 Entry entry = wanted.get(locale);
                 if (entry == null) continue;
                 Map<Integer, Text> translated = new TreeMap<>();
                 try {
-                    parseXml(file, entry, new Handler(null, translated));
+                    parseXml(file, entry, new Handler(null, translated, false));
                     translated.forEach(names::putIfAbsent);
                 } catch (IOException unusableTranslation) {
                     // Keep definitions and try the other text entry; IDs are always displayable.
@@ -229,30 +238,42 @@ final class TrophyCatalog {
     private static final class Handler extends DefaultHandler {
         private final Map<Integer, Definition> definitions;
         private final Map<Integer, Text> names;
+        private final boolean strict;
         private int id = -1;
         private String field = "", name = "", detail = "";
         private final StringBuilder text = new StringBuilder();
 
-        Handler(Map<Integer, Definition> definitions, Map<Integer, Text> names) {
+        Handler(Map<Integer, Definition> definitions, Map<Integer, Text> names, boolean strict) {
             this.definitions = definitions;
             this.names = names;
+            this.strict = strict;
         }
 
-        @Override public void startElement(String uri, String local, String tag, Attributes attributes) {
+        @Override public void startElement(String uri, String local, String tag, Attributes attributes) throws SAXException {
             if (tag.equals("trophy")) {
                 id = -1;
                 field = name = detail = "";
                 String raw = attributes.getValue("id");
-                if (raw == null || !raw.matches("[0-9]{1,3}")) return;
+                if (raw == null || !raw.matches("[0-9]{1,3}")) {
+                    if (strict) throw new SAXException("Invalid trophy ID");
+                    return;
+                }
                 int candidate = Integer.parseInt(raw);
-                if (candidate >= IDS) return;
+                if (candidate >= IDS) {
+                    if (strict) throw new SAXException("Invalid trophy ID");
+                    return;
+                }
                 id = candidate;
                 if (definitions != null) {
                     String grade = switch (String.valueOf(attributes.getValue("ttype"))) {
                         case "P" -> "Platinum"; case "G" -> "Gold"; case "S" -> "Silver"; case "B" -> "Bronze";
                         default -> "";
                     };
-                    definitions.putIfAbsent(id, new Definition("yes".equals(attributes.getValue("hidden")), grade));
+                    String hidden = attributes.getValue("hidden");
+                    if (strict && (grade.isEmpty() || definitions.containsKey(id)
+                            || hidden != null && !hidden.equals("yes") && !hidden.equals("no")))
+                        throw new SAXException("Ambiguous or invalid trophy definition");
+                    definitions.putIfAbsent(id, new Definition("yes".equals(hidden), grade));
                 }
             } else if (id >= 0 && names != null && (tag.equals("name") || tag.equals("detail"))) {
                 field = tag;

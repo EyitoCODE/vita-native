@@ -32,6 +32,17 @@ public final class Vita3kTrophyImportTest {
         return source;
     }
 
+    private static void writeTrp(java.nio.file.Path file, String xml) throws IOException {
+        byte[] data = xml.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (var out = new java.io.RandomAccessFile(file.toFile(), "rw")) {
+            out.setLength(0);
+            out.writeInt(0xdca24d00);
+            out.seek(16); out.writeInt(1); out.writeInt(64);
+            out.seek(64); out.write("TROPCONF.SFM".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            out.seek(96); out.writeLong(128); out.writeLong(data.length);
+            out.seek(128); out.write(data);
+        }
+    }
     public static void main(String[] args) throws Exception {
         byte[] source = fixture(), untouched = source.clone();
         byte[] original = new byte[Vita3kTrophyMerge.NATIVE_BYTES];
@@ -113,6 +124,35 @@ public final class Vita3kTrophyImportTest {
         check(Arrays.equals(Files.readAllBytes(setupStock), original), "linked setup preserved legacy stock trophies");
         Files.createDirectory(fs.resolve("trophy-default"));
         reject(() -> SetupTrophyTarget.destination(fs, "default", "NPWR99999_00"));
-        check(Files.notExists(root.resolve("unbuilt")), "unsupported/unbuilt title stayed untouched");        System.out.println("Vita3K trophy schema, setup routing and atomic import: passed.");
+        check(Files.notExists(root.resolve("unbuilt")), "unsupported/unbuilt title stayed untouched");        // Linked-only path: exact title SFO identity and exact TRP set agree before a private trophy-only root.
+        String linkedTitle = "PCSA12345", linkedSet = "NPWR12345_00";
+        byte[] linkedSfo = linkedTitle.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        java.util.function.Function<byte[], String> titleDecoder =
+                bytes -> new String(bytes, java.nio.charset.StandardCharsets.US_ASCII);
+        check(SetupTrophyTarget.matchesTitle(linkedTitle, linkedSfo, titleDecoder), "linked SFO exact title");
+        check(!SetupTrophyTarget.matchesTitle("PCSB12345", linkedSfo, titleDecoder), "wrong region/title refused");
+        check(!SetupTrophyTarget.matchesTitle(linkedTitle, new byte[65537], titleDecoder), "oversized linked SFO refused");
+        check(SetupTrophyTarget.unique(java.util.List.of(linkedTitle)) != null, "one exact linked candidate");
+        check(SetupTrophyTarget.unique(java.util.List.of(linkedTitle, "PCSB12345")) == null, "ambiguous set deferred");
+        check(SetupTrophyTarget.unique(java.util.List.of()) == null, "missing linked set deferred");
+        var fixtureTrp = root.resolve("TROPHY.TRP");
+        writeTrp(fixtureTrp, "<trophyconf><trophy id=\"000\" ttype=\"B\"/>"
+                + "<trophy id=\"032\" ttype=\"S\" hidden=\"yes\"/><trophy id=\"127\" ttype=\"G\"/></trophyconf>");
+        var freshDefinitions = TrophyCatalog.importDefinitionsFile(fixtureTrp);
+        check(freshDefinitions.equals(SET), "linked TRP exact definitions");
+        var freshMerge = Vita3kTrophyMerge.preview(source, null, freshDefinitions, NOW);
+        var freshRoot = SetupTrophyTarget.ensureTrophyOnlyRoot(root, linkedTitle);
+        var freshFs = freshRoot.resolve("fs");
+        try (var locked = new HostedSaves(root.toFile(), linkedTitle).openTrophyImportSession()) {
+            var freshTarget = SetupTrophyTarget.destination(freshFs, "default", linkedSet);
+            TrophyImportStore.commit(freshTarget, null, freshMerge, () -> {});
+            check(Arrays.equals(TrophyImportStore.read(freshTarget), freshMerge.nativeBytes()), "linked-only import before any build");
+        }
+        check(Files.notExists(freshFs.resolve("app0")) && Files.notExists(freshRoot.resolve("modules")),
+                "link-only import did not fabricate an installed game");
+        writeTrp(fixtureTrp, "<trophyconf><trophy id=\"000\" ttype=\"G\"/></trophyconf>");
+        reject(() -> Vita3kTrophyMerge.preview(source, null, TrophyCatalog.importDefinitionsFile(fixtureTrp), NOW));        writeTrp(fixtureTrp, "<trophyconf><trophy id=\"000\" ttype=\"B\"/><trophy id=\"000\" ttype=\"B\"/></trophyconf>");
+        reject(() -> TrophyCatalog.importDefinitionsFile(fixtureTrp));
+        System.out.println("Vita3K trophy schema, linked-only setup routing and atomic import: passed.");
     }
 }

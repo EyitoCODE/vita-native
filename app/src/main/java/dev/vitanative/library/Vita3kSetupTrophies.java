@@ -89,51 +89,92 @@ final class Vita3kSetupTrophies {
         var finished = new TreeSet<>(state.getStringSet("finished", Set.of()));
         var counts = new int[]{state.getInt("added", 0), state.getInt("duplicates", 0)};
         int deferred = 0, rejected = 0;
+        SetupLinkedTrophyDefinitions links = null;
+        boolean linksUnavailable = false;
         for (String set : sets) {
             if (!current(context, state, generation)) return;
             if (finished.contains(set)) continue;
             Path root;
             try { root = installedMatch(context, set); }
             catch (IOException unavailable) { deferred++; continue; }
-            if (root == null) { deferred++; continue; }
-            String title = root.getFileName().toString();
-            Path fs = root.resolve("fs");
+            SetupLinkedTrophyDefinitions.Entry candidate = null;
+            SetupLinkedTrophyDefinitions linked = null;
+            if (root == null) {
+                try {
+                    if (links == null && !linksUnavailable) {
+                        var selected = new LibraryFiles(context).vita3kSource();
+                        links = SetupLinkedTrophyDefinitions.scan(context, selected == null ? null : selected.games());
+                    }
+                    linked = links;
+                    candidate = linked == null ? null : linked.unique(set);
+                } catch (IOException | SecurityException unavailable) { linksUnavailable = true; }
+                if (candidate == null) { deferred++; continue; }
+            }
             byte[] source;
             try { source = Vita3kTrophyImport.source(context, user.toString(), set); }
             catch (IOException unavailable) { rejected++; continue; }
-            synchronized (PLAN_LOCK) {
-                if (!current(context, state, generation)) return;
-                try (var lock = new HostedSaves(context.getFilesDir(), title).openTrophyImportSession()) {
-                    Map<Integer, Vita3kTrophyMerge.Definition> defs;
-                    Path dest;
-                    try {
-                        if (!title.equals(localTitle(fs))) { deferred++; continue; }
+            if (candidate != null) {
+                try {
+                    var verified = linked.definitions(candidate);
+                    if (!Vita3kTrophyMerge.preview(source, null, verified, java.time.Instant.now().getEpochSecond()).changed()) {
+                        if (!checkpoint(context, state, generation, finished, counts, set, 0, 0)) return;
+                        continue;
+                    }
+                    if (!current(context, state, generation)) return;
+                    root = SetupTrophyTarget.ensureTrophyOnlyRoot(context.getFilesDir().toPath(), candidate.title());
+                } catch (IOException | SecurityException incompatible) { rejected++; continue; }
+            }
+            String title = root.getFileName().toString();
+            Path fs = root.resolve("fs");
+            try (var lock = new HostedSaves(context.getFilesDir(), title).openTrophyImportSession()) {
+                Map<Integer, Vita3kTrophyMerge.Definition> defs;
+                Path dest;
+                try {
+                    if (title.equals(localTitle(fs))) {
                         defs = TrophyCatalog.importDefinitions(fs.resolve("app0/sce_sys/trophy"), set);
-                        dest = SetupTrophyTarget.destination(fs, state.getString("profile", ""), set);
-                    } catch (IOException unavailable) { deferred++; continue; }
-                    byte[] before;
-                    Vita3kTrophyMerge.Merge merge;
-                    try {
-                        before = TrophyImportStore.read(dest);
-                        merge = Vita3kTrophyMerge.preview(source, before, defs, java.time.Instant.now().getEpochSecond());
+                    } else if (candidate != null && Files.notExists(fs.resolve("app0"), LOCAL)) {
+                        defs = linked.definitions(candidate);
+                    } else { deferred++; continue; }
+                    dest = SetupTrophyTarget.destination(fs, state.getString("profile", ""), set);
+                } catch (IOException unavailable) { deferred++; continue; }
+                byte[] before;
+                Vita3kTrophyMerge.Merge merge;
+                try {
+                    before = TrophyImportStore.read(dest);
+                    merge = Vita3kTrophyMerge.preview(source, before, defs, java.time.Instant.now().getEpochSecond());
+                    synchronized (PLAN_LOCK) {
+                        if (!current(context, state, generation)) return;
                         TrophyImportStore.commit(dest, before, merge, () -> {
                             if (!current(context, state, generation)) throw new IOException("Setup profile changed.");
                         });
-                    } catch (IOException incompatible) { rejected++; continue; }
-                    finished.add(set);
-                    counts[0] += merge.added();
-                    counts[1] += merge.duplicates();
-                    if (!state.edit().putStringSet("finished", new TreeSet<>(finished))
-                            .putInt("added", counts[0]).putInt("duplicates", counts[1]).commit())
-                        throw new IOException("Could not checkpoint trophy import.");
-                } catch (IOException busyOrCheckpoint) { deferred++; }
-            }
+                        if (!checkpoint(context, state, generation, finished, counts, set, merge.added(), merge.duplicates())) return;
+                    }
+                } catch (IOException incompatible) { rejected++; }
+            } catch (IOException busy) { deferred++; }
+
         }
         synchronized (PLAN_LOCK) {
             if (!current(context, state, generation)) return;
             String summary = sets.isEmpty() ? "No Vita3K trophy sets found in the selected user folder."
                     : new Summary(finished.size(), counts[0], counts[1], deferred, rejected).display();
             state.edit().putString("status", summary).putBoolean("complete", deferred == 0 && rejected == 0).commit();
+        }
+    }
+
+    private static boolean checkpoint(Context context, SharedPreferences state, String generation,
+                                      Set<String> finished, int[] counts, String set, int added, int duplicates)
+            throws IOException {
+        synchronized (PLAN_LOCK) {
+            if (!current(context, state, generation)) return false;
+            var handled = new TreeSet<>(finished);
+            handled.add(set);
+            if (!state.edit().putStringSet("finished", handled).putInt("added", counts[0] + added)
+                    .putInt("duplicates", counts[1] + duplicates).commit())
+                throw new IOException("Could not checkpoint trophy import.");
+            finished.add(set);
+            counts[0] += added;
+            counts[1] += duplicates;
+            return true;
         }
     }
 
@@ -152,7 +193,7 @@ final class Vita3kSetupTrophies {
                 Path fs = root.resolve("fs"), catalog = fs.resolve("app0/sce_sys/trophy");
                 if (!Files.isDirectory(fs, LOCAL) || !Files.isDirectory(catalog, LOCAL)
                         || !Files.isDirectory(catalog.resolve(set), LOCAL) || !id.equals(localTitle(fs))) continue;
-                if (match != null) return null;
+                if (match != null) throw new IOException("Multiple installed titles have this trophy set.");
                 match = root;
             }
         }

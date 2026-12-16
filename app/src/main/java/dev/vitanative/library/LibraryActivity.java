@@ -626,7 +626,7 @@ public final class LibraryActivity extends Activity {
         boolean trophies = users.stream().anyMatch(LibraryFiles.Vita3kSaveUser::hasTrophies);
         String actions = (!saves ? "No saves found." : "Copy only missing saves from one selected user.")
                 + (!trophies ? "\nNo trophy folders found." : "\nMerge matching trophies from that same user into "
-                + new UserProfiles(this).active().name() + "; unmatched sets wait for a verified local game.")
+                + new UserProfiles(this).active().name() + "; uses verified game metadata. Unmatched sets wait for a local game.")
                 + (new HostedBuild(this).canBuild() ? "\nPrepare compatible linked firmware only if needed (no download)." : "");
         var review = new AlertDialog.Builder(this).setTitle("Review " + source.app() + " setup")
                 .setMessage(link + "\n\n" + actions
