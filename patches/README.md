@@ -14,6 +14,18 @@ On the Retroid Pocket 6 at 1× Vulkan, 50 matching frames in the apple-fall scen
 
 ## Author a patch for review
 
+**Prefer a window instead of commands?** From the repository root, start the offline patch wizard with:
+
+```sh
+python tools/patch_wizard.py
+```
+
+Use Python 3.11+ with Tkinter. Pick the original and already-edited ARM ELF, enter the exact game build, then choose **Preview** and **Export**. The preview shows expected and replacement bytes, the edit count and the hashes. The wizard doesn't discover patch locations or change either input.
+
+Export creates a new folder containing a portable `.vnpatch`, a draft GitHub report, and a repository-ready `patches/games/…` folder with the manifest, JSON edits, and draft test evidence. Send only the bundle to testers. For a PR, copy the generated game patch folder into the checkout, finish `TESTING.md`, and regenerate the catalog. Nothing is submitted automatically. The wizard checks the local files, not gameplay.
+
+### Command-line authoring
+
 `tools/game_patch.py` runs offline with Python 3.11+. It creates the same format-1 JSON the Android builder already understands. It never changes your input files or generates a full patched executable.
 
 1. Use the exact decrypted ARM ELF your local build selected (`eboot.bin` or its `.elf` sidecar). Make a separate local copy and make a small, same-length edit for an offline enhancement. A PKG, SELF, or archive is not an input to this tool.
