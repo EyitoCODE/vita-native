@@ -64,8 +64,10 @@ public final class LibraryActivity extends Activity {
     private static final int IMPORT_COVER = 43;
     private static final int ADD_GAME_ZIP = 44;
     private static final int ADD_GAME_FOLDER = 45;
+    private static final int IMPORT_PATCH_PLAN = 46;
     private String frontendText;
     private String coverPickerTitle, overviewCoverTitle;
+    private String patchPickerTitle, patchPickerProfile;
     private android.widget.ImageView overviewArt;
     private Button overviewCoverPick, overviewCoverRemove;
     private String graphicsTitle, graphicsProfile;
@@ -171,6 +173,8 @@ public final class LibraryActivity extends Activity {
         if (state != null) {
             frontendText = state.getString("frontend_text");
             coverPickerTitle = state.getString("cover_picker_title");
+            patchPickerTitle = state.getString("patch_picker_title");
+            patchPickerProfile = state.getString("patch_picker_profile");
             pendingLibraryFocus = state.getString("library_focus");
         }
         appUpdates = new AppUpdates(this, () -> {
@@ -349,6 +353,8 @@ public final class LibraryActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("frontend_text",frontendText);
         state.putString("cover_picker_title", coverPickerTitle);
+        state.putString("patch_picker_title", patchPickerTitle);
+        state.putString("patch_picker_profile", patchPickerProfile);
         if (active == Tab.LIBRARY && !getWindow().getDecorView().isInTouchMode()) {
             View focused = getCurrentFocus();
             if (focused != null && focused.getTag() instanceof String tag) state.putString("library_focus", tag);
@@ -1498,8 +1504,107 @@ public final class LibraryActivity extends Activity {
         title.setPadding(0, dp(12), 0, 0);
     }
 
+    private void showPatchPlan(String title) {
+        String profile = profiles.active().id();
+        var store = new PatchPlanStore(getFilesDir().toPath(), profile, title);
+        runFileTask("Could not open patch build plan", store::load,
+                snapshot -> patchPlanDialog(title, profile, store, snapshot));
+    }
+
+    private void choosePatchPlanFile(String title, String profile) {
+        if (!profile.equals(profiles.active().id())) return;
+        patchPickerTitle = title;
+        patchPickerProfile = profile;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(picker, IMPORT_PATCH_PLAN); }
+        catch (ActivityNotFoundException unavailable) {
+            patchPickerTitle = patchPickerProfile = null;
+            saveResult("No Android file picker is available.");
+        }
+    }
+
+    private void patchPlanDialog(String title, String profile, PatchPlanStore store, PatchPlanStore.Snapshot view) {
+        if (!profile.equals(profiles.active().id())) return;
+        var chosen = new java.util.HashSet<>(view.selected());
+        var scroll = new ScrollView(this);
+        var list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(20), dp(12), dp(20), dp(12));
+        scroll.addView(list);
+        heading(list, "Select entries from your imported files. This preview verifies a build plan only. "
+                + "It does not build or activate patches, and it never changes your existing game.", 14, TEXT);
+        if (view.packs().isEmpty()) heading(list, "No files imported. Choose a .vnpack or .vnpatch file.", 14, SUBTLE);
+        var dialog = new AlertDialog.Builder(this).setTitle("Patch build plan").setView(scroll)
+                .setNeutralButton("Import file", (d, which) -> choosePatchPlanFile(title, profile))
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Verify and save", (d, which) -> {
+                    if (!profile.equals(profiles.active().id())) return;
+                    var target = new HostedBuild(this, title);
+                    runFileTask("Patch plan was not saved", () -> verifyPatchPlan(store, target,
+                            java.util.Set.copyOf(chosen)), plan -> {
+                        if (!profile.equals(profiles.active().id())) return;
+                        new AlertDialog.Builder(this).setTitle("Patch build plan")
+                                .setMessage(plan == null ? "No patches selected."
+                                        : "Verified " + plan.entries().size() + " selected entries. "
+                                        + "This plan is not compiled or active. Your existing game is unchanged.")
+                                .setPositiveButton("OK", null).show();
+                    });
+                }).create();
+        int file = 0;
+        for (PatchPlans.Pack pack : view.packs()) {
+            heading(list, "File " + (++file) + ": " + pack.name(), 16, TEXT).setAccessibilityHeading(true);
+            for (PatchPlans.Entry entry : pack.entries()) {
+                var option = new android.widget.CheckBox(this);
+                String key = new PatchPlans.Choice(pack, entry).key();
+                option.setText(entry.name() + "  (" + entry.target().version() + " / "
+                        + entry.target().appVersion() + ")");
+                option.setChecked(chosen.contains(key));
+                option.setOnCheckedChangeListener((button, checked) -> {
+                    if (checked) chosen.add(key);
+                    else chosen.remove(key);
+                });
+                list.addView(option);
+            }
+            action(list, "Remove this file", false, () -> new AlertDialog.Builder(this)
+                    .setTitle("Remove patch file?")
+                    .setMessage("Only this private import and its selections will be removed. "
+                            + "The original file and your game will not be changed.")
+                    .setNegativeButton("Cancel", null).setPositiveButton("Remove", (d, which) -> {
+                        if (!profile.equals(profiles.active().id())) return;
+                        dialog.dismiss();
+                        runFileTask("Could not remove patch file", () -> store.remove(pack.id()),
+                                result -> patchPlanDialog(title, profile, store, result));
+                    }).show());
+        }
+        dialog.show();
+    }
+
+    private PatchPlans.Plan verifyPatchPlan(PatchPlanStore store, HostedBuild build,
+                                            java.util.Set<String> selection) throws IOException {
+        if (selection.isEmpty()) return store.verifyAndSave(selection, "", "", null);
+        if (AndroidBuildService.building(build.titleId)) throw new IOException("Wait until the current game build finishes.");
+        GameDataStorage.requireAvailable(build);
+        java.nio.file.Path app = build.fs.resolve("app0");
+        java.nio.file.Path metadata = app.resolve("sce_sys/param.sfo");
+        if (!java.nio.file.Files.isRegularFile(metadata)) {
+            throw new IOException("Build the stock game first so Vita Native can verify the exact input.");
+        }
+        byte[] sfo;
+        try (var input = java.nio.file.Files.newInputStream(metadata)) {
+            sfo = StreamReads.read(input, 64 * 1024 + 1);
+        }
+        if (sfo.length > 64 * 1024 || !build.titleId.equals(LibraryFiles.readSfoString(sfo, "TITLE_ID"))) {
+            throw new IOException("Stock game metadata does not match this title.");
+        }
+        var elf = VitaExecutable.requireElf(this, app);
+        return store.verifyAndSave(selection, LibraryFiles.readSfoString(sfo, "VERSION"),
+                LibraryFiles.readSfoString(sfo, "APP_VER"), elf);
+    }
+
     private void buildGameTools(LinearLayout areas, Game game) {
         if (hostedSetup(game) != null) {
+            action(areas, "Patch build plan (preview)", false, () -> showPatchPlan(game.titleId()));
             gameToolsHeading(areas, R.string.game_tools_storage);
             action(areas, "Storage breakdown", false, () -> showUsage(game));
             action(areas, "Shader cache", false, () ->
@@ -4062,6 +4167,26 @@ public final class LibraryActivity extends Activity {
                 runFileTask("Could not identify the game",
                         () -> new LibraryFiles(this).inspectBuildSource(source, folder),
                         game -> reviewGameInput(source, folder, game));
+            }
+            return;
+        }
+        if (request == IMPORT_PATCH_PLAN) {
+            String title = patchPickerTitle;
+            String profile = patchPickerProfile;
+            patchPickerTitle = patchPickerProfile = null;
+            if (HostedBuild.validTitle(title) && profiles.active().id().equals(profile)
+                    && result == RESULT_OK && data != null && data.getData() != null) {
+                Uri document = data.getData();
+                if (!"content".equals(document.getScheme())) {
+                    saveResult("Choose a local patch file through the Android picker.");
+                    return;
+                }
+                var store = new PatchPlanStore(getFilesDir().toPath(), profile, title);
+                runFileTask("Could not import patch file", () -> {
+                    try (var input = getContentResolver().openInputStream(document)) {
+                        return store.add(input);
+                    }
+                }, snapshot -> patchPlanDialog(title, profile, store, snapshot));
             }
             return;
         }

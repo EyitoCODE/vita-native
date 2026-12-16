@@ -1,0 +1,9 @@
+# Android patch build-plan preview
+
+Open **Game settings → Tools → Patch build plan (preview)** for a hosted title. Import a local, reviewed **.vnpack** or **.vnpatch** using Android's file picker. Imports begin with all entries unchecked. Select entries independently across both files, then use **Verify and save**. Verified choices are stored for that Vita Native profile and title, and survive restarts. Remove a copied file from the plan screen if you no longer need it. The file you picked is not modified, and the app does not retain access to it.
+
+Verification uses the already copied stock game. Build the stock game first if it isn't available. Vita Native checks the title ID, SFO version and app version, full decrypted executable checksum, every original changed byte, each patch's expected output checksum, and overlap across all selected entries. Failure leaves the previously verified choices unchanged. Verification is read-only and checks a virtual output; it does not create or modify any executable, compiled module, save or linked game folder.
+
+This preview is not an Android patch compiler or an in-game toggle. A verified plan does not alter Play or launch a patched module. Until compilation and exact-output selection are connected and independently tested, use the existing reviewed build tools for an offline test copy. Always use patches you have reviewed for your own offline use; a self-contained checksum checks integrity, not publisher identity.
+
+One title/profile can store up to eight files, sixteen entries per pack and thirty-two selected entries. An import is bounded at four MiB and verification reads at most 512 MiB in total; select fewer entries if the exact input is large. Only the data-only patch and bundle forms are accepted. No scripts, raw executables, patch URLs, proprietary game files or compressed archives are expected as imports.
