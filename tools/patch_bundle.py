@@ -36,6 +36,10 @@ def read_patch(path):
         return patch.decode_payload(raw), raw, None
     packed = patch.read_bounded(path, MAX_BUNDLE)
     data = json.loads(packed.decode("utf-8"), object_pairs_hook=patch.fields)
+    return decode_bundle(data)
+
+
+def decode_bundle(data):
     exact(data, "bundle target payload_sha256 payload_base64", "Invalid Vita Native patch bundle")
     require(type(data["bundle"]) is int and data["bundle"] == 1
             and patch.hex_digest(data["payload_sha256"])

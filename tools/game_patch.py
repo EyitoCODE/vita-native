@@ -169,6 +169,9 @@ def create(patch_id, original, modified):
 
 
 def main(argv=None):
+    if __package__ in (None, ""):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tools import patch_pack
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     fp = commands.add_parser("fingerprint", help="Print only the local executable SHA-256.")
@@ -216,8 +219,12 @@ def main(argv=None):
             sub.add_argument("--" + field, required=True)
     info = commands.add_parser("inspect", help="Show target, fingerprints and edit count without game files.")
     info.add_argument("patch", type=Path)
+    patch_pack.add_commands(commands)
     args = parser.parse_args(argv)
     try:
+        if args.command in ("pack", "select"):
+            patch_pack.dispatch(args)
+            return
         if args.command in ("export", "download", "inspect", "verify", "compare", "apply"):
             if __package__ in (None, ""):
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

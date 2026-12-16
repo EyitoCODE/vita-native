@@ -101,3 +101,15 @@ python tools/game_patch.py apply original.elf staged.elf my-fix.vnpatch
 ```
 
 A `.vnpatch` contains target labels, a checksum, and only the same bounded JSON edit payload; there is no full executable, save, firmware, or script. Inspect requires no game files and does not establish compatibility. Verify and Apply check the original executable and the expected output hash. Apply writes a separate file and never overwrites your original. This is a desktop testing and contribution workflow, not an Android import format.
+
+## Pick individual cheats from several packs
+
+Start the desktop picker with `python tools/patch_picker.py`. Choose the **unmodified** executable, then use **Add patch files** to load one or more `.vnpack` or `.vnpatch` files. Each named row starts off. Select any row and use **Toggle selected** (or double-click or press Space). **Export build-input copy** applies only the enabled rows. Export a fresh copy after changing any selection. Unticked cheats are not included, even if they are in the same file as an enabled cheat.
+
+```sh
+python tools/game_patch.py pack --name "Practice Set" --entry "Extra countdown time" timer.vnpatch --entry "Practice movement" movement.vnpatch practice.vnpack
+python tools/game_patch.py select --pack practice.vnpack --pack accessibility.vnpack
+python tools/game_patch.py select --pack practice.vnpack --pack accessibility.vnpack --enable 1:extra-countdown --enable 2:clearer-hud --original original.elf --output staged.elf
+```
+
+The numbers in the printed list identify the order of the input files; use the printed IDs in your own command. Every enabled entry must match the exact same game build and original file. If enabled entries overlap, the tool names the conflict and writes nothing. Disable one and try again. The result is a desktop build input only. The current Android app does not load `.vnpack` files or toggle these edits in a running game.
