@@ -6,6 +6,7 @@ import shutil
 
 from hosted_android import replace
 from trophy_chime import install_trophy_chime
+from trophy_notification import install_trophy_notification
 
 
 def pipeline_and_transfers(root):
@@ -299,6 +300,7 @@ int main(int argc, char **argv) {''')
         shutil.copyfile(Path(__file__).with_name('android') / name, sources / name)
     profile_trophies(root)
     install_trophy_chime(root)
+    install_trophy_notification(root)
     padded_views(root)
     shader_archive(root)
     frame_stats(root)
