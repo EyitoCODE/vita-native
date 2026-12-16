@@ -95,6 +95,24 @@ public final class Vita3kTrophyImportTest {
         TrophyImportStore.commit(target, out, Vita3kTrophyMerge.preview(source, out, SET, NOW), () -> {
             throw new AssertionError("No-op should not stage a write");
         });
-        System.out.println("Vita3K trophy schema and atomic import: passed.");
+        // First setup must not create a fake installed title, or put a second copy beside legacy default progress.
+        reject(() -> SetupTrophyTarget.destination(root.resolve("unbuilt/fs"), "default", "NPWR99999_00"));
+        var legacy = Files.createDirectory(fs.resolve("trophy"));
+        var setupStock = SetupTrophyTarget.destination(fs, "default", "NPWR99999_00");
+        check(setupStock.equals(legacy.resolve("NPWR99999_00.dat")), "legacy default remains authoritative");
+        Files.write(setupStock, original);
+        String linkedId = "11111111-2222-3333-4444-555555555555";
+        var setupLinked = SetupTrophyTarget.destination(fs, linkedId, "NPWR99999_00");
+        check(!Files.exists(setupLinked.getParent()), "review did not create a profile trophy folder");
+        var linkedMerge = Vita3kTrophyMerge.preview(source, null, SET, NOW);
+        TrophyImportStore.commit(setupLinked, null, linkedMerge, () -> {});
+        // Simulate interruption after the atomic file write but before the setup journal records it.
+        byte[] reopened = TrophyImportStore.read(SetupTrophyTarget.destination(fs, linkedId, "NPWR99999_00"));
+        var retry = Vita3kTrophyMerge.preview(source, reopened, SET, NOW);
+        check(!retry.changed() && retry.duplicates() == 2, "interrupted setup retry is merge-idempotent");
+        check(Arrays.equals(Files.readAllBytes(setupStock), original), "linked setup preserved legacy stock trophies");
+        Files.createDirectory(fs.resolve("trophy-default"));
+        reject(() -> SetupTrophyTarget.destination(fs, "default", "NPWR99999_00"));
+        check(Files.notExists(root.resolve("unbuilt")), "unsupported/unbuilt title stayed untouched");        System.out.println("Vita3K trophy schema, setup routing and atomic import: passed.");
     }
 }

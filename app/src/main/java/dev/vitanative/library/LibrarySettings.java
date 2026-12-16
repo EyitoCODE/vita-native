@@ -330,6 +330,8 @@ final class LibrarySettings {
                 this::chooseAchievementGame);
         row(panel, "♪", "Achievement sound", "Choose, preview or mute the unlock cue for this profile.", "›",
                 achievementSound::show);
+        String trophySetup = Vita3kSetupTrophies.status(activity);
+        if (!trophySetup.isEmpty()) row(panel, "", "Setup trophy import", trophySetup, "", null);
         if (!LibraryPlaytime.hasAccess(activity)) {
             row(panel, "◷", "Include standalone games", "Allow Android usage access to count standalone game sessions.", "›",
                     () -> openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS));

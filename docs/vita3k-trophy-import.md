@@ -12,3 +12,10 @@ The known little-endian 1,648-byte format was independently checked against thes
 - [Vita3K Plus](https://github.com/nckstwrt/Vita3K-Plus/blob/master/vita3k/np/src/trophy/context.cpp), source blob `5531b5ee464ae43f2327f424029122dd2e40762c`. Compatible files are supported, not independently unverified Plus builds or forks.
 
 Those writers persist Unix seconds. The Vita Native runtime stores SceRtcTick microseconds since year 1. A valid, provably earlier date wins; imports with an unknown date retain an unknown timestamp. Existing dates with unrecognized units or ranges are not rewritten.
+## Automatic import during first-time setup
+
+Choose **Vita3K** or **Vita3K Plus** and review the folder before linking. The review distinguishes games/DLC/licenses linked for later, missing saves copied from the selected emulator user, compatible firmware prepared only if needed, and trophies merged into the active local profile. It does not copy games, DLC, emulator settings, caches, or online account data; it never writes to the selected folder. If there are several emulator users, choose one for both saves and trophies or link without user data.
+
+Trophies run in the background without per-set prompts. A set needs exactly one matching installed local title with readable title metadata and trophy definitions. Fresh setups with unbuilt titles report those sets as pending; opening/refreshing the library retries them once the matching files are installed. Ambiguous or unreadable local definitions are never guessed. A completed set is checkpointed independently; if the app stops just after writing it, rechecking it is a no-op and may count those unlocks as already present. Pending work remains tied to the chosen source user and the active profile at setup. Switching profiles pauses that job; disconnecting the source discards the queue but does not delete imports already applied.
+
+The setup review and Settings → **Setup trophy import** show new unlocks, duplicates, sets checked, pending sets, and sets not imported. Manual individual-set import remains available to linked profiles.

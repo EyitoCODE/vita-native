@@ -42,7 +42,7 @@ final class LibraryFiles {
     record Folder(Kind kind, Uri uri) {}
     record Vita3kSource(String app, Uri root, Uri games, Uri dlc, Uri licenses, Uri users, Uri firmware) {}
     record Vita3kSave(String user, Uri uri) {}
-    record Vita3kSaveUser(String name, Uri saveDirectory) {}
+    record Vita3kSaveUser(String name, Uri saveDirectory, Uri userDirectory, boolean hasTrophies) {}
     record SaveImport(int copied, int existing, int unavailable) {}
     record Duplicate(Item keep, Item copy) {}
     record Scan(List<Item> items, int inaccessible) {}
@@ -287,13 +287,26 @@ final class LibraryFiles {
         return saves;
     }
 
+    List<Vita3kSaveUser> vita3kSetupUsers(Vita3kSource source) throws IOException {
+        if (source == null || source.users() == null) return List.of();
+        List<Vita3kSaveUser> users = new ArrayList<>();
+        for (Child user : children(source.users())) {
+            if (!user.directory() || !user.name().matches("[0-9]{1,8}")) continue;
+            if (users.size() >= 64) throw new IOException("Too many emulator users to choose safely.");
+            Uri saves = directory(user.uri(), "savedata");
+            Uri trophies = directory(directory(user.uri(), "trophy"), "data");
+            if (saves != null || trophies != null) users.add(new Vita3kSaveUser(user.name(), saves, user.uri(), trophies != null));
+        }
+        users.sort(java.util.Comparator.comparing(Vita3kSaveUser::name));
+        return users;
+    }
     List<Vita3kSaveUser> vita3kSaveUsers(Vita3kSource source) throws IOException {
         if (source == null || source.users() == null) return List.of();
         List<Vita3kSaveUser> users = new ArrayList<>();
         for (Child user : children(source.users())) {
             if (!user.directory() || !user.name().matches("[0-9]{1,8}")) continue;
             Uri directory = directory(user.uri(), "savedata");
-            if (directory != null) users.add(new Vita3kSaveUser(user.name(), directory));
+            if (directory != null) users.add(new Vita3kSaveUser(user.name(), directory, user.uri(), false));
         }
         users.sort(java.util.Comparator.comparing(Vita3kSaveUser::name));
         return users;

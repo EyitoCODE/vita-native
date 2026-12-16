@@ -74,7 +74,7 @@ final class Vita3kTrophyImport {
         return folder.resolve(set + ".dat");
     }
 
-    private static byte[] source(Context context, String folder, String set) throws IOException {
+    static byte[] source(Context context, String folder, String set) throws IOException {
         try {
             Uri root = LibraryFiles.treeDocument(Uri.parse(folder));
             Uri trophy = child(context, root, "trophy", true);
@@ -90,7 +90,7 @@ final class Vita3kTrophyImport {
         }
     }
 
-    private static Uri child(Context context, Uri parent, String name, boolean directory) throws IOException {
+    static Uri child(Context context, Uri parent, String name, boolean directory) throws IOException {
         String id = DocumentsContract.getDocumentId(parent);
         Uri list = DocumentsContract.buildChildDocumentsUriUsingTree(parent, id);
         Uri match = null;

@@ -147,6 +147,7 @@ public final class LibraryActivity extends Activity {
     private boolean saving;
     private SetupStep setupStep;
     private String setupSaveSummary = "";
+    private String setupFirmwareSummary = "", setupTrophyRendered = "";
     private Uri pendingVita3kUser;
     private TextView title;
     private TextView details;
@@ -252,6 +253,7 @@ public final class LibraryActivity extends Activity {
                 updateGameCover();
                 localUpdates = discovered.updates();
                 catalogLoaded = true;
+                continueSetupTrophies();
                 unavailableLocations = discovered.unavailable();
                 if (active == Tab.SETTINGS && editingGame == null && section == Section.SAVES
                         && !libraryEntries.stream().map(LibraryFiles.Entry::game).collect(java.util.stream.Collectors.toList())
@@ -315,6 +317,7 @@ public final class LibraryActivity extends Activity {
             }
         });
         hostedBuilds.clear();
+        continueSetupTrophies();
         if (setupStep != null) {
             showSetup();
             return;
@@ -449,6 +452,7 @@ public final class LibraryActivity extends Activity {
                     action(page, getString(R.string.setup_disconnect_folder), false, () -> {
                         if (saving) return;
                         files.setVita3kSource(null);
+                        Vita3kSetupTrophies.disconnect(this);
                         setupSaveSummary = "";
                         showSetup();
                     });
@@ -478,6 +482,10 @@ public final class LibraryActivity extends Activity {
                 action(page, getString(R.string.setup_open_library), true, this::finishSetup);
             }
         }
+        setupTrophyRendered = Vita3kSetupTrophies.status(this);
+        if (!setupTrophyRendered.isEmpty()) heading(page, setupTrophyRendered, 15, TEXT)
+                .setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if (!setupFirmwareSummary.isEmpty()) heading(page, setupFirmwareSummary, 15, SUBTLE);
         status = heading(page, "", 15, TEXT);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         setContentView(scroll);
@@ -594,34 +602,100 @@ public final class LibraryActivity extends Activity {
         String app = setupStep == SetupStep.VITA3K ? "Vita3K" : "Vita3K Plus";
         Uri tree = data.getData();
         LibraryFiles files = new LibraryFiles(this);
-        status.setText("Checking the " + app + " folder…");
-        runFileTask("Could not link " + app, () -> {
-            try {
-                LibraryFiles.Vita3kSource source = files.inspectVita3k(tree, app);
-                Uri managed = new VitaNativeStorage(this).location();
-                if (managed != null && LibraryFiles.overlaps(getContentResolver(), LibraryFiles.treeDocument(tree), managed)) {
-                    throw new IOException("Choose a Vita3K folder separate from Vita Native storage.");
-                }
-                getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                if (new HostedBuild(this).canBuild()) {
-                    try {
-                        new FirmwareStore(this).importLinked(files, source);
-                    } catch (Exception unavailable) {
-                        android.util.Log.w("VitaNativeFirmware", "Linked firmware needs manual setup", unavailable);
-                    }
-                }
-                return source;
-            } catch (SecurityException unavailable) {
-                throw new IOException("Android could not grant access. Choose the emulator’s folder in shared storage.");
-            }
-        }, source -> {
-            files.setVita3kSource(source);
-            setupSaveSummary = "";
-            openSetup(SetupStep.NATIVE_STORAGE);
-            if (source.users() != null) chooseSetupSaveUser(files, source);
-        });
+        status.setText("Checking the " + app + " folder.");
+        runFileTask("Could not inspect " + app, () -> {
+            var source = files.inspectVita3k(tree, app);
+            Uri managed = new VitaNativeStorage(this).location();
+            if (managed != null && LibraryFiles.overlaps(getContentResolver(), LibraryFiles.treeDocument(tree), managed))
+                throw new IOException("Choose a Vita3K folder separate from Vita Native storage.");
+            return new SetupVita3kReview(source, files.vita3kSetupUsers(source));
+        }, plan -> reviewVita3kSource(files, tree, plan.source(), plan.users()));
     }
 
+    private record SetupVita3kReview(LibraryFiles.Vita3kSource source, List<LibraryFiles.Vita3kSaveUser> users) {}
+
+    private void reviewVita3kSource(LibraryFiles files, Uri tree, LibraryFiles.Vita3kSource source,
+                                  List<LibraryFiles.Vita3kSaveUser> users) {
+        var items = new java.util.ArrayList<String>();
+        if (source.games() != null) items.add("games");
+        if (source.dlc() != null) items.add("DLC");
+        if (source.licenses() != null) items.add("matching licenses");
+        String link = items.isEmpty() ? "No games, DLC or licenses found."
+                : "Link read-only for later use: " + String.join(", ", items) + ".";
+        boolean saves = users.stream().anyMatch(user -> user.saveDirectory() != null);
+        boolean trophies = users.stream().anyMatch(LibraryFiles.Vita3kSaveUser::hasTrophies);
+        String actions = (!saves ? "No saves found." : "Copy only missing saves from one selected user.")
+                + (!trophies ? "\nNo trophy folders found." : "\nMerge matching trophies from that same user into "
+                + new UserProfiles(this).active().name() + "; unmatched sets wait for a verified local game.")
+                + (new HostedBuild(this).canBuild() ? "\nPrepare compatible linked firmware only if needed (no download)." : "");
+        var review = new AlertDialog.Builder(this).setTitle("Review " + source.app() + " setup")
+                .setMessage(link + "\n\n" + actions
+                        + "\n\nGames and DLC are not copied or built here. Emulator settings, caches and online account data are not copied. The source is never changed.")
+                .setNegativeButton("Cancel", null);
+        review.setPositiveButton(users.size() > 1 ? "Choose source user" : "Link and continue", (d, which) -> {
+            if (users.size() > 1) {
+                String[] names = users.stream().map(user -> "User " + user.name() + " · "
+                        + (user.saveDirectory() == null ? "trophies only" : user.hasTrophies() ? "saves and trophies" : "saves only"))
+                        .toArray(String[]::new);
+                new AlertDialog.Builder(this).setTitle("Choose one emulator user")
+                        .setItems(names, (dialog, index) -> confirmVita3kSetup(files, tree, source, users.get(index)))
+                        .setNeutralButton("Link without user data", (dialog, index) -> confirmVita3kSetup(files, tree, source, null))
+                        .setNegativeButton("Cancel", null).show();
+            } else confirmVita3kSetup(files, tree, source, users.isEmpty() ? null : users.get(0));
+        }).show();
+    }
+
+    private void confirmVita3kSetup(LibraryFiles files, Uri tree, LibraryFiles.Vita3kSource source,
+                                   LibraryFiles.Vita3kSaveUser user) {
+        try {
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException unavailable) {
+            saveResult("Android could not grant access. Choose the emulator's folder in shared storage.");
+            return;
+        }
+        files.setVita3kSource(source);
+        setupSaveSummary = "";
+        setupFirmwareSummary = "";
+        try {
+            if (user != null && user.hasTrophies()) Vita3kSetupTrophies.plan(this, source, user);
+            else Vita3kSetupTrophies.disconnect(this);
+        } catch (IOException unavailable) {
+            setupSaveSummary = "Trophy check could not be saved. Existing progress was not changed.";
+        }
+        openSetup(SetupStep.NATIVE_STORAGE);
+        continueSetupTrophies();
+        if (user != null && user.saveDirectory() != null) importSetupSaves(files, source.app(), user);
+        if (new HostedBuild(this).canBuild()) {
+            final var app = getApplicationContext();
+            SAVE_WORKER.execute(() -> {
+                String summary;
+                try {
+                    var firmware = new FirmwareStore(app);
+                    boolean alreadyReady = firmware.ready();
+                    if (!alreadyReady) firmware.importLinked(new LibraryFiles(app), source);
+                    summary = alreadyReady ? "Firmware: kept the existing setup."
+                            : firmware.ready() ? "Firmware: prepared from the linked folder."
+                            : "Firmware: no compatible linked input found; set it up separately.";
+                } catch (Exception unavailable) {
+                    summary = "Firmware: linked input could not be prepared; set it up separately.";
+                }
+                String result = summary;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || setupStep == null
+                            || !source.equals(new LibraryFiles(this).vita3kSource())) return;
+                    setupFirmwareSummary = result;
+                    showSetup();
+                });
+            });
+        }
+    }
+
+    private void continueSetupTrophies() {
+        Vita3kSetupTrophies.resume(this, summary -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (setupStep != null && !summary.equals(setupTrophyRendered)) showSetup();
+        }));
+    }
     private void chooseSetupSaveUser(LibraryFiles files, LibraryFiles.Vita3kSource source) {
         if (saving) return;
         runFileTask("Could not read " + source.app() + " saves", () -> files.vita3kSaveUsers(source), users -> {
