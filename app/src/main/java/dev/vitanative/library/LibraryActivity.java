@@ -1244,6 +1244,14 @@ public final class LibraryActivity extends Activity {
         buildSettingsSection(body, null);
     }
 
+    Drawable trophyCover(Game game) {
+        for (var entry : libraryEntries) {
+            if (!game.titleId().equals(entry.game().titleId()) || entry.artwork() == null) continue;
+            var original = entry.artwork().getConstantState();
+            return original == null ? null : original.newDrawable(getResources()).mutate();
+        }
+        return null;
+    }
     private void buildGameOverview(LinearLayout page, Game game) {
         android.content.res.Configuration layoutSize = getResources().getConfiguration();
         boolean wide = layoutSize.screenWidthDp >= 520 && layoutSize.screenWidthDp > layoutSize.screenHeightDp;

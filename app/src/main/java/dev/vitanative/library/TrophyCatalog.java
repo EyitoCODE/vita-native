@@ -32,7 +32,36 @@ final class TrophyCatalog {
         State(String label) { this.label = label; }
     }
 
-    record Trophy(String set, int id, String name, String grade, String detail, State state) {}
+    record Trophy(String set, int id, String title, String grade, String description, State state,
+            boolean hidden, IconSource artwork) {
+        boolean concealed() { return hidden && state != State.UNLOCKED; }
+        String name() { return name(false); }
+        String name(boolean reveal) { return concealed() && !reveal ? "Hidden trophy" : title; }
+        String detail() { return detail(false); }
+        String detail(boolean reveal) { return concealed() && !reveal ? "" : description; }
+        byte[] icon(boolean reveal) {
+            if (concealed() && !reveal || artwork == null) return null;
+            return artwork.bytes();
+        }
+    }
+    private record IconSource(Path path, long offset, int length) {
+        byte[] bytes() {
+            if (!Files.isRegularFile(path, NO_LINKS)) return null;
+            try (var file = new RandomAccessFile(path.toFile(), "r")) {
+                if (offset > file.length() - length) return null;
+                file.seek(offset);
+                byte[] data = new byte[length];
+                file.readFully(data);
+                // Local TRP icons are PNGs; reject other bytes before reaching the Android decoder.
+                if (data.length < 8 || data[0] != (byte) 137 || data[1] != 'P' || data[2] != 'N'
+                        || data[3] != 'G' || data[4] != 13 || data[5] != 10 || data[6] != 26 || data[7] != 10)
+                    return null;
+                return data;
+            } catch (IOException | SecurityException unavailable) {
+                return null;
+            }
+        }
+    }
     record View(List<Trophy> trophies, boolean partial) {}
     private record Definition(boolean hidden, String grade) {}
     private record Text(String name, String detail) {}
@@ -52,10 +81,11 @@ final class TrophyCatalog {
             if (!bits.readable()) partial = true;
             Map<Integer, Definition> definitions = new TreeMap<>();
             Map<Integer, Text> names = new TreeMap<>();
+            Map<Integer, IconSource> icons = new TreeMap<>();
             try {
                 Path directory = catalog.resolve(set);
                 if (Files.isDirectory(catalog, NO_LINKS) && Files.isDirectory(directory, NO_LINKS))
-                    readSet(directory.resolve("TROPHY.TRP"), definitions, names);
+                    readSet(directory.resolve("TROPHY.TRP"), definitions, names, icons);
             } catch (IOException | SecurityException failure) {
                 partial = true;
             }
@@ -68,11 +98,11 @@ final class TrophyCatalog {
                         : bits.flags().get(id) ? State.UNLOCKED : State.LOCKED;
                 boolean secret = def != null && def.hidden() && state != State.UNLOCKED;
                 Text label = names.get(id);
-                String name = secret ? "Hidden trophy" : label == null || label.name().isBlank()
+                String name = label == null || label.name().isBlank()
                         ? "Trophy #" + id : label.name();
                 String grade = def == null ? "" : def.grade();
-                String detail = secret || label == null ? "" : label.detail();
-                result.add(new Trophy(set, id, name, grade, detail, state));
+                String detail = label == null ? "" : label.detail();
+                result.add(new Trophy(set, id, name, grade, detail, state, secret, icons.get(id)));
             }
         }
         return new View(List.copyOf(result), partial);
@@ -114,7 +144,7 @@ final class TrophyCatalog {
     }
 
     private static void readSet(Path path, Map<Integer, Definition> definitions,
-            Map<Integer, Text> names) throws IOException {
+            Map<Integer, Text> names, Map<Integer, IconSource> icons) throws IOException {
         if (!Files.isRegularFile(path, NO_LINKS)) return;
         try (var file = new RandomAccessFile(path.toFile(), "r")) {
             if (file.length() < 64 || file.readInt() != 0xdca24d00) throw new IOException("Invalid trophy archive");
@@ -131,11 +161,17 @@ final class TrophyCatalog {
                 int end = 0;
                 while (end < field.length && field[end] != 0) end++;
                 String name = new String(field, 0, end, java.nio.charset.StandardCharsets.US_ASCII);
-                if (!List.of("TROPCONF.SFM", "TROP_01.SFM", "TROP.SFM").contains(name)) continue;
+                boolean icon = name.matches("TROP[0-9]{3}\\.PNG");
+                if (!icon && !List.of("TROPCONF.SFM", "TROP_01.SFM", "TROP.SFM").contains(name)) continue;
                 long offset = file.readLong(), length = file.readLong();
-                if (offset < tableEnd || length < 1 || length > XML_LIMIT || offset > file.length() - length)
+                if (offset < tableEnd || length < 1 || length > (icon ? 256 * 1024 : XML_LIMIT) || offset > file.length() - length)
                     continue;
-                wanted.putIfAbsent(name, new Entry(offset, (int) length));
+                if (icon) {
+                    int id = Integer.parseInt(name.substring(4, 7));
+                    if (id < IDS) icons.putIfAbsent(id, new IconSource(path, offset, (int) length));
+                } else {
+                    wanted.putIfAbsent(name, new Entry(offset, (int) length));
+                }
             }
             Entry config = wanted.get("TROPCONF.SFM");
             if (config == null) return;

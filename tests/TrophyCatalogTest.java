@@ -36,6 +36,13 @@ public final class TrophyCatalogTest {
             check(isolated.trophies().get(1).name().equals("Hidden trophy") &&
                     isolated.trophies().get(1).detail().isEmpty() &&
                     isolated.trophies().get(1).state() == TrophyCatalog.State.LOCKED, "profile isolation and no spoiler");
+            var hidden = isolated.trophies().get(1);
+            check(hidden.concealed() && hidden.icon(false) == null, "no icon before explicit reveal");
+            check(hidden.name(true).equals("Secret title") && hidden.detail(true).equals("Spoiler.")
+                    && hidden.icon(true) != null && hidden.state() == TrophyCatalog.State.LOCKED,
+                    "reveal exact local title, description and icon without earning");
+            check(hidden.name().equals("Hidden trophy") && hidden.icon(false) == null
+                    && Files.notExists(other.resolve(set + ".dat")), "reveal is not persisted");
             Files.write(state, new byte[]{'N', 'T', 'R', '1'});
             var truncated = TrophyCatalog.read(catalog, progress);
             check(truncated.partial() && truncated.trophies().stream()
@@ -56,17 +63,18 @@ public final class TrophyCatalogTest {
     }
 
     private static void writeTrp(Path p, String config, String text) throws Exception {
-        String[] names = {"TROPCONF.SFM", "TROP_01.SFM"};
-        String[] content = {config, text};
+        String[] names = {"TROPCONF.SFM", "TROP_01.SFM", "TROP033.PNG"};
+        byte[][] content = {config.getBytes(StandardCharsets.UTF_8), text.getBytes(StandardCharsets.UTF_8),
+                java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYuoAAAAASUVORK5CYII=")};
         try (var out = new RandomAccessFile(p.toFile(), "rw")) {
             out.setLength(0);
             out.writeInt(0xdca24d00);
             out.seek(16);
-            out.writeInt(2);
+            out.writeInt(names.length);
             out.writeInt(64);
-            int offset = 64 + 2 * 64;
-            for (int i = 0; i < 2; i++) {
-                byte[] raw = content[i].getBytes(StandardCharsets.UTF_8);
+            int offset = 64 + names.length * 64;
+            for (int i = 0; i < names.length; i++) {
+                byte[] raw = content[i];
                 out.seek(64L + 64 * i);
                 out.write(names[i].getBytes(StandardCharsets.US_ASCII));
                 out.seek(96L + 64 * i);

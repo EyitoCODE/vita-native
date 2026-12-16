@@ -20,6 +20,7 @@ import android.text.format.Formatter;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -360,28 +361,157 @@ final class LibrarySettings {
                 }).setNegativeButton("Close", null).show();
     }
 
+    private static final String[] TROPHY_GRADES = {"Platinum", "Gold", "Silver", "Bronze"};
+
+    private ScrollView trophyPage() {
+        var scroll = new ScrollView(activity);
+        scroll.setFillViewport(false);
+        scroll.setBackgroundColor(PANEL);
+        return scroll;
+    }
+
+    private LinearLayout trophyBody(ScrollView scroll) {
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(8), dp(16), dp(8));
+        scroll.addView(body);
+        return body;
+    }
+
     private void showAchievements(Game game, TrophyCatalog.View view) {
-        var dialog = new AlertDialog.Builder(activity)
+        var scroll = trophyPage();
+        var body = trophyBody(scroll);
+        var cover = activity.trophyCover(game);
+        if (cover != null) {
+            var image = new android.widget.ImageView(activity);
+            image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            image.setImageDrawable(cover);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            body.addView(image, new LinearLayout.LayoutParams(dp(80), dp(80)));
+        }
+        long earned = view.trophies().stream().filter(t -> t.state() == TrophyCatalog.State.UNLOCKED).count();
+        int total = view.trophies().size();
+        if (total == 0) {
+            body.addView(text("No local trophies found. Only compatible games’ local data is shown.", 15, FG, false));
+        } else {
+            var header = group(body);
+            int percent = (int) (100 * earned / total);
+            header.addView(text(view.partial() ? earned + " unlocked · Partial data"
+                    : percent + "%  ·  " + earned + " of " + total + " unlocked", 19, FG, true));
+            if (!view.partial()) {
+                var bar = new android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+                bar.setProgress(percent);
+                bar.setContentDescription("Trophy progress: " + percent + " percent");
+                header.addView(bar);
+            }
+            StringBuilder grades = new StringBuilder();
+            for (String grade : TROPHY_GRADES) {
+                long count = view.trophies().stream().filter(t -> t.state() == TrophyCatalog.State.UNLOCKED
+                        && grade.equals(t.grade())).count();
+                if (grades.length() != 0) grades.append("  ·  ");
+                grades.append(grade).append(' ').append(count);
+            }
+            header.addView(text(grades.toString(), 14, FG, false));
+        }
+        var list = new android.widget.ListView(activity);
+        var dialog = new AlertDialog.Builder(activity).setTitle(game.name() + " · Trophies")
                 .setNeutralButton("Games", (d, which) -> chooseAchievementGame())
                 .setPositiveButton("Close", null);
-        if (view.trophies().isEmpty()) {
-            dialog.setTitle(game.name() + " · Achievements")
-                    .setMessage("No local trophy data is available for this game. Achievements are read from a compatible hosted game’s files, not from standalone apps or PSN.").show();
+        if (total == 0) {
+            dialog.setView(scroll).show();
             return;
         }
-        long unlocked = view.trophies().stream().filter(trophy -> trophy.state() == TrophyCatalog.State.UNLOCKED).count();
-        String status = view.partial() ? unlocked + " unlocked · Partial data"
-                : unlocked + " of " + view.trophies().size() + " unlocked";
-        String[] labels = view.trophies().stream().map(trophy -> trophy.name() + "\n" + trophy.state().label
-                + (trophy.grade().isEmpty() ? "" : " · " + trophy.grade())).toArray(String[]::new);
-        dialog.setTitle(game.name() + " · " + status)
-                .setItems(labels, (d, which) -> {
-                    var trophy = view.trophies().get(which);
-                    new AlertDialog.Builder(activity).setTitle(trophy.name())
-                            .setMessage(trophy.state().label + " · " + trophy.set()
-                                    + (trophy.detail().isEmpty() ? "" : "\n\n" + trophy.detail()))
-                            .setPositiveButton("Back to trophies", (details, button) -> showAchievements(game, view)).show();
-                }).show();
+        // Use Android's recycling list so full catalogs do not allocate every row or decode every icon.
+        list.addHeaderView(bodyForHeader(scroll, body), null, false);
+        list.setBackgroundColor(PANEL);
+        list.setAdapter(new android.widget.BaseAdapter() {
+            @Override public int getCount() { return total; }
+            @Override public TrophyCatalog.Trophy getItem(int position) { return view.trophies().get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View reuse, android.view.ViewGroup parent) {
+                var trophy = getItem(position);
+                TextView label = reuse instanceof TextView existing ? existing : text("", 16, FG, false);
+                label.setPadding(dp(16), dp(11), dp(16), dp(11));
+                label.setText(trophyMarker(trophy) + "   " + trophy.name() + "\n       " + trophyStatus(trophy));
+                return label;
+            }
+        });
+        var shown = dialog.setView(list).create();
+        list.setOnItemClickListener((parent, row, position, id) -> {
+            if (position == 0) return;
+            shown.dismiss();
+            showTrophy(game, view, view.trophies().get(position - 1), false);
+        });
+        shown.show();
+    }
+
+    private View bodyForHeader(ScrollView scroll, LinearLayout body) {
+        scroll.removeView(body);
+        return body;
+    }
+
+    private static String trophyStatus(TrophyCatalog.Trophy trophy) {
+        return trophy.state().label + (trophy.grade().isEmpty() ? "" : " · " + trophy.grade());
+    }
+
+    private static String trophyMarker(TrophyCatalog.Trophy trophy) {
+        return trophy.concealed() ? "?"
+                : switch (trophy.grade()) {
+                    case "Platinum" -> "◆"; case "Gold" -> "●"; case "Silver" -> "◈";
+                    case "Bronze" -> "▲"; default -> "★";
+                };
+    }
+
+    private void showTrophy(Game game, TrophyCatalog.View view, TrophyCatalog.Trophy trophy, boolean reveal) {
+        var scroll = trophyPage();
+        var body = trophyBody(scroll);
+        var panel = group(body);
+        var icon = new android.widget.ImageView(activity);
+        icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        icon.setVisibility(View.GONE);
+        panel.addView(icon, new LinearLayout.LayoutParams(dp(88), dp(88)));
+        TextView marker = text(trophyMarker(trophy), 32, FG, true);
+        marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        panel.addView(marker);
+        panel.addView(text(trophyStatus(trophy), 17, FG, true));
+        String detail = trophy.detail(reveal);
+        if (!detail.isEmpty()) panel.addView(text(detail, 16, FG, false));
+        var builder = new AlertDialog.Builder(activity).setTitle(trophy.name(reveal)).setView(scroll)
+                .setNegativeButton("Back to trophies", (d, which) -> showAchievements(game, view))
+                .setOnCancelListener(d -> showAchievements(game, view));
+        if (trophy.concealed() && !reveal) {
+            builder.setPositiveButton("Reveal details", (d, which) -> showTrophy(game, view, trophy, true));
+        }
+        var dialog = builder.show();
+        if (!trophy.concealed() || reveal) {
+            STORAGE.execute(() -> {
+                var bitmap = decodeTrophyIcon(trophy.icon(reveal));
+                if (bitmap == null) return;
+                activity.runOnUiThread(() -> {
+                    if (!dialog.isShowing() || activity.isDestroyed()) return;
+                    icon.setImageBitmap(bitmap);
+                    icon.setVisibility(View.VISIBLE);
+                    marker.setVisibility(View.GONE);
+                });
+            });
+        }
+    }
+
+    private static android.graphics.Bitmap decodeTrophyIcon(byte[] bytes) {
+        if (bytes == null) return null;
+        try {
+            var opts = new android.graphics.BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            if (opts.outWidth < 1 || opts.outHeight < 1 || opts.outWidth > 1024 || opts.outHeight > 1024) return null;
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = 1;
+            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 192) opts.inSampleSize *= 2;
+            return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     boolean showingPlaytime() { return tab == 3; }
