@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 
 from hosted_android import replace
+from trophy_chime import install_trophy_chime
 
 
 def pipeline_and_transfers(root):
@@ -297,6 +298,7 @@ int main(int argc, char **argv) {''')
     for name in ('guest_module.h', 'guest_module.c', 'guest_module.map', 'guest_loader.c'):
         shutil.copyfile(Path(__file__).with_name('android') / name, sources / name)
     profile_trophies(root)
+    install_trophy_chime(root)
     padded_views(root)
     shader_archive(root)
     frame_stats(root)
