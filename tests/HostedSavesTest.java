@@ -18,6 +18,14 @@ public final class HostedSavesTest {
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("vita-saves-test-");
         try {
+            if (args.length == 1 && args[0].equals("existing")) {
+                oversizedExistingSave(root);
+                return;
+            }
+            if (args.length == 1 && args[0].equals("staged")) {
+                stagedTreeLimits(root);
+                return;
+            }
             HostedSaves saves = new HostedSaves(root.toFile(), TITLE);
             Path location = saves.location();
             expectFailure(saves::backup);
@@ -106,12 +114,61 @@ public final class HostedSavesTest {
             }), "automatic import stages a save before the title is built");
             check(Files.readString(futureBuild.location().resolve(".slot1")).equals("native slot"),
                     "automatic import preserves a supplied native slot");
+            oversizedExistingSave(root);
+            stagedTreeLimits(root);
             System.out.println("Hosted save tests passed.");
         } finally {
             try (var files = Files.walk(root)) {
                 for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+    }
+
+    private static void oversizedExistingSave(Path root) throws Exception {
+        HostedSaves saves = new HostedSaves(root.resolve("oversized").toFile(), TITLE);
+        Path location = saves.location();
+        Files.createDirectories(location);
+        Path seed = Files.writeString(location.resolve(SAVE), "previous snapshot");
+        String backup = saves.backup();
+        Files.delete(seed);
+        for (int i = 0; i < 4097; i++) Files.createDirectory(location.resolve("dir" + i));
+        // Put the data after the truncated walk without relying on directory enumeration order.
+        Path last;
+        try (var paths = Files.walk(location)) {
+            last = paths.reduce((a, b) -> b).orElseThrow();
+        }
+        Path original = Files.writeString(last.resolve("original.dat"), "keep every byte");
+        var backups = saves.backups();
+        expectFailure(() -> saves.restore(backup));
+        check(Files.readString(original).equals("keep every byte"), "oversized old save survives restore");
+        saves.requestAutomaticBackup();
+        expectFailure(saves::finishAutomaticBackup);
+        check(Files.exists(location.getParent().getParent().resolve(".auto-pending")), "failed backup stays pending");
+        check(saves.backups().equals(backups), "no incomplete safety backup is published");
+    }
+
+    private static void stagedTreeLimits(Path root) throws Exception {
+        HostedSaves saves = new HostedSaves(root.toFile(), "PCSF00016");
+        var entries = new java.util.LinkedHashMap<String, String>();
+        entries.put("vita-native-title.txt", "PCSF00016");
+        for (int i = 0; i < 2048; i++) entries.put("savedata0/dir" + i + "/data", "slot" + i);
+        saves.importSaves(zip(entries)); // 2048 files + 2048 implicit directories.
+        String backup = saves.backup();
+        saves.restore(backup);
+        for (int i = 0; i < 2048; i++) check(
+                Files.readString(saves.location().resolve("dir" + i + "/data")).equals("slot" + i),
+                "limit-size save bytes survive import, backup and restore");
+        entries.put("savedata0/extra.dat", "one too many");
+        var backups = saves.backups();
+        expectFailure(() -> saves.importSaves(zip(entries)));
+        check(!Files.exists(saves.location().resolve("extra.dat")), "4097 descendants not installed");
+        expectFailure(() -> saves.importFolder((stage, bytes, limit) -> {
+            for (int i = 0; i < 4096; i++) Files.createDirectory(stage.resolve("empty" + i));
+            Files.writeString(stage.resolve("save.dat"), "one too many");
+        }));
+        check(Files.readString(saves.location().resolve("dir0/data")).equals("slot0"),
+                "oversized staged folder preserves the original save");
+        check(saves.backups().equals(backups), "rejected staging leaves backups unchanged");
     }
 
     private static ByteArrayInputStream zip(Map<String, String> files) throws IOException {

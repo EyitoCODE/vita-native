@@ -7,14 +7,19 @@ import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -206,11 +211,6 @@ public final class HostedSaves {
             Path stage = Files.createTempDirectory(saves.getParent(), ".savedata-import-");
             try {
                 source.copyTo(stage, MAX_BYTES, MAX_FILES);
-                try (var files = Files.walk(stage)) {
-                    if (files.noneMatch(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))) {
-                        throw new IOException("The selected folder contains no save data.");
-                    }
-                }
                 convertVita3kSlots(stage);
                 install(stage, "before-import");
                 return true;
@@ -245,23 +245,48 @@ public final class HostedSaves {
     }
 
     List<Path> snapshotEntries() throws IOException {
-        if (!Files.exists(saves, LinkOption.NOFOLLOW_LINKS)) return List.of();
-        if (!Files.isDirectory(saves, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid save folder.");
-        List<Path> entries;
-        try (var files = Files.walk(saves)) {
-            entries = files.skip(1).limit(MAX_FILES + 1L).collect(Collectors.toList());
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(saves, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return List.of();
         }
-        long size = 0;
-        boolean hasFiles = false;
-        for (Path file : entries) {
-            if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) continue;
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid save file.");
-            size += Files.size(file);
-            hasFiles = true;
+        if (!attrs.isDirectory()) throw new IOException("Invalid save folder.");
+        return checkedSaveTree(saves);
+    }
+
+    // Count actual descendants, including empty and implicit directories. Only a
+    // completed traversal can establish that a tree contains no save files.
+    private static List<Path> checkedSaveTree(Path folder) throws IOException {
+        var entries = new ArrayList<Path>();
+        class SaveVisitor extends SimpleFileVisitor<Path> {
+            long bytes;
+            boolean hasFiles;
+
+            private void add(Path path) throws IOException {
+                if (entries.size() == MAX_FILES) throw new IOException("The save data has too many entries.");
+                validatePath(folder.relativize(path).toString().replace(File.separatorChar, '/'));
+                entries.add(path);
+            }
+
+            @Override public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs)
+                    throws IOException {
+                if (!folder.equals(path)) add(path);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                if (!attrs.isRegularFile()) throw new IOException("Invalid save file.");
+                add(path);
+                if (attrs.size() > MAX_BYTES - bytes) throw new IOException("The save data is too large.");
+                bytes += attrs.size();
+                hasFiles = true;
+                return FileVisitResult.CONTINUE;
+            }
         }
-        if (!hasFiles) return List.of();
-        if (entries.size() > MAX_FILES || size > MAX_BYTES) throw new IOException("The save data is too large.");
-        return entries;
+        var visitor = new SaveVisitor();
+        Files.walkFileTree(folder, visitor); // No links followed; traversal errors propagate.
+        return visitor.hasFiles ? entries : List.of();
     }
 
     // The caller holds the session lock so a title cannot change these files during export.
@@ -314,6 +339,8 @@ public final class HostedSaves {
 
     // Snapshot before replacement. Keep the previous directory in recovery until the staged save is in place.
     private void install(Path stage, String reason) throws IOException {
+        // Check the final staged tree after extracting implicit parents and converting slots.
+        if (checkedSaveTree(stage).isEmpty()) throw new IOException("The selected source contains no save data.");
         snapshot(reason);
         if (Files.exists(saves)) move(saves, recovery);
         try {
