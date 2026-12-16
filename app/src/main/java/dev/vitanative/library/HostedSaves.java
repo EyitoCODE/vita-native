@@ -62,7 +62,18 @@ public final class HostedSaves {
     }
 
     FileChannel openSession(long waitMillis) throws IOException {
-        Files.createDirectories(saves.getParent());
+        return acquireSession(waitMillis, true);
+    }
+
+    /** Import only trophies; never run game or save recovery as an incidental side effect. */
+    FileChannel openTrophyImportSession() throws IOException {
+        return acquireSession(0, false);
+    }
+
+    private FileChannel acquireSession(long waitMillis, boolean recover) throws IOException {
+        if (recover) Files.createDirectories(saves.getParent());
+        else if (!Files.isDirectory(saves.getParent(), LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("The installed title folder is unavailable.");
         FileChannel channel = FileChannel.open(root.resolve("save.lock"),
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         boolean acquired = false;
@@ -77,10 +88,15 @@ public final class HostedSaves {
                     throw new IOException("Save operation interrupted.", cancelled);
                 }
             }
-            GameUpdate.recover(root);
-            if (Files.exists(recovery)) {
-                if (Files.exists(saves)) deleteTree(recovery);
-                else move(recovery, saves);
+            if (recover) {
+                GameUpdate.recover(root);
+                if (Files.exists(recovery)) {
+                    if (Files.exists(saves)) deleteTree(recovery);
+                    else move(recovery, saves);
+                }
+            } else if (Files.exists(root.resolve(".update"), LinkOption.NOFOLLOW_LINKS)
+                    || Files.exists(recovery, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Finish the pending title recovery before importing trophies.");
             }
             acquired = true;
             return channel;

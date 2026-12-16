@@ -108,6 +108,22 @@ final class TrophyCatalog {
         return new View(List.copyOf(result), partial);
     }
 
+    static Map<Integer, Vita3kTrophyMerge.Definition> importDefinitions(Path catalog, String set) throws IOException {
+        if (!set.matches(SET) || !Files.isDirectory(catalog, NO_LINKS) ||
+                !Files.isDirectory(catalog.resolve(set), NO_LINKS)) throw new IOException("The installed trophy set is unavailable.");
+        Map<Integer, Definition> definitions = new TreeMap<>();
+        readSet(catalog.resolve(set).resolve("TROPHY.TRP"), definitions, new TreeMap<>(), new TreeMap<>());
+        Map<Integer, Vita3kTrophyMerge.Definition> match = new TreeMap<>();
+        for (var entry : definitions.entrySet()) {
+            int grade = switch (entry.getValue().grade()) {
+                case "Platinum" -> 1; case "Gold" -> 2; case "Silver" -> 3; case "Bronze" -> 4;
+                default -> throw new IOException("The installed trophy set has an unrecognized grade.");
+            };
+            match.put(entry.getKey(), new Vita3kTrophyMerge.Definition(grade, entry.getValue().hidden()));
+        }
+        if (match.isEmpty()) throw new IOException("The installed trophy set is unavailable.");
+        return Map.copyOf(match);
+    }
     private static boolean collect(Path root, boolean progress, TreeSet<String> sets) {
         if (Files.notExists(root, NO_LINKS)) return true;
         if (!Files.isDirectory(root, NO_LINKS)) return false;

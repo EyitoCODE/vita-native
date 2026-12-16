@@ -486,6 +486,46 @@ final class LibrarySettings {
         return body;
     }
 
+    private void chooseTrophyImport(Game game, TrophyCatalog.View view, UserProfiles.Profile profile) {
+        var sets = view.trophies().stream().map(TrophyCatalog.Trophy::set)
+                .filter(set -> set.matches(Vita3kTrophyMerge.SET)).distinct().sorted().toList();
+        if (sets.isEmpty()) {
+            notice("Import Vita3K trophies", "Build or import the matching game's local trophy definitions first.");
+            return;
+        }
+        if (sets.size() == 1) {
+            previewTrophyImport(game, profile, sets.get(0));
+            return;
+        }
+        new AlertDialog.Builder(activity).setTitle("Choose the trophy set to import")
+                .setItems(sets.toArray(String[]::new), (d, i) -> previewTrophyImport(game, profile, sets.get(i)))
+                .setNegativeButton("Cancel", (d, i) -> showAchievements(game, view)).show();
+    }
+
+    private void previewTrophyImport(Game game, UserProfiles.Profile profile, String set) {
+        run("Reading the linked trophy file.", () -> Vita3kTrophyImport.preview(activity, game.titleId(), profile, set),
+                preview -> {
+                    report("");
+                    var result = preview.result();
+                    String message = result.added() + " new unlocked trophies, " + result.duplicates()
+                            + " already unlocked. " + result.withoutDates() + " new unlock dates unavailable. "
+                            + result.earlierDates() + " existing dates can be updated to an earlier verified date.\n\n"
+                            + "Only this trophy set in the active profile will change. The source stays untouched.";
+                    var confirm = new AlertDialog.Builder(activity).setTitle("Review trophy import · " + set)
+                            .setMessage(message).setNegativeButton("Cancel", null);
+                    if (result.changed()) confirm.setPositiveButton("Import trophies", (dialog, which) ->
+                            run("Importing the reviewed trophies.", () -> Vita3kTrophyImport.commit(activity, preview, () -> {
+                                if (Thread.currentThread().isInterrupted() || activity.isFinishing() || activity.isDestroyed())
+                                    throw new IOException("Trophy import cancelled.");
+                            }), committed -> {
+                                report(committed.added() + " trophies imported; " + committed.earlierDates() + " earlier dates saved.");
+                                run("Reading local trophies.", () -> TrophyProgress.achievements(activity, game.titleId(), profile.id()),
+                                        trophies -> showAchievements(game, trophies));
+                            }));
+                    else confirm.setPositiveButton("Done", null);
+                    confirm.show();
+                });
+    }
     private void showAchievements(Game game, TrophyCatalog.View view) {
         var scroll = trophyPage();
         var body = trophyBody(scroll);
@@ -518,6 +558,9 @@ final class LibrarySettings {
         var dialog = new AlertDialog.Builder(activity).setTitle(game.name() + " · Trophies")
                 .setNeutralButton("Games", (d, which) -> chooseAchievementGame())
                 .setPositiveButton("Close", null);
+        var linked = new UserProfiles(activity).active();
+        if (linked.vita3kFolder() != null) dialog.setNegativeButton("Import Vita3K trophies",
+                (d, which) -> chooseTrophyImport(game, view, linked));
         if (total == 0) {
             dialog.setView(scroll).show();
             return;

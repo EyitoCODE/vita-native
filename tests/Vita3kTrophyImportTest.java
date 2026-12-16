@@ -1,0 +1,100 @@
+package dev.vitanative.library;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Map;
+
+public final class Vita3kTrophyImportTest {
+    private static final long NOW = 1800000000L;
+    private static final Map<Integer, Vita3kTrophyMerge.Definition> SET = Map.of(
+            0, new Vita3kTrophyMerge.Definition(4, false),
+            32, new Vita3kTrophyMerge.Definition(3, true),
+            127, new Vita3kTrophyMerge.Definition(2, false));
+    private static ByteBuffer bytes(byte[] b) { return ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN); }
+    private static void check(boolean success, String message) { if (!success) throw new AssertionError(message); }
+    interface Task { void run() throws IOException; }
+    private static void reject(Task test) throws IOException {
+        try { test.run(); throw new AssertionError("Expected rejection"); }
+        catch (IOException expected) {}
+    }
+    private static byte[] fixture() {
+        byte[] source = new byte[Vita3kTrophyMerge.SOURCE_BYTES];
+        source[4] = 1; // earned 0
+        source[8] = 1; // earned 32
+        source[24] = 1; // 32 is hidden
+        var v = bytes(source);
+        v.putInt(0, 0x12d5819a).putInt(40, 3).putInt(44, -1).putInt(48, 3);
+        v.putInt(1136, 4).putInt(1136 + 32 * 4, 3).putInt(1136 + 127 * 4, 2);
+        v.putLong(112, NOW - 100).putLong(112 + 32 * 8, NOW + 100);
+        return source;
+    }
+
+    public static void main(String[] args) throws Exception {
+        byte[] source = fixture(), untouched = source.clone();
+        byte[] original = new byte[Vita3kTrophyMerge.NATIVE_BYTES];
+        original[0] = 'N'; original[1] = 'T'; original[2] = 'R'; original[3] = '1';
+        original[4] = 1; original[19] = (byte) 128;
+        bytes(original).putLong(20, Vita3kTrophyMerge.RTC_EPOCH + (NOW - 20) * 1000000L);
+        bytes(original).putLong(20 + 127 * 8, 138L);
+        var merged = Vita3kTrophyMerge.preview(source, original, SET, NOW);
+        check(merged.added() == 1 && merged.duplicates() == 1 && merged.withoutDates() == 1
+                && merged.earlierDates() == 1, "review counts");
+        byte[] out = merged.nativeBytes();
+        check(out[4] == 1 && out[8] == 1 && out[19] == (byte)128, "union; stock-only ID retained");
+        check(bytes(out).getLong(20) == Vita3kTrophyMerge.RTC_EPOCH + (NOW - 100) * 1000000L, "correct earliest timestamp units");
+        check(bytes(out).getLong(20 + 32 * 8) == 0 && bytes(out).getLong(20 + 127 * 8) == 138,
+                "no date invention; unrelated stock ticks unchanged");
+        check(Arrays.equals(source, untouched) && original[8] == 0, "preview did not write source or destination");
+        check(!Vita3kTrophyMerge.preview(source, out, SET, NOW).changed(), "second preview is idempotent");
+        reject(() -> Vita3kTrophyMerge.preview(source, original, Map.of(0, SET.get(0)), NOW));
+        var wrongMetadata = source.clone(); wrongMetadata[24] = 0;
+        reject(() -> Vita3kTrophyMerge.preview(wrongMetadata, original, SET, NOW));
+        var badMagic = source.clone(); badMagic[0] = 0;
+        reject(() -> Vita3kTrophyMerge.preview(badMagic, original, SET, NOW));
+        var badId = source.clone(); badId[4] |= 2;
+        reject(() -> Vita3kTrophyMerge.preview(badId, original, SET, NOW));
+        reject(() -> Vita3kTrophyMerge.preview(Arrays.copyOf(source, source.length - 1), original, SET, NOW));
+        reject(() -> Vita3kTrophyMerge.preview(Arrays.copyOf(source, source.length + 1), original, SET, NOW));
+        reject(() -> Vita3kTrophyMerge.preview(source, new byte[4], SET, NOW));
+
+        var root = Files.createTempDirectory("vita3k-trophies-synthetic-");
+        String title = "PCSF99999";
+        var fs = Files.createDirectories(root.resolve("games").resolve(title).resolve("fs"));
+        var saves = new HostedSaves(root.toFile(), title);
+        try (var running = saves.openSession()) {
+            reject(() -> saves.openTrophyImportSession().close());
+        }
+        try (var importing = saves.openTrophyImportSession()) {
+            reject(() -> saves.openSession().close());
+        }
+        var recovery = Files.createDirectory(fs.resolve(".savedata-recovery"));
+        reject(() -> saves.openTrophyImportSession().close());
+        check(Files.isDirectory(recovery) && Files.notExists(fs.resolve("savedata0")),
+                "trophy import did not run save recovery");
+        var active = Files.createDirectory(root.resolve("linked-profile"));
+        var target = active.resolve("NPWR99999_00.dat");
+        var another = Files.createDirectory(root.resolve("other-profile")).resolve(target.getFileName());
+        var provider = root.resolve("TROPUSR.DAT");
+        Files.write(provider, source);
+        Files.write(target, original);
+        Files.write(another, original);
+        int[] calls = {0};
+        reject(() -> TrophyImportStore.commit(target, original, merged, () -> {
+            if (++calls[0] == 2) throw new IOException("cancelled before atomic commit");
+        }));
+        check(Arrays.equals(Files.readAllBytes(target), original), "cancel no target change");
+        try (var files = Files.list(active)) { check(files.count() == 1, "cancel cleaned owned staging"); }
+        reject(() -> TrophyImportStore.commit(target, new byte[0], merged, () -> {}));
+        TrophyImportStore.commit(target, original, merged, () -> {});
+        check(Arrays.equals(Files.readAllBytes(target), out), "atomic merge bytes");
+        check(Arrays.equals(Files.readAllBytes(another), original), "other profile unchanged");
+        check(Arrays.equals(Files.readAllBytes(provider), source), "source unchanged");
+        TrophyImportStore.commit(target, out, Vita3kTrophyMerge.preview(source, out, SET, NOW), () -> {
+            throw new AssertionError("No-op should not stage a write");
+        });
+        System.out.println("Vita3K trophy schema and atomic import: passed.");
+    }
+}
