@@ -209,8 +209,12 @@ final class Vita3kSetupTrophies {
     }
 
     private static Set<String> sets(Context context, Uri user) throws IOException {
-        Uri trophy = Vita3kTrophyImport.child(context, user, "trophy", true);
-        Uri data = Vita3kTrophyImport.child(context, trophy, "data", true);
+        return SetupTrophyDiscovery.sets(user,
+                (parent, name) -> Vita3kTrophyImport.child(context, parent, name, true),
+                data -> listedSets(context, data));
+    }
+
+    private static Set<String> listedSets(Context context, Uri data) throws IOException {
         Uri query = DocumentsContract.buildChildDocumentsUriUsingTree(data, DocumentsContract.getDocumentId(data));
         var columns = new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE};
         var result = new TreeSet<String>();
@@ -224,6 +228,7 @@ final class Vita3kSetupTrophies {
                 if (name != null && name.matches(Vita3kTrophyMerge.SET) && !result.add(name))
                     throw new IOException("The linked trophy list is ambiguous.");
             }
+            Vita3kTrophyImport.requireCompleteListing(cursor);
         }
         return result;
     }

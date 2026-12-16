@@ -1,6 +1,7 @@
 package dev.vitanative.library;
 
 import android.content.Context;
+import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import java.io.IOException;
@@ -104,10 +105,21 @@ final class Vita3kTrophyImport {
                 if (!name.equals(cursor.getString(1))) continue;
                 if (match != null || directory != DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2)))
                     throw new IOException("The linked trophy folder is ambiguous.");
-                match = DocumentsContract.buildDocumentUriUsingTree(parent, cursor.getString(0));
+                String childId = cursor.getString(0);
+                if (childId == null || childId.isEmpty()) throw new IOException("The linked trophy document is unavailable.");
+                match = DocumentsContract.buildDocumentUriUsingTree(parent, childId);
             }
+            requireCompleteListing(cursor);
         }
-        if (match == null) throw new IOException("No Vita3K trophy file was found for this exact set.");
+        if (match == null) throw new SetupTrophyDiscovery.MissingFolder();
         return match;
+    }
+
+    static void requireCompleteListing(Cursor cursor) throws IOException {
+        var extras = cursor.getExtras();
+        if (extras != null && (extras.getBoolean(DocumentsContract.EXTRA_LOADING)
+                || extras.containsKey(DocumentsContract.EXTRA_ERROR))) {
+            throw new IOException("The linked trophy folder did not return a complete list.");
+        }
     }
 }
