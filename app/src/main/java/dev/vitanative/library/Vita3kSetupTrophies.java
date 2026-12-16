@@ -51,7 +51,8 @@ final class Vita3kSetupTrophies {
 
     static String status(Context context) {
         var state = prefs(context);
-        return current(context, state, state.getString("generation", "")) ? state.getString("status", "") : "";
+        return current(context, state, state.getString("generation", ""))
+                ? SetupTrophyStatus.display(state.getString("status", "")) : "";
     }
 
     static void resume(Context context, Consumer<String> updated) {

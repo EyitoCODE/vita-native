@@ -44,6 +44,13 @@ public final class Vita3kTrophyImportTest {
         }
     }
     public static void main(String[] args) throws Exception {
+        String recorded = "Trophies: 1 imported, 0 already unlocked, 1 sets checked.";
+        check(SetupTrophyStatus.display(recorded).equals(
+                "Trophy setup totals (across runs): 1 imported, 0 already unlocked, 1 sets checked."),
+                "persisted prior setup count is clearly cumulative");
+        String pending = "Trophies will be checked in the background.";
+        check(SetupTrophyStatus.display(pending).equals(pending) && SetupTrophyStatus.display("").isEmpty(),
+                "pending and absent status are unchanged");
         byte[] source = fixture(), untouched = source.clone();
         byte[] original = new byte[Vita3kTrophyMerge.NATIVE_BYTES];
         original[0] = 'N'; original[1] = 'T'; original[2] = 'R'; original[3] = '1';
