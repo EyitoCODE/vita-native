@@ -6,11 +6,24 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /** Reserved for the patched runtime; no launcher entry until all native mounts are isolated. */
-record PatchLaunchRoute(FileChannel titleSession, Path artifact, Path saveData) implements AutoCloseable {
+final class PatchLaunchRoute implements AutoCloseable {
+    private final FileChannel titleSession;
+    private final Path artifact, saveData, stockApp;
+    private final String app0Digest;
+
+    private PatchLaunchRoute(FileChannel titleSession, Path artifact, Path saveData, Path stockApp, String app0Digest) {
+        this.titleSession = titleSession;
+        this.artifact = artifact;
+        this.saveData = saveData;
+        this.stockApp = stockApp;
+        this.app0Digest = app0Digest;
+    }
+
+    record Fingerprint(String artifactKey, String app0Digest) {}
     @FunctionalInterface
     interface CurrentInputs {
         // Reverify stock, firmware, toolkit and selected-plan bytes under the title lock.
-        String artifactKey() throws IOException, InterruptedException;
+        Fingerprint read() throws IOException, InterruptedException;
     }
 
     static PatchLaunchRoute open(Path files, String profile, String title, String selection,
@@ -33,7 +46,8 @@ record PatchLaunchRoute(FileChannel titleSession, Path artifact, Path saveData) 
             privatePath(base, "patch-plans", profile, title);
             var selected = new PatchPlanStore(base, profile, title);
             selected.withSelection(selection, () -> {});
-            if (!wantedArtifact.equals(current.artifactKey())) {
+            Fingerprint verified = current.read();
+            if (verified == null || !wantedArtifact.equals(verified.artifactKey()) || !digest(verified.app0Digest())) {
                 throw new IOException("Stock inputs or selected patches changed. Build the exact mix before playing.");
             }
             Path artifact = privatePath(base, "patch-artifacts", profile, title, wantedArtifact);
@@ -43,12 +57,63 @@ record PatchLaunchRoute(FileChannel titleSession, Path artifact, Path saveData) 
             selected.withSelection(selection, () -> {});
             Path saveData = privatePath(base, "patch-sessions", profile, title, wantedArtifact, "fs", "savedata0");
             // Guard never creates/migrates backups, saves, trophies or runtime files.
-            var route = new PatchLaunchRoute(lock, artifact, saveData);
+            var route = new PatchLaunchRoute(lock, artifact, saveData, privatePath(stockRoot, "fs", "app0"), verified.app0Digest());
             handedOff = true;
             return route;
         } finally {
             if (!handedOff) lock.close();
         }
+    }
+
+    PatchLaunchSpec prepare(PatchArtifacts.Checkpoint checkpoint) throws IOException, InterruptedException {
+        if (!titleSession.isOpen()) throw new IOException("No valid patched session.");
+        Path privateData = saveData.getParent().getParent();
+        PatchLaunchSpec spec = PatchLaunchSpec.read(artifact, privateData,
+                stockApp.getParent().getParent().getFileName().toString());
+        if (!privateData.equals(stageAppData(checkpoint))) throw new IOException("Patched session storage mismatch.");
+        checkpoint.check();
+        return spec;
+    }
+
+    /** Read-only stock access; stage an independently verified private app0 before native startup. */
+    Path stageAppData(PatchArtifacts.Checkpoint checkpoint)
+            throws IOException, InterruptedException {
+        if (!titleSession.isOpen()) throw new IOException("No valid patched session.");
+        Path fs = saveData.getParent();
+        ensurePrivateDirectories(fs);
+        Path data = fs.resolve("app0");
+        if (Files.exists(data, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if (!app0Digest.equals(PatchArtifacts.inputTree(data, checkpoint))) {
+                throw new IOException("The isolated game copy no longer matches stock; it was not overwritten.");
+            }
+            return fs.getParent();
+        }
+        Path stage = Files.createTempDirectory(fs, ".app0-stage-");
+        try {
+            PatchArtifacts.copyInputTree(stockApp, stage, checkpoint);
+            if (!app0Digest.equals(PatchArtifacts.inputTree(stage, checkpoint))) {
+                throw new IOException("The copied game does not match the verified source.");
+            }
+            checkpoint.check();
+            Files.move(stage, data, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            return fs.getParent();
+        } finally {
+            if (Files.exists(stage, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                try (var stream = Files.walk(stage)) {
+                    for (Path item : stream.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(item);
+                }
+            }
+        }
+    }
+
+    private static void ensurePrivateDirectories(Path directory) throws IOException {
+        var link = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+        if (Files.isDirectory(directory, link)) return;
+        if (Files.exists(directory, link) || directory.getParent() == null) {
+            throw new IOException("Patched session directory is blocked.");
+        }
+        ensurePrivateDirectories(directory.getParent());
+        Files.createDirectory(directory);
     }
 
     private static boolean digest(String value) {
@@ -63,6 +128,9 @@ record PatchLaunchRoute(FileChannel titleSession, Path artifact, Path saveData) 
         }
         return path;
     }
+
+    Path artifact() { return artifact; }
+    Path saveData() { return saveData; }
 
     @Override public void close() throws IOException { titleSession.close(); }
 }

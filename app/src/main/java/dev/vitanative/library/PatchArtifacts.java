@@ -103,6 +103,31 @@ final class PatchArtifacts {
         return PatchPlans.hex(digest.digest());
     }
 
+    /** Copy a bounded private input tree without links. Caller owns the empty staging directory. */
+    static void copyInputTree(Path source, Path staged, Checkpoint checkpoint)
+            throws IOException, InterruptedException {
+        long remaining = MAX_INPUT_BYTES;
+        byte[] bytes = new byte[64 * 1024];
+        for (Path path : paths(source, 100000, checkpoint)) {
+            if (path.equals(source)) continue;
+            Path target = staged.resolve(source.relativize(path));
+            if (Files.isDirectory(path, NOFOLLOW)) {
+                Files.createDirectory(target);
+                continue;
+            }
+            if (!Files.isRegularFile(path, NOFOLLOW)) throw new IOException("Private source changed during staging.");
+            try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+                 var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                for (int count; (count = input.read(bytes)) >= 0;) {
+                    checkpoint.check();
+                    remaining -= count;
+                    if (remaining < 0) throw new IOException("Private source exceeds the total copy limit.");
+                    output.write(bytes, 0, count);
+                }
+            }
+        }
+    }
+
     private static byte[] inventory(Path folder, String key, String module, Checkpoint checkpoint)
             throws IOException, InterruptedException {
         if (!key.matches("[a-f0-9]{64}") || !module.matches("libvitanative_[a-z0-9_]+\\.so"))

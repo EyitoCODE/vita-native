@@ -24,7 +24,7 @@ public final class PatchPlansTest {
     private static void launch(Path root, String profile, String selection, String wanted, String current,
                                String module) throws IOException {
         try (var route = PatchLaunchRoute.open(root, profile, TITLE, selection, wanted, module,
-                () -> current, () -> {})) {
+                () -> new PatchLaunchRoute.Fingerprint(current, PatchArtifacts.inputTree(root.resolve("games").resolve(TITLE).resolve("fs/app0"), () -> {})), () -> {})) {
             throw new AssertionError("Unexpected successful patched route");
         } catch (InterruptedException cancelled) { throw new IOException(cancelled); }
     }
@@ -118,7 +118,10 @@ public final class PatchPlansTest {
         check(!PatchArtifacts.exact(artifacts, key, module, () -> {}), "cache miss is explicit");
         Files.createDirectory(artifacts);
         Files.writeString(artifacts.resolve("game.img"), "synthetic image");
-        Files.writeString(artifacts.resolve("launch.txt"), "synthetic launch");
+        String descriptor = String.join("\n", "arg $FILES/game.img", "arg 81af0000", "arg 100000000000",
+                "env RECOMP_TITLE=" + TITLE, "env RECOMP_GAME_VERSION=01.00", "env RECOMP_LOG=0",
+                "env RECOMP_MODULES=", "env RECOMP_GAME_OPTIONS=online", "");
+        Files.writeString(artifacts.resolve("launch.txt"), descriptor);
         Files.writeString(artifacts.resolve(module), "synthetic module");
         PatchArtifacts.seal(artifacts, key, module, () -> {});
         check(PatchArtifacts.exact(artifacts, key, module, () -> {}), "verified exact sealed cache");
@@ -146,6 +149,9 @@ public final class PatchPlansTest {
             catch (InterruptedException io) { throw new IOException(io); }
         }, "invalid");
         String selection = PatchPlans.selectionKey(plan.entries());
+        Path source = Files.createDirectories(root.resolve("games").resolve(TITLE).resolve("fs/app0")).resolve("assets.bin");
+        Files.writeString(source, "stock bytes");
+        String app0Hash = PatchArtifacts.inputTree(source.getParent(), () -> {});
         Path stockSave = Files.createDirectories(root.resolve("games").resolve(TITLE).resolve("fs/savedata0"))
                 .resolve("stock-sentinel");
         Files.writeString(stockSave, "stock");
@@ -153,13 +159,40 @@ public final class PatchPlansTest {
         Files.createDirectories(sealed.getParent());
         Files.move(artifacts, sealed);
         try (var launch = PatchLaunchRoute.open(root, "default", TITLE, selection, key, module,
-                () -> key, () -> {})) {
+                () -> new PatchLaunchRoute.Fingerprint(key, app0Hash), () -> {})) {
             check(launch.artifact().equals(sealed), "exact route never points at stock");
             check(launch.saveData().equals(root.resolve("patch-sessions/default").resolve(TITLE)
                     .resolve(key).resolve("fs/savedata0")), "save namespace uses exact profile/title/mix");
             check(Files.notExists(launch.saveData()), "opening a route did not migrate saves");
             rejects(() -> new HostedSaves(root.toFile(), TITLE).openSession().close(), "Quit the game");
             check(Files.readString(stockSave).equals("stock"), "stock save unchanged");
+            try {
+                launch.stageAppData(() -> { throw new InterruptedException("copy cancelled"); });
+                throw new AssertionError("Interrupted private copy succeeded");
+            } catch (InterruptedException cancelled) {
+                Path fs = launch.saveData().getParent();
+                check(Files.notExists(fs.resolve("app0")), "cancelled copy published no app0");
+                try (var staged = Files.list(fs)) {
+                    check(staged.findAny().isEmpty(), "cancelled copy removed its owned staging");
+                }
+            }
+            var config = launch.prepare(() -> {});
+            Path data = launch.saveData().getParent().getParent();
+            check(config.environment().get("NATIV_DATA").equals(data.toString()), "isolated native working root");
+            check(config.environment().get("RECOMP_FS").equals(data.resolve("fs").toString()), "isolated file system");
+            check(config.environment().get("VITANATIVE_GAME_MODULE").equals(sealed.resolve(module).toString()), "exact compiled module");
+            check(!config.environment().containsKey("RECOMP_GAME_OPTIONS"), "do not enable online patched settings");
+            Path copied = data.resolve("fs/app0/assets.bin");
+            check(Files.readString(copied).equals("stock bytes"), "staged exact verified copy");
+            check(!Files.isSameFile(copied, source), "stock input is not a symlink or hardlink");
+            check(launch.stageAppData(() -> {}).equals(data), "exact isolated copy reused");
+            Files.writeString(copied, "changed in patched process");
+            check(Files.readString(source).equals("stock bytes"), "patched writes cannot change stock input");
+            rejects(() -> {
+                try { launch.stageAppData(() -> {}); }
+                catch (InterruptedException cancelled) { throw new IOException(cancelled); }
+            }, "no longer matches stock");
+            Files.writeString(copied, "stock bytes");
         }
         rejects(() -> launch(root, "default", "0".repeat(64), key, key, module), "selection changed");
         rejects(() -> launch(root, "second", selection, key, key, module), "selection changed");
@@ -170,12 +203,23 @@ public final class PatchPlansTest {
         Files.writeString(sealed.resolve("game.img"), "synthetic image");
         try {
             PatchLaunchRoute.open(root, "default", TITLE, selection, key, module,
-                    () -> key, () -> { throw new InterruptedException("synthetic launch cancelled"); });
+                    () -> new PatchLaunchRoute.Fingerprint(key, app0Hash), () -> { throw new InterruptedException("synthetic launch cancelled"); });
             throw new AssertionError("Interrupted patch launch succeeded");
         } catch (InterruptedException cancelled) {
             try (var released = new HostedSaves(root.toFile(), TITLE).openSession()) {
                 check(released.isOpen(), "cancelled patch launch released title lock");
             }
+        }
+        Files.writeString(sealed.resolve("launch.txt"), descriptor + "env NATIV_DATA=stock\n");
+        Files.delete(sealed.resolve("patch-build-manifest.txt"));
+        PatchArtifacts.seal(sealed, key, module, () -> {});
+        try (var launch = PatchLaunchRoute.open(root, "default", TITLE, selection, key, module,
+                () -> new PatchLaunchRoute.Fingerprint(key, app0Hash), () -> {})) {
+            rejects(() -> {
+                try { launch.prepare(() -> {}); }
+                catch (InterruptedException cancelled) { throw new IOException(cancelled); }
+            }, "descriptor is invalid");
+            check(Files.readString(stockSave).equals("stock"), "invalid descriptor never touched stock saves");
         }
         Files.move(sealed, artifacts);
         Files.writeString(artifacts.resolve("game.img"), "modified image");
