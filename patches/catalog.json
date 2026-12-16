@@ -26,7 +26,8 @@
         "source_sha256": "e73b0aaa69ac389c2c51811e2d447812b38bc36d3e406f388f6fcb636aada325",
         "payload_sha256": "5d95646329373173bfa94f86464a5d09a938763d00c613a06a90dd396b635a10"
       },
-      "folder": "games/gravity-rush/fps-60"
+      "folder": "games/gravity-rush/fps-60",
+      "feedback_issue": 9
     },
     {
       "game": "Gravity Rush",
@@ -53,7 +54,8 @@
         "source_sha256": "e73b0aaa69ac389c2c51811e2d447812b38bc36d3e406f388f6fcb636aada325",
         "payload_sha256": "5d95646329373173bfa94f86464a5d09a938763d00c613a06a90dd396b635a10"
       },
-      "folder": "games/gravity-rush/fps-60"
+      "folder": "games/gravity-rush/fps-60",
+      "feedback_issue": 9
     }
   ]
 }

@@ -34,6 +34,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(us["payload"], eu["payload"])
         self.assertEqual("review-only", eu["availability"])
         self.assertEqual("device-limited", us["availability"])
+        self.assertEqual(9, eu["feedback_issue"])
+        self.assertEqual(us["feedback_issue"], eu["feedback_issue"])
         catalog(ROOT, check=True)
 
     def test_scaffold_and_validation(self):
@@ -57,6 +59,11 @@ class CatalogTests(unittest.TestCase):
             catalog(repo, check=False)
             catalog(repo, check=True)
             self.assertIn("test-contributor", (repo / "patches/SUPPORT.md").read_text())
+            feedback = repo / "patches/feedback.json"
+            feedback.write_text(json.dumps({"games/fixture/offline-demo": {"0" * 64: 9}}))
+            with self.assertRaisesRegex(ValueError, "known payload revision"):
+                read_manifests(repo)
+            feedback.unlink()
             manifest = folder / "manifest.json"
             doc = json.loads(manifest.read_text())
             doc["targets"][0]["source_sha256"] = "0" * 64

@@ -5,10 +5,10 @@
 Patch support is for the exact region and build shown, not every copy of a game.
 Experimental patches are optional. Stock settings remain the recommended starting point.
 
-| Game | Region / title ID | Version / app version | Patch and effect | Contributor | Evidence | Availability |
-| --- | --- | --- | --- | --- | --- | --- |
-| Gravity Rush | Europe / `PCSF00024` | 01.00 / 01.00 | 60 FPS (experimental): Raises the game's FPS target from 30 to 60 | [@notquite28](https://github.com/notquite28), [@h5nlol](https://github.com/h5nlol), [@EyitoCODE](https://github.com/EyitoCODE) | [Boots](games/gravity-rush/fps-60/TESTING.md) | Review only; not selectable in the app |
-| Gravity Rush | North America / `PCSA00011` | 01.01 / 01.00 | 60 FPS (experimental): Raises the game's FPS target from 30 to 60 | [@notquite28](https://github.com/notquite28), [@h5nlol](https://github.com/h5nlol), [@EyitoCODE](https://github.com/EyitoCODE) | [Boots](games/gravity-rush/fps-60/TESTING.md) | Select devices only |
+| Game | Region / title ID | Version / app version | Patch and effect | Contributor | Evidence | Availability | Feedback |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Gravity Rush | Europe / `PCSF00024` | 01.00 / 01.00 | 60 FPS (experimental): Raises the game's FPS target from 30 to 60 | [@notquite28](https://github.com/notquite28), [@h5nlol](https://github.com/h5nlol), [@EyitoCODE](https://github.com/EyitoCODE) | [Boots](games/gravity-rush/fps-60/TESTING.md) | Review only; not selectable in the app | [Rate or report](https://github.com/EyitoCODE/vita-native/issues/9) |
+| Gravity Rush | North America / `PCSA00011` | 01.01 / 01.00 | 60 FPS (experimental): Raises the game's FPS target from 30 to 60 | [@notquite28](https://github.com/notquite28), [@h5nlol](https://github.com/h5nlol), [@EyitoCODE](https://github.com/EyitoCODE) | [Boots](games/gravity-rush/fps-60/TESTING.md) | Select devices only | [Rate or report](https://github.com/EyitoCODE/vita-native/issues/9) |
 
 **Patch verified** checks bytes, **Boots** reaches the menu, and **Gameplay verified**
 requires a matched playable comparison plus audio and save/reload checks. See each
