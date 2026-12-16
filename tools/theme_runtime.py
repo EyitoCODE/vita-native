@@ -239,6 +239,8 @@ def main():
         apply_compact_quick_menu(overlay)
         apply_quick_style(overlay)
         apply_android_menu_labels(overlay)
+        from android import touch_input
+        touch_input.apply(root / "runtime")
     android = root / "runtime/platform/android"
     resources = Path(__file__).resolve().parents[1] / "app/src/main/res"
     shutil.copytree(resources, android / "vitanative-res", dirs_exist_ok=True)

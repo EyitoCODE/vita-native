@@ -30,10 +30,20 @@ final class RuntimeSettings {
                     option.put("values", choices.getJSONArray("values"));
                     option.put("labels", choices.getJSONArray("labels"));
                 }
-                definitions.add(option);
+                if ("input_mode".equals(option.optString("key")) && !hasTouchMode(activity)) {
+                    definitions.add(frameRates(option, value -> !"touch".equals(value)));
+                } else definitions.add(option);
             }
         } catch (Exception error) {
             throw new IllegalStateException("Could not read runtime settings", error);
+        }
+    }
+
+    private static boolean hasTouchMode(Activity activity) {
+        try (InputStream ignored = activity.getAssets().open("nativ/touch-input.txt")) {
+            return true;
+        } catch (java.io.IOException olderRuntime) {
+            return false;
         }
     }
 

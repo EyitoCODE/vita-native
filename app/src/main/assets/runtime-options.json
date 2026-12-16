@@ -651,16 +651,18 @@
     },
     {
       "key": "input_mode",
-      "label": "Input mode",
+      "label": "Play with",
       "section": "CONTROLS",
       "group": "Game controls",
       "values": [
         "auto",
+        "touch",
         "pad",
         "kbm"
       ],
       "labels": [
         "Automatic",
+        "Touch",
         "Controller",
         "Keyboard and mouse"
       ],

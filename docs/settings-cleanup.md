@@ -18,3 +18,7 @@ Portrait uses an adaptive grid. Landscape keeps the horizontal rail. With a cont
 
 ## Next candidate QA
 Run the host picker fixture and, on an approved test profile, use touch and D-pad to choose 1080p, 16:9, and numeric presets. Verify cancel, defaults and inheritance, retain an existing non-preset value, restart and inspect effective settings. Toggle Off/Basic/Full and verify visibility without losing the previous overlay layout. Check one original-timing title and one timing-capable title, and verify native graphics output separately from the saved launcher setting. Verify moving build controls did not change existing preferences when opening a settings page. No new device or profile is needed for this checklist.
+
+### Touch input
+
+With the updated Android runtime, choose **Controls → Game controls → Play with → Touch** in the launcher, or **Controls → Play with → Touch** in Quick Settings. Touch keeps the virtual buttons visible while taps outside those buttons still use the Vita touch panel. **Automatic** follows touch, controller, and keyboard/mouse use, and respects the separate on-screen button preference. The launcher hides the Touch choice when bundled with an older runtime.

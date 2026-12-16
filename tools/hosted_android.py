@@ -67,6 +67,8 @@ def stage_builder(staging, runtime, toolkit, profile):
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as runtime_image:
             if runtime_image.find(b"VITA_NATIVE_FPS_CONTROL") >= 0:
                 (nativ / "fps-control.txt").write_text("1\n", encoding="ascii")
+            if runtime_image.find(b"VITA_NATIVE_TOUCH_INPUT_V1") >= 0:
+                (nativ / "touch-input.txt").write_text("1\n", encoding="ascii")
     for name in ('libvita_python.so', 'libvita_zig.so'):
         shutil.copyfile(toolkit / name, native / name)
     shutil.copyfile(toolkit / 'builder.zip', assets / 'builder.zip')
