@@ -158,4 +158,3 @@ static void build_toasts(float w, float hgt, double t)""")
     ui = ui[:start] + segment + ui[end:]
     trophy.write_text(c, encoding="utf-8")
     overlay.write_text(ui, encoding="utf-8")
-
