@@ -1533,7 +1533,7 @@ public final class LibraryActivity extends Activity {
         list.setPadding(dp(20), dp(12), dp(20), dp(12));
         scroll.addView(list);
         heading(list, "Select entries from your imported files. A verified mix can build separately "
-                + "without replacing stock. Patched gameplay and save isolation are not enabled yet.", 14, TEXT);
+                + "without replacing stock. Play patched uses a separate save and runs offline.", 14, TEXT);
         try {
             var stored = PatchPlans.selected(view.packs(), view.selected());
             if (!stored.isEmpty()) {
@@ -1567,6 +1567,12 @@ public final class LibraryActivity extends Activity {
                                     + "Build this mix separately, or reuse an exact verified cached build. "
                                     + "Stock Play and saves are unchanged.")
                                     .setNegativeButton("Later", null)
+                                    .setNeutralButton("Play patched", (confirm, action) -> {
+                                        try {
+                                            startActivity(new Intent(this, PatchPlayActivity.class).putExtra("title_id", title)
+                                                    .putExtra("profile", profile).putExtra("selection", PatchPlans.selectionKey(plan.entries())));
+                                        } catch (IOException invalid) { saveResult("The patch selection could not be opened."); }
+                                    })
                                     .setPositiveButton("Build selected mix", (confirm, action) ->
                                             startPatchBuild(title, profile, plan)).show();
                         }

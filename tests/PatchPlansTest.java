@@ -68,6 +68,13 @@ public final class PatchPlansTest {
         Path root = Files.createTempDirectory("vn-patch-plans-fixture-");
         var profile = new PatchPlanStore(root, "default", TITLE);
         var secondProfile = new PatchPlanStore(root, "second", TITLE);
+        var tickets = new PatchLaunchTicket<String>();
+        String expired = tickets.offer("expired");
+        check(tickets.take("wrong") == null && tickets.busy(), "wrong ticket cannot invoke native startup");
+        check("expired".equals(tickets.discard(expired)) && tickets.take(expired) == null, "cancelled ticket cannot be replayed");
+        String live = tickets.offer("prepared");
+        check(live != null && "prepared".equals(tickets.take(live)), "verified session consumed once");
+        check(tickets.take(live) == null && tickets.offer("second guest") == null, "one isolated guest per process");
         byte[] stock = elf();
         Path app = root.resolve("stock.elf");
         Files.write(app, stock);

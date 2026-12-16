@@ -465,6 +465,53 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
         return super.dispatchKeyEvent(event);
     }
 }'''
+    if split:
+        java = replace(java, '        try { prepare(); } catch (Exception e)', '''        if (this instanceof PatchedNativActivity) {
+            patchedGame = dev.vitanative.library.PatchPlayActivity.take(getIntent().getStringExtra(
+                    dev.vitanative.library.PatchPlayActivity.TICKET));
+            try {
+                if (patchedGame == null) throw new java.io.IOException("Patched launch expired");
+                for (var entry : patchedGame.environment().entrySet())
+                    Os.setenv(entry.getKey(), entry.getValue(), true);
+                args.addAll(patchedGame.arguments());
+            } catch (Exception invalid) {
+                stopBeforeSDL = true;
+            }
+            super.onCreate(state);
+            if (stopBeforeSDL) {
+                Toast.makeText(this, "Patch launch expired or could not start. Choose Play patched again.",
+                        Toast.LENGTH_LONG).show();
+                finish();
+            }
+            return;
+        }
+        try { prepare(); } catch (Exception e)''')
+        java = replace(java, '    private java.nio.channels.FileChannel saveSession;', '''    private dev.vitanative.library.PatchPlayActivity.Prepared patchedGame;
+    private boolean stopBeforeSDL;
+    @Override protected boolean vitaStopBeforeSDL() { return stopBeforeSDL; }
+
+    private java.nio.channels.FileChannel saveSession;''')
+        java = replace(java, '    private String hostedTitle() {', '''    private String hostedTitle() {
+        if (patchedGame != null) return patchedGame.title();''')
+        java = replace(java, '    public void loadLibraries() {', '''    public void loadLibraries() {
+        if (this instanceof PatchedNativActivity) {
+            if (patchedGame == null || stopBeforeSDL) throw new IllegalStateException("No isolated patch session.");
+            super.loadLibraries();
+            vitaPrimePauseBridge();
+            return;
+        }''')
+        java = replace(java, '        if (vitaCapture != null) vitaCapture.close();', '''        if (vitaCapture != null) vitaCapture.close();
+        if (patchedGame != null) {
+            try { patchedGame.close(); }
+            catch (java.io.IOException error) { Log.w(TAG, "Could not close patched session", error); }
+        }''')
+        java = replace(java, '    private void exportSessionLogs() {', '''    private void exportSessionLogs() {
+        if (this instanceof PatchedNativActivity) return;''')
+        java = replace(java, '        if (request == EXPORT_HUD &&', '''        if (this instanceof PatchedNativActivity) return;
+        if (request == EXPORT_HUD &&''')
+        (android / 'PatchedNativActivity.java').write_text(
+            'package org.projectnativ.app;\npublic final class PatchedNativActivity extends NativActivity {}\n',
+            encoding='utf-8')
     activity.write_text(java, encoding='utf-8')
 
     sdl_java = staging / 'sdl-java'
@@ -478,6 +525,19 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
                     shutil.copyfileobj(contents, output)
     if not (sdl_java / 'SDLActivity.java').is_file():
         raise ValueError('Expected the SDL3-3.4.16 source archive used by nativ-SP')
+    if split:
+        sdl_activity = sdl_java / 'SDLActivity.java'
+        code = replace(sdl_activity.read_text(encoding='utf-8'),
+                       '    @Override\n    protected void onCreate(Bundle savedInstanceState) {', '''    protected boolean vitaStopBeforeSDL() { return false; }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {''')
+        code = replace(code, '        super.onCreate(savedInstanceState);', '''        super.onCreate(savedInstanceState);
+        if (vitaStopBeforeSDL()) {
+            mBrokenLibraries = true;
+            return;
+        }''')
+        sdl_activity.write_text(code, encoding='utf-8')
     surface = sdl_java / 'SDLSurface.java'
     code = replace(surface.read_text(encoding='utf-8'), 'return getHolder().getSurface();',
                    'return dev.vitanative.library.FrameGeneration.input(this, getHolder().getSurface());')
@@ -514,6 +574,12 @@ def add_activities(manifest, features, *, title, label, builder=False, debuggabl
         for permission in ('FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'WAKE_LOCK'):
             ET.SubElement(manifest, 'uses-permission', {NS + 'name': 'android.permission.' + permission})
         ET.SubElement(app, 'activity', {NS + 'name': '.AndroidBuildActivity', NS + 'exported': 'false'})
+        ET.SubElement(app, 'activity', {NS + 'name': '.PatchPlayActivity', NS + 'exported': 'false',
+                                      NS + 'process': ':patchgame'})
+        ET.SubElement(app, 'activity', {NS + key: value for key, value in dict(common,
+            name='org.projectnativ.app.PatchedNativActivity', label=label, process=':patchgame',
+            configChanges='layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|'
+                          'uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation').items()})
         ET.SubElement(app, 'service', {NS + 'name': '.AndroidBuildService', NS + 'exported': 'false',
                                       NS + 'foregroundServiceType': 'dataSync'})
     ET.SubElement(app, 'activity', {NS + key: value for key, value in dict(common,

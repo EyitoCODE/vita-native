@@ -31,7 +31,7 @@ final class PatchLaunchRoute implements AutoCloseable {
                                  PatchArtifacts.Checkpoint checkpoint) throws IOException, InterruptedException {
         if (profile == null || !profile.matches("[a-z0-9-]{1,64}") ||
                 title == null || !PatchPlans.TITLE.matcher(title).matches() ||
-                !digest(selection) || !digest(wantedArtifact) ||
+                !digest(selection) || wantedArtifact != null && !digest(wantedArtifact) ||
                 !("libvitanative_" + title.toLowerCase(java.util.Locale.ROOT) + ".so").equals(module)) {
             throw new IOException("Invalid patched launch identity.");
         }
@@ -47,15 +47,16 @@ final class PatchLaunchRoute implements AutoCloseable {
             var selected = new PatchPlanStore(base, profile, title);
             selected.withSelection(selection, () -> {});
             Fingerprint verified = current.read();
-            if (verified == null || !wantedArtifact.equals(verified.artifactKey()) || !digest(verified.app0Digest())) {
+            if (verified == null || !digest(verified.artifactKey()) || (wantedArtifact != null && !wantedArtifact.equals(verified.artifactKey())) || !digest(verified.app0Digest())) {
                 throw new IOException("Stock inputs or selected patches changed. Build the exact mix before playing.");
             }
-            Path artifact = privatePath(base, "patch-artifacts", profile, title, wantedArtifact);
-            if (!PatchArtifacts.exact(artifact, wantedArtifact, module, checkpoint)) {
+            String exactKey = verified.artifactKey();
+            Path artifact = privatePath(base, "patch-artifacts", profile, title, exactKey);
+            if (!PatchArtifacts.exact(artifact, exactKey, module, checkpoint)) {
                 throw new IOException("Build the exact mix before playing.");
             }
             selected.withSelection(selection, () -> {});
-            Path saveData = privatePath(base, "patch-sessions", profile, title, wantedArtifact, "fs", "savedata0");
+            Path saveData = privatePath(base, "patch-sessions", profile, title, exactKey, "fs", "savedata0");
             // Guard never creates/migrates backups, saves, trophies or runtime files.
             var route = new PatchLaunchRoute(lock, artifact, saveData, privatePath(stockRoot, "fs", "app0"), verified.app0Digest());
             handedOff = true;

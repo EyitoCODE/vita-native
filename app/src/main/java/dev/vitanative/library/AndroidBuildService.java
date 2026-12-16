@@ -459,23 +459,9 @@ public final class AndroidBuildService extends Service {
 
     /** The request names only a profile, title and a digest; no path or patch bytes come from the Intent. */
     private java.util.List<PatchPlans.Choice> loadPatchSelection(PatchJob request) throws IOException {
-        if (!request.profile().equals(new UserProfiles(this).active().id())) {
-            throw new PatchBuildRefused("Switch back to the profile that selected these patches.");
-        }
-        try {
-            var staged = new PatchPlanStore(getFilesDir().toPath(), request.profile(), request.title()).load();
-            var choices = PatchPlans.selected(staged.packs(), staged.selected());
-            if (choices.isEmpty() || !request.selection().equals(PatchPlans.selectionKey(choices))) {
-                throw new PatchBuildRefused("The saved patch selection changed. Verify it and build again.");
-            }
-            return choices;
-        } catch (PatchBuildRefused refused) {
-            throw refused;
-        } catch (IOException unavailable) {
-            throw new PatchBuildRefused("The saved patch selection could not be verified again.");
-        }
+        try { return PatchBuildIdentity.selected(this, request.profile(), request.title(), request.selection()); }
+        catch (IOException refused) { throw new PatchBuildRefused(refused.getMessage()); }
     }
-
     private boolean buildPatch(HostedBuild target, PatchJob request, BuildTimings timing) throws Exception {
         timing.mark(BuildTimings.Phase.PREFLIGHT, SystemClock.elapsedRealtime());
         java.nio.channels.FileChannel lock;
@@ -485,50 +471,19 @@ public final class AndroidBuildService extends Service {
             throw new PatchBuildRefused("Close the stock game or finish its recovery, then try again.");
         }
         try (var session = lock) {
-            if (!target.experimental() || !target.ready()) throw new PatchBuildRefused("Build the generated stock title first.");
-            Path app = target.fs.resolve("app0");
-            if (!Files.isDirectory(app, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                    || !app.toRealPath().startsWith(getFilesDir().toPath().toRealPath())) {
-                throw new PatchBuildRefused("This patch build needs a stock copy in private internal storage.");
-            }
-            var choices = loadPatchSelection(request);
-            Path eboot;
-            PatchPlans.Plan plan;
-            try {
-                byte[] sfo;
-                try (var input = Files.newInputStream(app.resolve("sce_sys/param.sfo"),
-                        java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    sfo = StreamReads.read(input, 64 * 1024 + 1);
-                }
-                if (sfo.length > 64 * 1024 || !target.titleId.equals(LibraryFiles.readSfoString(sfo, "TITLE_ID")))
-                    throw new IOException("Unexpected stock metadata.");
-                eboot = VitaExecutable.requireElf(this, app);
-                // Full original and every expected output are checked before any workspace is created.
-                plan = PatchPlans.verify(choices, target.titleId, LibraryFiles.readSfoString(sfo, "VERSION"),
-                        LibraryFiles.readSfoString(sfo, "APP_VER"), eboot, this::waitForResume);
-            } catch (IOException refused) {
+            PatchBuildIdentity current;
+            try { current = PatchBuildIdentity.read(this, target, request.profile(), request.selection(), this::waitForResume); }
+            catch (IOException refused) {
                 if (cancelled) throw refused;
-                throw new PatchBuildRefused("Selected patches no longer match this stock title, revision or executable. Verify the plan again.");
+                throw new PatchBuildRefused(refused.getMessage());
             }
-            FirmwareArchive firmware;
-            try {
-                firmware = new FirmwareStore(this).read();
-            } catch (IOException missing) {
-                throw new PatchBuildRefused("Set up verified firmware before building patches.");
-            }
-            String inputs = PatchArtifacts.inputTree(app, this::waitForResume);
-            if (getApplicationInfo().splitSourceDirs != null && getApplicationInfo().splitSourceDirs.length != 0)
-                throw new PatchBuildRefused("Split app installs do not support this separate build yet.");
-            String recipe = PatchArtifacts.fileHash(Paths.get(getApplicationInfo().sourceDir),
-                    1024L * 1024 * 1024, this::waitForResume);
-            String key = PatchArtifacts.key(request.selection(), plan, request.profile(), inputs,
-                    firmware.patchBuildIdentity(), recipe);
+            String key = current.fingerprint().artifactKey();
             Path root = getFilesDir().toPath().resolve("patch-artifacts").resolve(request.profile()).resolve(target.titleId);
             Path artifact = root.resolve(key);
             try {
                 return PatchArtifacts.reuseOrBuild(artifact, key, target.moduleName, this::waitForResume,
                         () -> loadPatchSelection(request),
-                        () -> compilePatch(target, request, plan, app, eboot, firmware, root, artifact, key, timing));
+                        () -> compilePatch(target, request, current.plan(), current.app(), current.eboot(), current.firmware(), root, artifact, key, timing));
             } catch (PatchArtifacts.InvalidCache invalid) {
                 if (cancelled) throw invalid;
                 throw new PatchBuildRefused("An exact cached patch artifact failed validation; it was not overwritten.");

@@ -1,0 +1,112 @@
+package dev.vitanative.library;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.IOException;
+
+/** Explicit, private pre-SDL dispatcher. The game receives a one-use in-memory ticket, never a filesystem path. */
+public final class PatchPlayActivity extends Activity {
+    public static final String TICKET = "vita_patch_ticket";
+    private static final String GAME = "org.projectnativ.app.PatchedNativActivity";
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final PatchLaunchTicket<Prepared> TICKETS = new PatchLaunchTicket<>();
+    private Thread worker;
+    private volatile boolean stopped;
+
+    public record Prepared(PatchLaunchRoute route, PatchLaunchSpec config, String title) implements AutoCloseable {
+        public java.util.List<String> arguments() { return config.arguments(); }
+        public java.util.Map<String, String> environment() { return config.environment(); }
+        @Override public void close() throws IOException { route.close(); }
+    }
+
+    public static Prepared take(String candidate) {
+        return TICKETS.take(candidate);
+    }
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        var message = new TextView(this);
+        message.setPadding(28, 28, 28, 28);
+        message.setText("Verifying and preparing the isolated patch build…");
+        setContentView(message);
+        String title = getIntent().getStringExtra("title_id");
+        String profile = getIntent().getStringExtra("profile");
+        String selection = getIntent().getStringExtra("selection");
+        if (saved != null || TICKETS.busy() || title == null || !PatchPlans.TITLE.matcher(title).matches()
+                || profile == null || !profile.matches("[a-z0-9-]{1,64}") || selection == null
+                || !selection.matches("[a-f0-9]{64}")) {
+            refuse("Close the current patch session, then choose Play patched again.");
+            return;
+        }
+        worker = new Thread(() -> prepare(title, profile, selection), "vita-patched-preflight");
+        worker.start();
+    }
+
+    private void checkpoint() throws InterruptedException {
+        if (stopped || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+    }
+
+    private void prepare(String title, String profile, String selection) {
+        PatchLaunchRoute route = null;
+        try {
+            var target = new HostedBuild(this, title);
+            route = PatchLaunchRoute.open(getFilesDir().toPath(), profile, title, selection,
+                    null, target.moduleName,
+                    () -> PatchBuildIdentity.read(this, target, profile, selection, this::checkpoint).fingerprint(),
+                    this::checkpoint);
+            var config = route.prepare(this::checkpoint);
+            PatchBuildIdentity.selected(this, profile, title, selection);
+            checkpoint();
+            var prepared = new Prepared(route, config, title);
+            MAIN.post(() -> dispatch(prepared));
+            route = null;
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | RuntimeException invalid) {
+            MAIN.post(() -> {
+                if (!stopped) refuse(invalid instanceof IOException ? invalid.getMessage() : "Patched play could not be prepared.");
+            });
+        } finally {
+            close(route);
+        }
+    }
+
+    private void dispatch(Prepared prepared) {
+        if (stopped || isFinishing() || TICKETS.busy()) {
+            close(prepared);
+            if (!stopped) refuse("Another patch session is already running.");
+            return;
+        }
+        String oneUse = TICKETS.offer(prepared);
+        if (oneUse == null) { close(prepared); refuse("Another patch session is already running."); return; }
+        MAIN.postDelayed(() -> close(TICKETS.discard(oneUse)), 15000);
+        try {
+            startActivity(new Intent().setClassName(this, GAME).putExtra(TICKET, oneUse));
+            finish();
+        } catch (RuntimeException unavailable) {
+            close(TICKETS.discard(oneUse));
+            refuse("The isolated patch game process could not be started.");
+        }
+    }
+
+    private void refuse(String text) {
+        Toast.makeText(this, text == null ? "Build the exact patch mix before playing." : text, Toast.LENGTH_LONG).show();
+        finish();
+    }
+
+    @Override protected void onStop() {
+        stopped = true;
+        if (worker != null) worker.interrupt();
+        super.onStop();
+    }
+
+    private static void close(AutoCloseable value) {
+        if (value != null) try { value.close(); } catch (Exception ignored) {}
+    }
+}
