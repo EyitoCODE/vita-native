@@ -183,6 +183,126 @@ def apply_quick_style(path):
     path.write_text(source, encoding="utf-8")
 
 
+def apply_play_palette(path):
+    """Theme Android's rendered HUD and routine notices without recoloring warnings."""
+    source = path.read_text(encoding="utf-8")
+    if "vita_android_play_palette" in source:
+        return
+
+    def section(start, end, replacements):
+        nonlocal source
+        first = source.index(start)
+        last = source.index(end, first + len(start))
+        value = source[first:last]
+        for old, new in replacements:
+            if value.count(old) != 1:
+                raise ValueError(f"Unsupported native play palette anchor: {old}")
+            value = value.replace(old, new)
+        source = source[:first] + value + source[last:]
+
+    section("static void build_tab", 'extern "C" void overlay_touch_cursor', (
+        ("static void build_tab", """#ifdef __ANDROID__
+static constexpr bool vita_android_play_palette = true;
+#else
+static constexpr bool vita_android_play_palette = false;
+#endif
+
+static void build_tab"""),
+        ("IM_COL32(30, 30, 36, (int)(g_tab_a * (hov ? 240 : 190)))",
+         "vita_android_play_palette ? ui::u32(hov ? ui::active : ui::surface, g_tab_a * 0.94f) : IM_COL32(30, 30, 36, (int)(g_tab_a * (hov ? 240 : 190)))"),
+        ("IM_COL32(255, 255, 255, (int)(g_tab_a * 60))",
+         "vita_android_play_palette ? ui::u32(ui::border, g_tab_a) : IM_COL32(255, 255, 255, (int)(g_tab_a * 60))"),
+        ("IM_COL32(230, 230, 240, (int)(g_tab_a * 235))",
+         "vita_android_play_palette ? ui::u32(ui::text, g_tab_a) : IM_COL32(230, 230, 240, (int)(g_tab_a * 235))"),
+    ))
+
+    # Match the exact titles of informational call sites. Untitled and unfamiliar
+    # notices can carry errors, so keep their original warning treatment.
+    section("static void build_toasts(float w, float hgt, double t) {",
+            "static void build_pause_banner", (
+        ("const Toast &q = g_toasts[i];", """const Toast &q = g_toasts[i];
+        const bool info = vita_android_play_palette
+            && (!std::strcmp(q.title, "Compiling shaders") || !std::strcmp(q.title, "Shaders ready")
+                || !std::strcmp(q.title, "Menu") || !std::strcmp(q.title, "Controller connected")
+                || !std::strcmp(q.title, "Balance") || !std::strcmp(q.title, "Mouse aim")
+                || !std::strcmp(q.title, "Marked in the log") || !std::strcmp(q.title, "Keyboard & mouse")
+                || !std::strcmp(q.title, "Two-finger turn")
+                || (!std::strcmp(q.title, "Saves")
+                    && (!std::strcmp(q.body, "Saving complete.") || !std::strcmp(q.body, "Loading complete.")
+                        || !std::strcmp(q.body, "Deletion complete.") || !std::strcmp(q.body, "Loading...")
+                        || !std::strcmp(q.body, "Please wait...") || !std::strcmp(q.body, "Saving..."))));"""),
+        ("IM_COL32(18, 20, 26, (int)(a * 235))",
+         "info ? ui::u32(ui::surface, a * 0.96f) : IM_COL32(18, 20, 26, (int)(a * 235))"),
+        ("IM_COL32(255, 186, 72, (int)(a * 255))",
+         "info ? ui::u32(ui::accent, a) : IM_COL32(255, 186, 72, (int)(a * 255))"),
+        ("IM_COL32(255, 255, 255, (int)(a * 40))",
+         "info ? ui::u32(ui::border, a) : IM_COL32(255, 255, 255, (int)(a * 40))"),
+        ("IM_COL32(255, 196, 92, (int)(a * 255))",
+         "info ? ui::u32(ui::accent, a) : IM_COL32(255, 196, 92, (int)(a * 255))"),
+        ("IM_COL32(58, 62, 74, (int)(a * 255))",
+         "info ? ui::u32(ui::card, a) : IM_COL32(58, 62, 74, (int)(a * 255))"),
+        ("IM_COL32(150, 156, 172, (int)(a * 255))",
+         "info ? ui::u32(ui::border, a) : IM_COL32(150, 156, 172, (int)(a * 255))"),
+        ("IM_COL32(255, 255, 255, (int)(a * 255))",
+         "info ? ui::u32(ui::text, a) : IM_COL32(255, 255, 255, (int)(a * 255))"),
+        ("IM_COL32(232, 234, 240, (int)(a * 255))",
+         "info ? ui::u32(ui::text, a) : IM_COL32(232, 234, 240, (int)(a * 255))"),
+    ))
+
+    section("static void build_pause_banner", "static MetricsSnapshot", (
+        ("IM_COL32(0, 0, 0, 170), 8.0f);",
+         """vita_android_play_palette ? ui::u32(ui::surface, 0.96f) : IM_COL32(0, 0, 0, 170), 8.0f);
+    if (vita_android_play_palette) dl->AddRect(p0, p1, ui::u32(ui::border), 8.0f);"""),
+        ("IM_COL32(255, 255, 255, 255)", "vita_android_play_palette ? ui::u32(ui::text) : IM_COL32(255, 255, 255, 255)"),
+        ("IM_COL32(205, 205, 215, 255)", "vita_android_play_palette ? ui::u32(ui::muted) : IM_COL32(205, 205, 215, 255)"),
+    ))
+
+    section("static void build_perf_full", "/* (UI-01n) the on-screen buttons", (
+        ("c_txt = IM_COL32(245, 245, 245, 255), c_mut = IM_COL32(170, 170, 180, 255), c_ren = IM_COL32(240, 200, 90, 255), c_dsp = IM_COL32(150, 195, 245, 255);",
+         """c_txt = vita_android_play_palette ? ui::u32(ui::text) : IM_COL32(245, 245, 245, 255),
+                c_mut = vita_android_play_palette ? ui::u32(ui::muted) : IM_COL32(170, 170, 180, 255),
+                c_ren = vita_android_play_palette ? ui::u32(ui::accent) : IM_COL32(240, 200, 90, 255),
+                c_dsp = vita_android_play_palette ? ui::u32(ui::muted) : IM_COL32(150, 195, 245, 255);"""),
+        ("IM_COL32(0, 0, 0, 175), fs * 0.4f);",
+         """vita_android_play_palette ? ui::u32(ui::surface, 0.96f) : IM_COL32(0, 0, 0, 175), fs * 0.4f);
+    if (vita_android_play_palette)
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + W, y0 + h), ui::u32(ui::border), fs * 0.4f);"""),
+        ("IM_COL32(40, 70, 130, 150)", "vita_android_play_palette ? ui::u32(ui::bg) : IM_COL32(40, 70, 130, 150)"),
+        ("IM_COL32(255, 255, 255, 55)", "vita_android_play_palette ? ui::u32(ui::muted, 0.35f) : IM_COL32(255, 255, 255, 55)"),
+        ("IM_COL32(225, 235, 255, 230)", "vita_android_play_palette ? ui::u32(ui::accent) : IM_COL32(225, 235, 255, 230)"),
+    ))
+
+    section("static void build_osb", "static void menu_hint_toast", (
+        ("fill = IM_COL32(16, 18, 24, 96), lit = IM_COL32(255, 255, 255, 120), edge = IM_COL32(255, 255, 255, 150), ink = IM_COL32(255, 255, 255, 215);",
+         """fill = vita_android_play_palette ? ui::u32(ui::bg, 0.56f) : IM_COL32(16, 18, 24, 96),
+                lit = vita_android_play_palette ? ui::u32(ui::active, 0.83f) : IM_COL32(255, 255, 255, 120),
+                edge = vita_android_play_palette ? ui::u32(ui::accent, 0.72f) : IM_COL32(255, 255, 255, 150),
+                ink = vita_android_play_palette ? ui::u32(ui::text, 0.94f) : IM_COL32(255, 255, 255, 215);"""),
+        ("on ? lit : IM_COL32(255, 255, 255, 60)",
+         "on ? lit : (vita_android_play_palette ? ui::u32(ui::accent, 0.28f) : IM_COL32(255, 255, 255, 60))"),
+    ))
+
+    section("static void build_touch_badge", "static void build_marks", (
+        ("IM_COL32(16, 18, 24, 200)", "vita_android_play_palette ? ui::u32(ui::surface, 0.96f) : IM_COL32(16, 18, 24, 200)"),
+        ("IM_COL32(235, 235, 240, 230)", "vita_android_play_palette ? ui::u32(ui::text) : IM_COL32(235, 235, 240, 230)"),
+    ))
+
+    section("else if (g_nosd) {", "build_osb(dl);", (
+        ("IM_COL32(0, 0, 0, 170)", "vita_android_play_palette ? ui::u32(ui::surface, 0.96f) : IM_COL32(0, 0, 0, 170)"),
+        ("IM_COL32(255, 255, 255, 255)", "vita_android_play_palette ? ui::u32(ui::text) : IM_COL32(255, 255, 255, 255)"),
+        ("IM_COL32(255, 255, 255, 60)", "vita_android_play_palette ? ui::u32(ui::muted, 0.35f) : IM_COL32(255, 255, 255, 60)"),
+        ("IM_COL32(120, 230, 120, 255)", "vita_android_play_palette ? ui::u32(ui::accent) : IM_COL32(120, 230, 120, 255)"),
+    ))
+
+    section("static void build_prep_corner(float w, float hgt, int done, int total) {",
+            "static void build_prep(void) {", (
+        ("IM_COL32(0, 0, 0, 150)", "vita_android_play_palette ? ui::u32(ui::surface, 0.96f) : IM_COL32(0, 0, 0, 150)"),
+        ("IM_COL32(220, 220, 228, 255)", "vita_android_play_palette ? ui::u32(ui::text) : IM_COL32(220, 220, 228, 255)"),
+        ("IM_COL32(255, 255, 255, 50)", "vita_android_play_palette ? ui::u32(ui::border) : IM_COL32(255, 255, 255, 50)"),
+    ))
+    path.write_text(source, encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
@@ -239,6 +359,7 @@ def main():
         apply_compact_quick_menu(overlay)
         apply_quick_style(overlay)
         apply_android_menu_labels(overlay)
+        apply_play_palette(overlay)
         from android import touch_input
         touch_input.apply(root / "runtime")
     android = root / "runtime/platform/android"
