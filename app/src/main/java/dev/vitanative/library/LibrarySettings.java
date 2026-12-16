@@ -44,6 +44,7 @@ final class LibrarySettings {
     private static final int MUTED = BrandColors.SUBTLE;
     private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
 
+    private final AchievementSoundSettings achievementSound;
     private final LibraryActivity activity;
     private final LibraryFiles files;
     private final SharedPreferences build;
@@ -62,6 +63,7 @@ final class LibrarySettings {
     LibrarySettings(LibraryActivity activity, Bundle saved, Runnable redraw, Runnable libraryChanged, Consumer<String> status,
                     java.util.function.Supplier<List<Game>> games) {
         this.activity = activity;
+        achievementSound = new AchievementSoundSettings(activity, saved);
         this.redraw = redraw;
         this.libraryChanged = libraryChanged;
         this.status = status;
@@ -79,7 +81,10 @@ final class LibrarySettings {
         }
     }
 
+    void stopSoundPreview() { achievementSound.stop(); }
+
     void save(Bundle state) {
+        achievementSound.save(state);
         state.putInt("library_tab", tab);
         if (picking != null) state.putString("library_picking", picking.name());
         state.putBoolean("library_primary", primary);
@@ -323,6 +328,8 @@ final class LibrarySettings {
         LinearLayout panel = group(parent);
         row(panel, "★", "Achievements", "Browse locked and unlocked trophies by game.", "›",
                 this::chooseAchievementGame);
+        row(panel, "♪", "Achievement sound", "Choose, preview or mute the unlock cue for this profile.", "›",
+                achievementSound::show);
         if (!LibraryPlaytime.hasAccess(activity)) {
             row(panel, "◷", "Include standalone games", "Allow Android usage access to count standalone game sessions.", "›",
                     () -> openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS));
@@ -717,6 +724,7 @@ final class LibrarySettings {
 
     // Persist the provider's actual grant flags. Scanning needs read access, and moving a file also needs write access.
     boolean result(int request, int result, Intent intent) {
+        if (achievementSound.result(request, result, intent)) return true;
         if (request < ROOT || request > MOVE) return false;
         if (result != Activity.RESULT_OK || intent == null || intent.getData() == null) return true;
         Uri uri = intent.getData();

@@ -288,6 +288,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
             var saves = new dev.vitanative.library.HostedSaves(getFilesDir(), hostedTitle());
             saveSession = saves.openSession();
             dev.vitanative.library.TrophyProgress.mount(this, hostedTitle(), getIntent().getStringExtra("vita_profile"));
+            dev.vitanative.library.AchievementChime.configureNative(this, getIntent().getStringExtra("vita_profile"));
             if (getIntent().getBooleanExtra("vita_backup", false)) {{
                 try {{ saves.requestAutomaticBackup(); }}
                 catch (java.io.IOException unavailable) {{ Log.w(TAG, "Could not queue backup", unavailable); }}

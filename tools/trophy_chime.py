@@ -43,6 +43,40 @@ static pthread_mutex_t vita_chime_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t vita_chime_phase, vita_chime_finish;
 static unsigned vita_chime_epoch;
 
+static unsigned vita_chime_frames = VITA_CHIME_FRAMES;
+static int vita_chime_custom;
+enum { VITA_CHIME_CUSTOM_LIMIT = VITA_CHIME_RATE, VITA_CHIME_CUSTOM_PEAK = 5500 };
+static int16_t vita_chime_pcm[VITA_CHIME_CUSTOM_LIMIT];
+
+/* Run once on the launcher thread before the guest starts; never touch files in audio_output. */
+static void vita_chime_load_config(void) {
+	vita_chime_frames = VITA_CHIME_FRAMES;
+	vita_chime_custom = 0;
+	const char *path = getenv("VITANATIVE_TROPHY_CONFIG");
+	if (!path || !*path) return;
+	FILE *input = fopen(path, "rb");
+	if (!input) return;
+	uint8_t header[8];
+	int ok = fread(header, 1, sizeof header, input) == sizeof header
+		&& !memcmp(header, "VTC1", 4);
+	const unsigned count = ok ? ((unsigned)header[4] | ((unsigned)header[5] << 8)
+		| ((unsigned)header[6] << 16) | ((unsigned)header[7] << 24)) : 0;
+	if (count > VITA_CHIME_CUSTOM_LIMIT) ok = 0;
+	for (unsigned i = 0; ok && i < count; ++i) {
+		int lo = fgetc(input), hi = fgetc(input);
+		if (lo < 0 || hi < 0) { ok = 0; break; }
+		int sample = lo | (hi << 8);
+		if (sample >= 32768) sample -= 65536;
+		if (sample < -VITA_CHIME_CUSTOM_PEAK || sample > VITA_CHIME_CUSTOM_PEAK) { ok = 0; break; }
+		vita_chime_pcm[i] = (int16_t)sample;
+	}
+	if (ok && fgetc(input) == EOF && !ferror(input)) {
+		vita_chime_custom = 1;
+		vita_chime_frames = count;
+	}
+	fclose(input);
+}
+
 static void vita_chime_log(const char *reason, int port) {
 	const char *qa = getenv("VITANATIVE_TROPHY_AUDIO_QA");
 	if (qa && !strcmp(qa, "1")) SDL_Log("VitaTrophyAudio %s port=%d", reason, port);
@@ -59,7 +93,7 @@ __attribute__((visibility("hidden"))) void vita_trophy_chime_request(void) {
 		vita_chime_log("suppressed-no-game-audio", 0);
 		return;
 	}
-	if (__atomic_load_n(&vita_chime_background, __ATOMIC_RELAXED) || overlay_game_paused()
+	if (!vita_chime_frames || __atomic_load_n(&vita_chime_background, __ATOMIC_RELAXED) || overlay_game_paused()
 		|| !(vita_game_audio_volume() > 0.0f)
 		|| !(override ? strcmp(override, "0") != 0 : settings_int("trophy_sound", 1))) {
 		vita_chime_log("suppressed-by-audio-or-session-setting", 0);
@@ -106,7 +140,7 @@ static bool vita_trophy_chime_mix(int dev, SDL_AudioStream *s, const void *buf,
 		owner = dev;
 		__atomic_store_n(&vita_chime_owner, dev, __ATOMIC_RELAXED);
 		vita_chime_phase = 0;
-		vita_chime_finish = SDL_GetTicks() + 750;
+		vita_chime_finish = SDL_GetTicks() + 500 + vita_chime_frames / (VITA_CHIME_RATE / 1000);
 		vita_chime_log("mix-started", dev);
 	}
 	if (owner != dev) {
@@ -118,14 +152,15 @@ static bool vita_trophy_chime_mix(int dev, SDL_AudioStream *s, const void *buf,
 	const uint8_t *src = buf;
 	const unsigned stride = channels * 2;
 	bool injected = false;
-	while (bytes && (vita_chime_phase >> 32) < VITA_CHIME_FRAMES) {
+	while (bytes && (vita_chime_phase >> 32) < vita_chime_frames) {
 		if (__atomic_load_n(&vita_chime_cancel, __ATOMIC_RELAXED) != epoch) break;
 		int16_t mixed[512 * 2];
 		unsigned frames = bytes / stride;
 		if (frames > 512) frames = 512;
 		unsigned n = 0;
-		while (n < frames && (vita_chime_phase >> 32) < VITA_CHIME_FRAMES) {
-			const int cue = vita_trophy_chime_sample((unsigned)(vita_chime_phase >> 32));
+		while (n < frames && (vita_chime_phase >> 32) < vita_chime_frames) {
+			const unsigned frame = (unsigned)(vita_chime_phase >> 32);
+			const int cue = vita_chime_custom ? vita_chime_pcm[frame] : vita_trophy_chime_sample(frame);
 			vita_chime_phase += step;
 			for (unsigned c = 0; c < channels; ++c) {
 				int16_t sample;
@@ -148,7 +183,7 @@ static bool vita_trophy_chime_mix(int dev, SDL_AudioStream *s, const void *buf,
 		src += count;
 		bytes -= count;
 	}
-	if ((vita_chime_phase >> 32) >= VITA_CHIME_FRAMES) {
+	if ((vita_chime_phase >> 32) >= vita_chime_frames) {
 		vita_chime_log("mix-complete", dev);
 		__atomic_store_n(&vita_chime_owner, 0, __ATOMIC_RELAXED);
 	}
@@ -185,6 +220,11 @@ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {''')
 	if (!vita_trophy_chime_mix(dev, s, buf, bytes, afreq[dev - 1], achan[dev - 1], vol))
 #endif
 		SDL_PutAudioStreamData(s, buf, (int)bytes);''')
+        rendered = replace(rendered, 'Game g = {fn, arg};',
+                            '''#ifdef __ANDROID__
+	vita_chime_load_config();
+#endif
+	Game g = {fn, arg};''')
         rendered = replace(rendered, 'while (SDL_PollEvent(&e)) {',
                             '''while (SDL_PollEvent(&e)) {
 #ifdef __ANDROID__

@@ -68,6 +68,11 @@ final class UserProfiles {
         index.edit().putString("active", DEFAULT)
                 .remove(NAME + profile.id()).remove(VITA3K + profile.id()).apply();
         context.deleteSharedPreferences(settingsFile(profile.id()));
+        try {
+            AchievementChime.write(context, profile.id(), null);
+        } catch (java.io.IOException | SecurityException ignored) {
+            // An inaccessible sound file is no longer selected by any profile.
+        }
     }
 
     SharedPreferences settings() {

@@ -333,6 +333,7 @@ public final class LibraryActivity extends Activity {
     @Override protected void onPause() {
         getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
         appUpdates.onPause();
+        if (librarySettings != null) librarySettings.stopSoundPreview();
         super.onPause();
     }
 
