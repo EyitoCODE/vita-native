@@ -349,18 +349,83 @@ final class LibrarySettings {
             return;
         }
         var profile = new UserProfiles(activity).active();
-        String[] labels = catalog.stream().map(game -> game.name() + " · " + game.titleId()).toArray(String[]::new);
-        new AlertDialog.Builder(activity).setTitle("Achievements · " + profile.name())
-                .setItems(labels, (dialog, index) -> {
-                    Game game = catalog.get(index);
-                    run("Reading local trophies.", () -> TrophyProgress.achievements(activity, game.titleId(), profile.id()),
-                            trophies -> {
-                                report("");
-                                showAchievements(game, trophies);
-                            });
-                }).setNegativeButton("Close", null).show();
+        var list = new android.widget.ListView(activity);
+        list.setBackgroundColor(PANEL);
+        var dialog = new AlertDialog.Builder(activity).setTitle("Achievements · " + profile.name())
+                .setView(list).setNegativeButton("Close", null).create();
+        var summaries = new android.util.LruCache<String, String>(64);
+        list.setAdapter(new android.widget.BaseAdapter() {
+            @Override public int getCount() { return catalog.size(); }
+            @Override public Game getItem(int position) { return catalog.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View reuse, android.view.ViewGroup parent) {
+                Game game = getItem(position);
+                TrophyRow row = reuse instanceof TrophyRow existing ? existing : new TrophyRow();
+                String title = game.titleId();
+                String label = game.name() + " · " + title;
+                row.setTag(title);
+                row.badge.setText("★");
+                String summary = summaries.get(title);
+                row.label.setText(label + "\n" + (summary == null ? "Reading local progress…" : summary));
+                var cover = activity.trophyCover(game);
+                row.showIcon(null);
+                if (cover != null) {
+                    row.icon.setImageDrawable(cover);
+                    row.icon.setVisibility(View.VISIBLE);
+                    row.badge.setVisibility(View.GONE);
+                }
+                if (summary == null) row.post(() -> {
+                    // ListView can bind a row solely to measure it. Do not scan an unshown title.
+                    if (!dialog.isShowing() || !row.isShown() || !row.isAttachedToWindow()
+                            || !title.equals(row.getTag())) return;
+                    TROPHY_ICONS.execute(() -> {
+                        String result = summaries.get(title);
+                        if (result == null) {
+                            try {
+                                result = trophySummary(TrophyProgress.achievements(activity, title, profile.id()));
+                            } catch (java.io.IOException | SecurityException unavailable) {
+                                result = "Local trophy data unavailable";
+                            }
+                            summaries.put(title, result);
+                        }
+                        String summaryText = result;
+                        row.post(() -> {
+                            if (dialog.isShowing() && title.equals(row.getTag()))
+                                row.label.setText(label + "\n" + summaryText);
+                        });
+                    });
+                });
+                return row;
+            }
+        });
+        list.setOnItemClickListener((parent, row, index, id) -> {
+            dialog.dismiss();
+            Game game = catalog.get(index);
+            run("Reading local trophies.", () -> TrophyProgress.achievements(activity, game.titleId(), profile.id()),
+                    trophies -> { report(""); showAchievements(game, trophies); });
+        });
+        dialog.show();
     }
 
+    private static String trophySummary(TrophyCatalog.View view) {
+        int total = view.trophies().size();
+        if (total == 0) return view.partial() ? "Local trophy data unavailable" : "No local trophies found";
+        long earned = view.trophies().stream().filter(t -> t.state() == TrophyCatalog.State.UNLOCKED).count();
+        String progress = view.partial() ? earned + " unlocked · Partial data"
+                : (100 * earned / total) + "% · " + earned + " of " + total + " unlocked";
+        return progress + "\n" + trophyGrades(view);
+    }
+
+    private static String trophyGrades(TrophyCatalog.View view) {
+        StringBuilder grades = new StringBuilder();
+        for (String grade : TROPHY_GRADES) {
+            long count = view.trophies().stream().filter(t -> t.state() == TrophyCatalog.State.UNLOCKED
+                    && grade.equals(t.grade())).count();
+            if (grades.length() != 0) grades.append("  ·  ");
+            grades.append(grade).append(' ').append(count);
+        }
+        return grades.toString();
+    }
     private static final String[] TROPHY_GRADES = {"Platinum", "Gold", "Silver", "Bronze"};
 
     private static final java.util.concurrent.Executor TROPHY_ICONS =
@@ -440,14 +505,7 @@ final class LibrarySettings {
                 bar.setContentDescription("Trophy progress: " + percent + " percent");
                 header.addView(bar);
             }
-            StringBuilder grades = new StringBuilder();
-            for (String grade : TROPHY_GRADES) {
-                long count = view.trophies().stream().filter(t -> t.state() == TrophyCatalog.State.UNLOCKED
-                        && grade.equals(t.grade())).count();
-                if (grades.length() != 0) grades.append("  ·  ");
-                grades.append(grade).append(' ').append(count);
-            }
-            header.addView(text(grades.toString(), 14, FG, false));
+            header.addView(text(trophyGrades(view), 14, FG, false));
         }
         var list = new android.widget.ListView(activity);
         var dialog = new AlertDialog.Builder(activity).setTitle(game.name() + " · Trophies")
