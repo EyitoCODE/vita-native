@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Community report metadata
+
+On Android, open Community compatibility with a legacy cache and while offline. Old rows should still open their issues and show an unavailable issue date. A failed refresh must leave counts and the last successful fetch intact. After an explicit successful refresh, confirm a search miss still shows the saved total and issue dates are labeled separately from the fetch date. See the [community report follow-up](docs/reviews/2026-12-17-community-report-dates-followup.md).
+
 ## Build screen accessibility
 
 On the final QA build, use TalkBack through game-file copy and native compilation. Confirm each new step is announced without repeated announcements of changing bytes, worker counts or elapsed time. Details should remain reachable by swiping. Check Pause, Resume, Cancel, completion and an actionable failure, and confirm controller focus stays put. See the [build accessibility follow-up](docs/reviews/2026-12-17-build-accessibility-followup.md).

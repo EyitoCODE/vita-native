@@ -30,6 +30,7 @@ final class CommunityReports {
     private final EditText search;
     private JSONArray entries;
     private long updated;
+    private String refreshMessage = "";
 
     CommunityReports(Activity activity, String title) {
         this.activity = activity;
@@ -69,7 +70,8 @@ final class CommunityReports {
         var refresh = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         refresh.setOnClickListener(v -> {
             refresh.setEnabled(false);
-            status.setText("Reading public compatibility reports…");
+            refreshMessage = "Reading public compatibility reports.";
+            filter();
             new Thread(() -> {
                 try {
                     var reports = download();
@@ -79,13 +81,15 @@ final class CommunityReports {
                         if (!dialog.isShowing()) return;
                         entries = reports;
                         updated = time;
+                        refreshMessage = "";
                         filter();
                         refresh.setEnabled(true);
                     });
                 } catch (Exception error) {
                     activity.runOnUiThread(() -> {
                         if (!dialog.isShowing()) return;
-                        status.setText("Refresh failed. Saved reports are still available. Try again later.");
+                        refreshMessage = "Refresh failed. Try again later.";
+                        filter();
                         refresh.setEnabled(true);
                     });
                 }
@@ -127,18 +131,29 @@ final class CommunityReports {
         String query = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
         labels.clear();
         ids.clear();
+        int saved = 0;
         for (int i = 0; i < entries.length(); i++) {
             JSONObject entry = entries.optJSONObject(i);
             if (entry == null) continue;
             String text = entry.optString("label");
+            int number = entry.optInt("number");
+            if (number <= 0 || text.isBlank()) continue;
+            saved++;
             if (!text.toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
-            labels.add(text);
-            ids.add(entry.optInt("number"));
+            String date = CommunityReportDates.issueOpened(entry.optString("created_at"));
+            labels.add(text + "\n" + (date.isEmpty() ? "Issue opened: date unavailable" : "Issue opened (UTC): " + date));
+            ids.add(number);
         }
         adapter.notifyDataSetChanged();
-        status.setText(updated == 0 ? "Refresh to download public reports. Searches stay on this device."
-                : labels.size() + " community reports · " + java.text.DateFormat.getDateInstance().format(new java.util.Date(updated))
-                + "\nUnverified. Tap a report for details. Clear the search to see all.");
+        String caption = CommunityReportDates.counts(labels.size(), saved);
+        if (updated > 0) {
+            caption += "\nLast fetched: " + java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(new java.util.Date(updated));
+        } else {
+            caption += "\nNo recorded fetch date. Refresh to download public reports.";
+        }
+        caption += "\nUnverified reports. Issue dates are not playtest dates. Searches stay on this device.";
+        status.setText(refreshMessage.isEmpty() ? caption : refreshMessage + "\n" + caption);
     }
 
     private static JSONArray download() throws Exception {
@@ -162,7 +177,10 @@ final class CommunityReports {
                         if (line.matches("^(Version|App version|Device|Android|Result|Region|Failure phase):.*"))
                             label.append('\n').append(line.substring(0, Math.min(100, line.length())).trim());
                     }
-                    result.put(new JSONObject().put("label", label.toString()).put("number", issue.getInt("number")));
+                    String opened = issue.optString("created_at", "");
+                    var report = new JSONObject().put("label", label.toString()).put("number", issue.getInt("number"));
+                    if (!CommunityReportDates.issueOpened(opened).isEmpty()) report.put("created_at", opened);
+                    result.put(report);
                 }
                 if (issues.length() < 50) break;
             } finally { conn.disconnect(); }

@@ -43,7 +43,16 @@ public final class CompatibilityReportTextTest {
                 "missing hashes do not imply a tested runtime or driver");
         check(CompatibilityReportText.withTechnical(normal, null, true).equals(normal),
                 "missing context still permits a basic report");
-        System.out.println("Compatibility report preview tests passed.");
+        check(CommunityReportDates.issueOpened("2026-12-17T00:01:00Z").equals("2026-12-17"),
+                "issue date remains UTC regardless of viewer timezone");
+        check(CommunityReportDates.issueOpened("2026-12-17T20:01:00-05:00").equals("2026-12-18"),
+                "valid offset is normalized to the UTC calendar day");
+        for (String invalid : new String[]{"", "not a date", "2026-12-17", "2026-12-30T00:00:00Z\nResult: Playable"})
+            check(CommunityReportDates.issueOpened(invalid).isEmpty(), "unknown date remains unavailable");
+        check(CommunityReportDates.counts(0, 5).equals("0 shown out of 5 saved reports")
+                && CommunityReportDates.counts(1, 1).equals("1 shown out of 1 saved report"),
+                "a search miss is different from an empty cache");
+        System.out.println("Compatibility report preview and community metadata tests passed.");
     }
 
     private static void check(boolean result, String label) {
