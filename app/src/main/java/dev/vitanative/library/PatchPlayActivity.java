@@ -64,13 +64,16 @@ public final class PatchPlayActivity extends Activity {
             PatchBuildIdentity.selected(this, profile, title, selection);
             checkpoint();
             var prepared = new Prepared(route, config, title);
-            MAIN.post(() -> dispatch(prepared));
-            route = null;
+            // The worker owns the route until the main looper accepts the handoff.
+            if (MAIN.post(() -> dispatch(prepared))) route = null;
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
+            MAIN.post(() -> {
+                if (!stopped && !isFinishing()) refuse("Verification was interrupted. Choose Play patched again.");
+            });
         } catch (IOException | RuntimeException invalid) {
             MAIN.post(() -> {
-                if (!stopped) refuse(invalid instanceof IOException ? invalid.getMessage() : "Patched play could not be prepared.");
+                if (!stopped && !isFinishing()) refuse(invalid instanceof IOException ? invalid.getMessage() : "Patched play could not be prepared.");
             });
         } finally {
             close(route);
@@ -78,14 +81,17 @@ public final class PatchPlayActivity extends Activity {
     }
 
     private void dispatch(Prepared prepared) {
-        if (stopped || isFinishing() || TICKETS.busy()) {
+        if (stopped || isFinishing()) {
             close(prepared);
-            if (!stopped) refuse("Another patch session is already running.");
             return;
         }
         String oneUse = TICKETS.offer(prepared);
         if (oneUse == null) { close(prepared); refuse("Another patch session is already running."); return; }
-        MAIN.postDelayed(() -> close(TICKETS.discard(oneUse)), 15000);
+        if (!MAIN.postDelayed(() -> close(TICKETS.discard(oneUse)), 15000)) {
+            close(TICKETS.discard(oneUse));
+            refuse("The isolated patch game process could not be started.");
+            return;
+        }
         try {
             startActivity(new Intent().setClassName(this, GAME).putExtra(TICKET, oneUse));
             finish();
@@ -101,9 +107,25 @@ public final class PatchPlayActivity extends Activity {
     }
 
     @Override protected void onStop() {
-        stopped = true;
-        if (worker != null) worker.interrupt();
+        cancelVerification();
         super.onStop();
+        // A stopped verifier cannot resume. Return to the library so an explicit
+        // Play patched retry creates a fresh activity and verifies a fresh ticket.
+        if (!isFinishing()) finish();
+    }
+
+    @Override protected void onDestroy() {
+        cancelVerification();
+        super.onDestroy();
+    }
+
+    private void cancelVerification() {
+        stopped = true;
+        Thread pending = worker;
+        worker = null;
+        if (pending != null) pending.interrupt();
+        // Any queued Prepared still goes through dispatch, which closes it when
+        // stopped. Do not revoke a ticket offered by a successful game dispatch.
     }
 
     private static void close(AutoCloseable value) {
