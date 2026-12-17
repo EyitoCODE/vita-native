@@ -870,9 +870,10 @@ public final class LibraryActivity extends Activity {
 
     private void showLibraryNavigation(View anchor) {
         var menu = new android.widget.PopupMenu(this, anchor);
-        menu.getMenu().add(0, R.string.library, 0, R.string.library);
-        menu.getMenu().add(0, R.string.builds, 1, R.string.builds);
-        menu.getMenu().add(0, R.string.storage, 2, R.string.storage);
+        menu.setForceShowIcon(true);
+        menu.getMenu().add(0, R.string.library, 0, R.string.library).setIcon(R.drawable.vn_library);
+        menu.getMenu().add(0, R.string.builds, 1, R.string.builds).setIcon(R.drawable.vn_build);
+        menu.getMenu().add(0, R.string.storage, 2, R.string.storage).setIcon(R.drawable.vn_storage);
         menu.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
             Tab tab;
