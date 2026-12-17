@@ -19,7 +19,7 @@ public final class PatchPlayActivity extends Activity {
     private Thread worker;
     private volatile boolean stopped;
 
-    public record Prepared(PatchLaunchRoute route, PatchLaunchSpec config, String title, String profile, String selection) implements AutoCloseable {
+    public record Prepared(PatchLaunchRoute route, PatchLaunchSpec config, String title, String profile, String selection, Bundle overlay) implements AutoCloseable {
         public java.util.List<String> arguments() { return config.arguments(); }
         public java.util.Map<String, String> environment() { return config.environment(); }
         @Override public void close() throws IOException { route.close(); }
@@ -63,7 +63,9 @@ public final class PatchPlayActivity extends Activity {
             var config = route.prepare(this::checkpoint);
             PatchBuildIdentity.selected(this, profile, title, selection);
             checkpoint();
-            var prepared = new Prepared(route, config, title, profile, selection);
+            Bundle overlay = QuickSettingsProvider.patchedOverlay(this, title, profile);
+            checkpoint();
+            var prepared = new Prepared(route, config, title, profile, selection, overlay);
             // The worker owns the route until the main looper accepts the handoff.
             if (MAIN.post(() -> dispatch(prepared))) route = null;
         } catch (InterruptedException cancelled) {
@@ -93,12 +95,22 @@ public final class PatchPlayActivity extends Activity {
             return;
         }
         try {
-            startActivity(new Intent().setClassName(this, GAME).putExtra(TICKET, oneUse));
+            var launch = new Intent().setClassName(this, GAME).putExtra(TICKET, oneUse);
+            var graphics = new Bundle();
+            graphics.putInt("fps_overlay", setting(prepared.overlay(), "fps_overlay", 1));
+            launch.putExtra("dev.vitanative.graphics.v1", graphics);
+            for (String key : new String[]{"hud_position", "hud_size", "hud_opacity"})
+                launch.putExtra("vita_" + key, setting(prepared.overlay(), key, key.equals("hud_position") ? 1 : 2));
+            startActivity(launch);
             finish();
         } catch (RuntimeException unavailable) {
             close(TICKETS.discard(oneUse));
             refuse(getString(R.string.patch_play_start_failed));
         }
+    }
+
+    private static int setting(Bundle values, String key, int fallback) {
+        return Integer.parseInt(values.getString(key, Integer.toString(fallback)));
     }
 
     private void refuse(String text) {

@@ -16,6 +16,19 @@ public final class QuickSettingsProvider extends ContentProvider {
         return Uri.parse("content://" + context.getPackageName() + ".quick-settings");
     }
 
+    /** Safe display-only options for the isolated patched-launch path. */
+    static Bundle patchedOverlay(Context context, String title, String profile) {
+        try {
+            var request = new Bundle();
+            request.putString("profile", profile);
+            Bundle result = context.getContentResolver().call(uri(context), "read", title, request);
+            if (result != null) return result;
+        } catch (RuntimeException unavailable) {
+            // A settings failure must not obstruct a verified, otherwise playable patched build.
+        }
+        return new Bundle();
+    }
+
     @Override public boolean onCreate() { return true; }
 
     @Override public Bundle call(String method, String title, Bundle args) {

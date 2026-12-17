@@ -27,6 +27,7 @@ public final class GameQuickSettings {
     private final String title;
     private final Runnable restart, closed;
     private final String profile;
+    private final boolean isolatedPatch;
     private final Map<String, String> saved = new HashMap<>(), draft = new HashMap<>();
     private Set<String> rates = Set.of(GameFrameRates.OWN);
     private List<GamePatches.Patch> patches = List.of();
@@ -47,6 +48,7 @@ public final class GameQuickSettings {
         this.restart = restart;
         this.closed = closed;
         this.profile = owner.getIntent().getStringExtra("vita_profile");
+        isolatedPatch = owner.getIntent().hasExtra(PatchPlayActivity.TICKET);
     }
 
     public static void show(Activity owner, GameHud hud, String title, Runnable restart, Runnable closed) {
@@ -262,8 +264,11 @@ public final class GameQuickSettings {
         }
         description.setText("Changes are saved for this game in the active profile.");
         contents.removeAllViews();
+        if (isolatedPatch && !"Help".equals(tab))
+            note("This patched session keeps its verified launch settings. On-screen stats can still be changed under Display.");
         for (var option : QuickSettingValues.OPTIONS) {
             if (!option.tab().equals(tab)) continue;
+            if (isolatedPatch && !option.key().equals("fps_overlay") && !option.key().startsWith("hud_")) continue;
             if (option.key().equals("fg_multiplier") && "1".equals(draft.get("lsfg"))) continue;
             if (option.key().startsWith("hud_") && ("1".equals(draft.get("fps_overlay")) || hud == null)) continue;
             if (option.key().equals("fps_overlay") && hud == null) continue;
@@ -282,7 +287,8 @@ public final class GameQuickSettings {
                 note("Game patches and cheats can be managed from the game's Patches screen in the library.");
                 if (!patches.isEmpty()) note("Installed FPS variants: "
                         + patches.stream().map(p -> p.fps() + " FPS").distinct().sorted().collect(java.util.stream.Collectors.joining(", "))
-                        + ". Compatible variants may be selected in Performance. This menu doesn't change active patch sets.");
+                        + (isolatedPatch ? "." : ". Compatible variants may be selected in Performance.")
+                        + " This menu doesn't change active patch sets.");
             }
             case "Performance" -> note("The FPS limit changes game timing. Frame generation adds displayed frames without speeding up the game.");
             case "Controls" -> {
