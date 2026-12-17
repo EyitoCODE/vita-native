@@ -58,7 +58,7 @@ final class FreeSpaceFiles {
     static void markWorkspace(Path work, Boot boot) throws IOException {
         if (!boot.valid() || !Files.isDirectory(work, NOFOLLOW)
                 || !(STOCK.matcher(name(work)).matches() || PATCH.matcher(name(work)).matches())) return;
-        Files.writeString(work.resolve(BOOT_FILE), boot.count() + ":" + boot.elapsed() + ":" + boot.id(), StandardCharsets.US_ASCII,
+        Files.write(work.resolve(BOOT_FILE), (boot.count() + ":" + boot.elapsed() + ":" + boot.id()).getBytes(StandardCharsets.US_ASCII),
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
     }
 

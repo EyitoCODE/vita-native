@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Base64;
 
 /** Only called at the user's request in the report preview. Does not open a driver ZIP or any log. */
@@ -34,7 +35,7 @@ final class CompatibilityContext {
         String nativeDir = context.getApplicationInfo().nativeLibraryDir;
         if (nativeDir != null) {
             try {
-                runtimeSha = PatchArtifacts.fileHash(Path.of(nativeDir, "libmain.so"), 64L * 1024 * 1024, () -> {});
+                runtimeSha = PatchArtifacts.fileHash(Paths.get(nativeDir, "libmain.so"), 64L * 1024 * 1024, () -> {});
             } catch (IOException | RuntimeException unavailable) { /* The runtime may not exist on this variant. */ }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         }

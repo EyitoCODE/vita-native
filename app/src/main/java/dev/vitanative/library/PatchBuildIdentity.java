@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 
 /** Production build and launch must compute precisely the same complete identity under the title lock. */
 record PatchBuildIdentity(Path app, Path eboot, PatchPlans.Plan plan, FirmwareArchive firmware,
@@ -53,7 +54,7 @@ record PatchBuildIdentity(Path app, Path eboot, PatchPlans.Plan plan, FirmwareAr
         if (application.splitSourceDirs != null && application.splitSourceDirs.length != 0)
             throw new IOException("Split app installs do not support this separate build yet.");
         String tree = PatchArtifacts.inputTree(app, check);
-        String recipe = PatchArtifacts.fileHash(Path.of(application.sourceDir), 1024L * 1024 * 1024, check);
+        String recipe = PatchArtifacts.fileHash(Paths.get(application.sourceDir), 1024L * 1024 * 1024, check);
         String key = PatchArtifacts.key(selection, plan, profile, tree, firmware.patchBuildIdentity(), recipe);
         return new PatchBuildIdentity(app, eboot, plan, firmware, new PatchLaunchRoute.Fingerprint(key, tree));
     }

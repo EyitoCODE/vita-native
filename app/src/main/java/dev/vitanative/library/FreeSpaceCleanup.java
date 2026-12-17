@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 
@@ -28,7 +29,7 @@ final class FreeSpaceCleanup {
             // No trustworthy boot number means no compiler workspace can be removed.
         }
         String id = "-";
-        try (var input = Files.newInputStream(Path.of("/proc/sys/kernel/random/boot_id"))) {
+        try (var input = Files.newInputStream(Paths.get("/proc/sys/kernel/random/boot_id"))) {
             String value = new String(StreamReads.read(input, 64), StandardCharsets.US_ASCII).trim();
             if (value.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")) id = value;
         } catch (IOException | SecurityException unavailable) {
