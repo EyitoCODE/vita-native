@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main, 'develop/v0.15.0']
   push:
-    branches: ['develop/v0.15.0']
+    branches: ['develop/v0.15.0', 'develop/v0.15.0-pr-integration']
 permissions:
   contents: read
 concurrency:
