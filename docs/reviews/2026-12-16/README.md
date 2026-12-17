@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [folder relink follow-up](../2026-12-17-folder-relink-followup.md) for replacing a specific link with fresh Android access.
 - See the [library folder-status follow-up](../2026-12-17-library-folder-status-followup.md) for unavailable, loading, and genuinely empty states.
 - See the [compatibility context follow-up](../2026-12-17-compatibility-context-followup.md) for optional game, runtime, and saved graphics fields.
 - See the [release APK inventory follow-up](../2026-12-17-apk-inventory-followup.md) for offline content inspection and the evidence required before release.

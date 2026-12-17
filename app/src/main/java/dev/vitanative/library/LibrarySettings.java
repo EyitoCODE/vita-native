@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
 /** Owns the storage picker and library maintenance screens, including the device-wide build schedule. */
 final class LibrarySettings {
     private static final String[] TABS = {"Folders", "Builds", "Space", "Playtime", "Reset"};
-    private static final int ROOT = 30, IMPORT_FILE = 31, IMPORT_FOLDER = 32, MOVE = 33;
+    private static final int ROOT = 30, IMPORT_FILE = 31, IMPORT_FOLDER = 32, MOVE = 33, RELINK = 35;
     private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
     private static final int WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private static final int PANEL = BrandColors.PANEL;
@@ -56,6 +56,7 @@ final class LibrarySettings {
     private LibraryFiles.Kind picking;
     private boolean primary;
     private Uri moving;
+    private LibraryFiles.Folder relinking;
     private TextView feedback;
     private String message = "";
     private boolean busy;
@@ -78,6 +79,11 @@ final class LibrarySettings {
                     .filter(candidate -> candidate.name().equals(kind)).findFirst().orElse(null);
             primary = saved.getBoolean("library_primary");
             moving = saved.getParcelable("library_moving");
+            Uri old = saved.getParcelable("library_relink_original");
+            String oldKind = saved.getString("library_relink_kind");
+            if (old != null) for (LibraryFiles.Kind candidate : LibraryFiles.Kind.values()) {
+                if (candidate.name().equals(oldKind)) relinking = new LibraryFiles.Folder(candidate, old);
+            }
         }
     }
 
@@ -89,6 +95,10 @@ final class LibrarySettings {
         if (picking != null) state.putString("library_picking", picking.name());
         state.putBoolean("library_primary", primary);
         state.putParcelable("library_moving", moving);
+        if (relinking != null) {
+            state.putString("library_relink_kind", relinking.kind().name());
+            state.putParcelable("library_relink_original", relinking.uri());
+        }
     }
 
 
@@ -147,7 +157,7 @@ final class LibrarySettings {
         }
         row(sources, "+", "Link game files", "Link one Vita PKG or extracted game folder.",
                 "›", this::linkGameFiles);
-        row(sources, "▣", "Manage linked folders", "Add or disconnect manually linked locations.",
+        row(sources, "▣", "Manage linked folders", "Add, replace or disconnect manually linked locations.",
                 "›", this::listFolders);
 
         LinearLayout refresh = group(parent);
@@ -191,7 +201,7 @@ final class LibrarySettings {
         options[0] = "Add another folder";
         for (int i = 0; i < folders.size(); i++) {
             LibraryFiles.Folder folder = folders.get(i);
-            options[i + 1] = sourceLabel(folder.kind()) + "\n" + LibraryFiles.path(folder.uri())
+            options[i + 1] = sourceLabel(folder.kind()) + "\n" + visibleFolderPath(folder.uri())
                     + (folder.uri().equals(files.primary(folder.kind())) ? " · Default" : "");
         }
         new AlertDialog.Builder(activity).setTitle("Manage linked folders").setItems(options, (dialog, index) -> {
@@ -200,16 +210,69 @@ final class LibrarySettings {
                 return;
             }
             LibraryFiles.Folder folder = folders.get(index - 1);
-            new AlertDialog.Builder(activity).setTitle("Disconnect folder?")
-                    .setMessage(LibraryFiles.path(folder.uri()) + "\nOnly the library link will be removed. No files will be deleted.")
-                    .setNegativeButton("Cancel", (confirm, button) -> listFolders())
-                    .setPositiveButton("Disconnect", (confirm, button) -> {
-                        files.removeFolder(folder);
-                        libraryChanged.run();
-                        report("Folder disconnected. No files were deleted.");
-                        redraw.run();
-                    }).show();
+            new AlertDialog.Builder(activity).setTitle(R.string.folder_relink_manage_title)
+                    .setMessage(visibleFolderPath(folder.uri()))
+                    .setNeutralButton("Disconnect", (confirm, button) -> disconnectFolder(folder))
+                    .setNegativeButton(R.string.cancel, (confirm, button) -> listFolders())
+                    .setPositiveButton(R.string.folder_relink_pick, (confirm, button) -> pickRelink(folder)).show();
         }).setNegativeButton("Done", null).show();
+    }
+
+    private String visibleFolderPath(Uri uri) {
+        try { return LibraryFiles.path(uri); }
+        catch (RuntimeException unavailable) { return activity.getString(R.string.folder_relink_unreadable); }
+    }
+
+    private void disconnectFolder(LibraryFiles.Folder folder) {
+        new AlertDialog.Builder(activity).setTitle("Disconnect folder?")
+                .setMessage(visibleFolderPath(folder.uri()) + "\nOnly the library link will be removed. No files will be deleted.")
+                .setNegativeButton(R.string.cancel, (confirm, button) -> listFolders())
+                .setPositiveButton("Disconnect", (confirm, button) -> {
+                    files.removeFolder(folder);
+                    libraryChanged.run();
+                    report("Folder disconnected. No files were deleted.");
+                    redraw.run();
+                }).show();
+    }
+
+    private void pickRelink(LibraryFiles.Folder folder) {
+        if (busy) return;
+        relinking = folder;
+        try {
+            activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .addFlags(READ | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), RELINK);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            relinking = null;
+            report("No Android file picker is available.");
+        }
+    }
+
+    private boolean relinkResult(int result, Intent intent) {
+        var old = relinking;
+        relinking = null;
+        if (old == null || result != Activity.RESULT_OK || intent == null || intent.getData() == null) return true;
+        if ((intent.getFlags() & READ) == 0) {
+            report(activity.getString(R.string.folder_relink_grant));
+            return true;
+        }
+        Uri replacement = intent.getData();
+        run(activity.getString(R.string.folder_relink_checking), () -> files.reviewRelink(old, replacement), plan -> {
+            new AlertDialog.Builder(activity).setTitle(R.string.folder_relink_pick)
+                    .setMessage(activity.getString(R.string.folder_relink_review, sourceLabel(old.kind()),
+                            visibleFolderPath(old.uri()), visibleFolderPath(replacement)))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.folder_relink_apply, (dialog, which) ->
+                            run(activity.getString(R.string.folder_relink_checking), () -> {
+                                files.relink(old, replacement, plan);
+                                return plan.before().equals(plan.after());
+                            }, sameFolder -> {
+                                libraryChanged.run();
+                                message = activity.getString(sameFolder
+                                        ? R.string.folder_relink_access_renewed : R.string.folder_relink_done);
+                                redraw.run();
+                            })).show();
+        });
+        return true;
     }
 
     boolean showingBuilds() { return tab == 1; }
@@ -908,6 +971,7 @@ final class LibrarySettings {
     // Persist the provider's actual grant flags. Scanning needs read access, and moving a file also needs write access.
     boolean result(int request, int result, Intent intent) {
         if (achievementSound.result(request, result, intent)) return true;
+        if (request == RELINK) return relinkResult(result, intent);
         if (request < ROOT || request > MOVE) return false;
         if (result != Activity.RESULT_OK || intent == null || intent.getData() == null) return true;
         Uri uri = intent.getData();

@@ -7,6 +7,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 ### Library, controls, and setup
 
 - The library distinguishes an empty view from folders that are unavailable or still loading, and offers a refresh without removing any links.
+- A manually linked folder can be replaced in place through the Android picker without moving its files or changing the priority of other folders.
 
 - Added a persistent **Add / Build a game** entry, including for an empty library, with checks for game files and build readiness before compiling. Checks can use game ZIPs picked through Android document providers, even when the provider only streams the file.
 - Added an adaptive portrait library grid with D-pad focus navigation, plus the optional per-profile **My games only** catalog filter.

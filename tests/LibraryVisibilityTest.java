@@ -24,7 +24,33 @@ public final class LibraryVisibilityTest {
         hosted(false, true, false, true, true, "retain disconnected older complete build");
         hosted(false, true, false, false, false, "do not trust an unverified disconnected directory");
         emptyStates();
+        folderRelink();
         System.out.println("Library visibility tests passed.");
+    }
+
+    private static void folderRelink() {
+        var stored = new java.util.ArrayList<>(java.util.List.of("default-location", "old-location", "other-location"));
+        var selected = FolderLinkOrder.plan(stored, "old-location", "new-location");
+        if (!selected.after().equals(java.util.List.of("default-location", "new-location", "other-location")))
+            throw new AssertionError("Replacement must preserve order and the current default");
+        if (!stored.equals(selected.before())) throw new AssertionError("Review may not mutate existing links");
+        var changedDefault = FolderLinkOrder.plan(stored, "default-location", "different-default");
+        if (!changedDefault.after().get(0).equals("different-default"))
+            throw new AssertionError("Replacing the first link makes only its replacement the new default");
+        var renewed = FolderLinkOrder.plan(stored, "old-location", "old-location");
+        if (!renewed.before().equals(renewed.after())) throw new AssertionError("Same tree only renews access");
+        expectRelinkRejection(stored, "gone", "fresh");
+        expectRelinkRejection(stored, "old-location", "other-location");
+        stored.add("new-link");
+        if (selected.stillApplies(stored) || selected.before().size() != 3)
+            throw new AssertionError("Changed folder order must invalidate an immutable preview");
+    }
+
+    private static void expectRelinkRejection(java.util.List<String> stored, String old, String next) {
+        try {
+            FolderLinkOrder.plan(stored, old, next);
+            throw new AssertionError("Unexpected folder replacement");
+        } catch (IllegalArgumentException expected) { /* Old link remains unchanged. */ }
     }
 
     private static void emptyStates() {

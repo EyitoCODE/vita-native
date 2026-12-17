@@ -333,4 +333,18 @@
         <item quantity="one">%1$d Speicherort wird noch geladen. Aktualisiere die Bibliothek, um erneut zu prüfen.</item>
         <item quantity="other">%1$d Speicherorte werden noch geladen. Aktualisiere die Bibliothek, um erneut zu prüfen.</item>
     </plurals>
+
+    <string name="folder_relink_manage_title">Diese Ordnerverknüpfung verwalten</string>
+    <string name="folder_relink_pick">Ersatzordner auswählen</string>
+    <string name="folder_relink_choose_tree">Wähle einen Ordner über die Android-Ordnerauswahl.</string>
+    <string name="folder_relink_unreadable">Der ausgewählte Ordner konnte nicht gelesen werden. Keine Verknüpfung wurde geändert.</string>
+    <string name="folder_relink_listing_pending">Der Ordner wird noch geladen oder meldet ein Problem. Versuche es erneut, ohne die aktuelle Verknüpfung zu ändern.</string>
+    <string name="folder_relink_stale">Die verknüpften Ordner wurden während der Vorschau geändert. Öffne die Ordnerverwaltung und versuche es erneut.</string>
+    <string name="folder_relink_save_failed">Der Ersatzordner konnte nicht gespeichert werden. Prüfe die Verknüpfung in den Ordnereinstellungen.</string>
+    <string name="folder_relink_grant">Android hat keinen dauerhaften Lesezugriff gewährt. Deine bisherige Verknüpfung wurde nicht geändert.</string>
+    <string name="folder_relink_checking">Lesezugriff auf den ausgewählten Ordner wird geprüft…</string>
+    <string name="folder_relink_review">%1$s\n\nAktuell: %2$s\nErsatz: %3$s\n\nNur diese Verknüpfung wird geändert. Spieldateien, Spielstände und Builds werden weder verschoben noch entfernt.</string>
+    <string name="folder_relink_apply">Ersatz bestätigen</string>
+    <string name="folder_relink_access_renewed">Ordnerzugriff erneuert.</string>
+    <string name="folder_relink_done">Ordnerverknüpfung ersetzt. Keine Dateien wurden verschoben.</string>
 </resources>

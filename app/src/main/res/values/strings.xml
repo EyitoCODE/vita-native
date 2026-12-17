@@ -333,4 +333,18 @@
         <item quantity="one">%1$d location is still loading. Refresh to check again.</item>
         <item quantity="other">%1$d locations are still loading. Refresh to check again.</item>
     </plurals>
+
+    <string name="folder_relink_manage_title">Manage this folder link</string>
+    <string name="folder_relink_pick">Choose replacement folder</string>
+    <string name="folder_relink_choose_tree">Use Android’s folder picker to choose a folder.</string>
+    <string name="folder_relink_unreadable">The selected folder could not be read. No link was changed.</string>
+    <string name="folder_relink_listing_pending">This folder has not finished loading or reported a problem. Try again without changing the current link.</string>
+    <string name="folder_relink_stale">The linked folders changed while the preview was open. Open Manage linked folders and try again.</string>
+    <string name="folder_relink_save_failed">The replacement folder could not be saved. Check the link in Folder settings.</string>
+    <string name="folder_relink_grant">Android did not give lasting read access. Your existing link was not changed.</string>
+    <string name="folder_relink_checking">Checking read access to the selected folder…</string>
+    <string name="folder_relink_review">%1$s\n\nCurrent: %2$s\nReplacement: %3$s\n\nOnly this link will be changed. No game files, saves, or builds will be moved or removed.</string>
+    <string name="folder_relink_apply">Confirm replacement</string>
+    <string name="folder_relink_access_renewed">Folder access renewed.</string>
+    <string name="folder_relink_done">Folder link replaced. No files were moved.</string>
 </resources>

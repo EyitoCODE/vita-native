@@ -79,11 +79,13 @@ final class LibraryFiles {
     }
 
     private void register(String key, Uri uri, boolean first) {
-        List<String> values = entries(key);
-        values.remove(uri.toString());
-        if (first) values.add(0, uri.toString());
-        else values.add(uri.toString());
-        storage.edit().putString(key, String.join("\n", values)).apply();
+        synchronized (storage) {
+            List<String> values = entries(key);
+            values.remove(uri.toString());
+            if (first) values.add(0, uri.toString());
+            else values.add(uri.toString());
+            storage.edit().putString(key, String.join("\n", values)).apply();
+        }
     }
 
     void addFolder(Kind kind, Uri uri, boolean primary) {
@@ -92,9 +94,70 @@ final class LibraryFiles {
 
     void removeFolder(Folder folder) {
         String key = folder.kind().name();
-        List<String> values = entries(key);
-        values.remove(folder.uri().toString());
-        storage.edit().putString(key, String.join("\n", values)).apply();
+        synchronized (storage) {
+            List<String> values = entries(key);
+            values.remove(folder.uri().toString());
+            storage.edit().putString(key, String.join("\n", values)).apply();
+        }
+    }
+
+    FolderLinkOrder.Plan reviewRelink(Folder original, Uri replacement) throws IOException {
+        if (!ContentResolver.SCHEME_CONTENT.equals(replacement.getScheme()) || !isTreeSelection(replacement))
+            throw new IOException(context.getString(R.string.folder_relink_choose_tree));
+        requireReadableFolder(replacement);
+        synchronized (storage) {
+            try {
+                return FolderLinkOrder.plan(entries(original.kind().name()), original.uri().toString(),
+                        replacement.toString());
+            } catch (IllegalArgumentException invalid) {
+                throw new IOException(invalid.getMessage());
+            }
+        }
+    }
+
+    void relink(Folder original, Uri replacement, FolderLinkOrder.Plan approved) throws IOException {
+        var current = reviewRelink(original, replacement);
+        String key = original.kind().name();
+        synchronized (storage) {
+            if (!current.equals(approved) || !approved.stillApplies(entries(key)))
+                throw new IOException(context.getString(R.string.folder_relink_stale));
+            try { resolver.takePersistableUriPermission(replacement, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+            catch (SecurityException denied) {
+                throw new IOException(context.getString(R.string.folder_relink_grant));
+            }
+            if (!approved.before().equals(approved.after())
+                    && !storage.edit().putString(key, String.join("\n", approved.after())).commit()) {
+                // SharedPreferences applies to memory before flushing. Restore the old order on write failure.
+                storage.edit().putString(key, String.join("\n", approved.before())).commit();
+                throw new IOException(context.getString(R.string.folder_relink_save_failed));
+            }
+            // Never revoke the old tree grant here; it can still be used by an import or another source slot.
+        }
+    }
+
+    private void requireReadableFolder(Uri tree) throws IOException {
+        try {
+            Uri directory = treeDocument(tree);
+            try (Cursor metadata = resolver.query(directory, new String[]{Document.COLUMN_MIME_TYPE},
+                    null, null, null)) {
+                if (metadata == null || !metadata.moveToFirst()
+                        || !Document.MIME_TYPE_DIR.equals(metadata.getString(0)))
+                    throw new IOException(context.getString(R.string.folder_relink_unreadable));
+            }
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(directory,
+                    DocumentsContract.getDocumentId(directory));
+            try (Cursor listing = resolver.query(children, new String[]{Document.COLUMN_DOCUMENT_ID},
+                    null, null, null)) {
+                if (listing == null) throw new IOException(context.getString(R.string.folder_relink_unreadable));
+                var extra = listing.getExtras();
+                if (extra != null && (extra.getBoolean(DocumentsContract.EXTRA_LOADING)
+                        || extra.getString(DocumentsContract.EXTRA_ERROR) != null))
+                    throw new IOException(context.getString(R.string.folder_relink_listing_pending));
+                // A successfully readable empty folder is a valid choice.
+            }
+        } catch (RuntimeException denied) {
+            throw new IOException(context.getString(R.string.folder_relink_unreadable));
+        }
     }
 
     void addImport(Uri uri) { register("imports", uri, false); }

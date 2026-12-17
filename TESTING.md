@@ -77,6 +77,10 @@ Source checks verify that German and default resource keys, format arguments, an
 
 In an isolated profile, compare a genuinely empty linked folder, a provider still returning results, and an unavailable folder or disconnected drive. With **My games only** and no visible cards, only a completed scan should say there are no linked or installed games. Verify the retry and folder-settings shortcuts with controller focus, and confirm that an already discovered or installed title remains usable when other locations are unavailable. Reconnect and refresh without removing or replacing the original folder link. See the [library folder-status follow-up](docs/reviews/2026-12-17-library-folder-status-followup.md).
 
+## Relink one source folder
+
+In the isolated Android QA app, link two disposable game folders. Rename or move the default folder outside Vita Native, then open **Folders → Manage linked folders**, select its original link, and choose a replacement. Test Cancel at the picker and preview, choosing a folder without access, selecting an existing duplicate, renewing the same folder, and confirming its new location. The original link must stay until the replacement is confirmed and readable, and only its slot should change. Verify persistence after restart and confirm that no game, save, or build bytes moved. See the [folder relink follow-up](docs/reviews/2026-12-17-folder-relink-followup.md).
+
 ## Library cover-art rescan model
 
 Run the PC model with JDK 17. It creates and removes synthetic fixtures inside the benchmark build directory, not the game library:
