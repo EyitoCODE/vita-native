@@ -65,9 +65,44 @@ public final class HudFrameSamplesTest {
         assert stats.recentRate(ring, now) == 0 && durations.size() == 382;
     }
 
+    private static void overlayPresentation() {
+        var off = HudPresentation.Mode.OFF;
+        var fps = HudPresentation.Mode.FPS_ONLY;
+        var basic = HudPresentation.Mode.BASIC;
+        var full = HudPresentation.Mode.FULL;
+        assert HudPresentation.fromSetting(0) == off;
+        assert HudPresentation.fromSetting(1) == off;
+        assert HudPresentation.fromSetting(2) == basic;
+        assert HudPresentation.fromSetting(3) == full;
+        assert HudPresentation.fromSetting(4) == fps;
+        assert HudPresentation.fromSetting(99) == off;
+        assert HudPresentation.next(off, true) == fps;
+        assert HudPresentation.next(fps, true) == basic;
+        assert HudPresentation.next(basic, true) == full;
+        assert HudPresentation.next(full, true) == off;
+        assert HudPresentation.next(full, false) == fps;
+        assert HudPresentation.fps(59.8, 0, 59.8).equals("60");
+        assert HudPresentation.fps(29.9, 0, 60).equals("30"); // bypassed
+        assert HudPresentation.fps(29.9, -1, 60).equals("30"); // counters reset
+        assert HudPresentation.fps(29.9, 30, 0).equals("30"); // nothing posted
+        assert HudPresentation.fps(29.9, Double.NaN, 60).equals("30");
+        assert HudPresentation.fps(29.9, 30, 59.9).equals("30 \u2192 60");
+        assert HudPresentation.fps(Double.NaN, 0, 0).equals("-");
+        assert HudPresentation.offset(Float.NaN, 1000, 160, false, 10) == 10;
+        assert HudPresentation.offset(Float.NaN, 1000, 160, true, 10) == 830;
+        assert HudPresentation.offset(0.5f, 1000, 160, true, 10) == 500;
+        assert HudPresentation.offset(0.5f, 1000, 350, true, 10) == 500;
+        assert HudPresentation.offset(0.75f, 1000, 350, true, 10) == 650;
+        assert HudPresentation.offset(0.75f, 800, 350, true, 10) == 450;
+        assert HudPresentation.offset(1f, 150, 350, true, 10) == 0;
+        assert HudPresentation.clamp(-12, 900, 150) == 0;
+        assert HudPresentation.clamp(990, 900, 150) == 750;
+    }
+
     public static void main(String[] args) {
         new HudFrameSamplesTest().thresholdsAndSuspension();
         new HudFrameSamplesTest().overrunAndCounterReset();
-        System.out.println("HUD guest-frame duration, suspension and ring-overrun checks passed.");
+        overlayPresentation();
+        System.out.println("HUD guest-frame duration, suspension, ring overrun and overlay presentation checks passed.");
     }
 }
