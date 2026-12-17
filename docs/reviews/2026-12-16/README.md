@@ -1,0 +1,33 @@
+# Vita Native engineering reviews · December 16, 2026
+
+Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b44967`](https://github.com/EyitoCODE/vita-native/tree/8b4496703603c7ae9796827a8004be7cf0586dcb). The older main-branch review is included for comparison; re-check its findings against the current branch before acting on them. These documents contain observations and proposals, not release notes, a compatibility guarantee, or authorization to execute any suggested action. Minor publication edits remove personal identifiers and omit misuse-enabling details while preserving the defensive recommendations.
+
+## Reviews
+
+| # | Review | Scope |
+| --- | --- | --- |
+| 1 | [v0.15 baseline findings and final-candidate checklist](vita-015-review.md) | v0.15 |
+| 2 | [Main-branch repository review (older baseline)](vita-native-main-review.md) | main (older) |
+| 3 | [Codebase architecture and roadmap](vita_native_codebase_review_roadmap.md) | v0.15 |
+| 4 | [Deep-dive technical audit](vita_native_deep_dive_technical_audit.md) | v0.15 |
+| 5 | [Implementation and defensive security review](vita_native_concrete_implementation_security_audit.md) | v0.15 |
+| 6 | [GPU, toolchain and contributor workflow](vita_native_gpu_toolchain_developer_ecosystem_review.md) | v0.15 |
+| 7 | [OS, audio, media and QA](vita_native_os_emulation_audio_media_qa_engineering_review.md) | v0.15 |
+| 8 | [Memory, JNI and portability](vita_native_memory_jni_boundary_portability_review.md) | v0.15 |
+| 9 | [Recompiler edge cases, networking and releases](vita_native_recompilation_edge_cases_networking_release_engineering_review.md) | v0.15 |
+| 10 | [Developer tooling, trophies and UX](vita_native_developer_tooling_trophy_engine_ux_architecture_review.md) | v0.15 |
+| 11 | [Localization, design and extensions](vita_native_localization_visual_design_system_plugin_extensibility_review.md) | v0.15 |
+| 12 | [Lifecycle, compiler IR and master roadmap](vita_native_lifecycle_ir_optimizations_master_roadmap.md) | v0.15 |
+| 13 | [Static edge-case analysis](vita_native_static_bug_hunt_edge_case_analysis.md) | v0.15 |
+| 14 | [Handhelds, controllers and frontends](vita_native_handheld_gamepad_launcher_integration_review.md) | v0.15 |
+| 15 | [Power and background scheduling](vita_native_power_battery_background_scheduling_review.md) | v0.15 |
+| 16 | [Supply chain and reproducibility](vita_native_supply_chain_security_reproducible_builds_review.md) | v0.15 |
+| 17 | [Accessibility and inclusive HUD](vita_native_accessibility_ergonomics_inclusive_hud_review.md) | v0.15 |
+| 18 | [Observability and crash diagnostics](vita_native_observability_diagnostics_crash_forensics_review.md) | v0.15 |
+
+## Follow-up status
+
+- The interrupted patched-game copy, save-only Vita3K setup, and unsafe save-tree replacement findings already have fixes on `develop/v0.15.0`. The release runner now covers more host suites and supports an isolated QA package. The current v0.15 updater also filters out prereleases; the older review describes a different baseline.
+- Keep temporary-file cleanup separate from save backup retention. Saves, backup copies, DLC, firmware, and playable outputs are not temporary files. Do not treat compiler work left by a killed service as abandoned without reliable evidence it is no longer in use.
+- General app CI, background build-result alerts, and explicit backup retention are tracked separately from release signing. See [TESTING.md](../../../TESTING.md) for test entry points and release evidence requirements.
+- The release still needs a production-signed upgrade on a spare device, checking save and backup restoration, linked folders, settings, existing builds, and game launch. An isolated QA APK is not production-upgrade evidence. No benchmark claims are implied by the reviews.
