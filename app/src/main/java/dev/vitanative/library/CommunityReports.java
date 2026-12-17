@@ -159,7 +159,7 @@ final class CommunityReports {
                     if (issue.has("pull_request") || !TITLE.matcher(title).find()) continue;
                     var label = new StringBuilder(title);
                     for (String line : issue.optString("body").split("\n")) {
-                        if (line.matches("^(Version|Device|Android|Result|Region):.*"))
+                        if (line.matches("^(Version|App version|Device|Android|Result|Region|Failure phase):.*"))
                             label.append('\n').append(line.substring(0, Math.min(100, line.length())).trim());
                     }
                     result.put(new JSONObject().put("label", label.toString()).put("number", issue.getInt("number")));

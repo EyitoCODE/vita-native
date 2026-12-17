@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.widget.EditText;
@@ -14,18 +15,35 @@ final class CompatibilityReport {
     private CompatibilityReport() {}
 
     static void open(Activity activity, String title, String name, String version) {
-        String[] outcomes = {"Playable", "Gameplay has issues", "Boots only", "Won’t build or launch"};
+        var outcomes = CompatibilityReportText.Result.values();
+        String[] choices = java.util.Arrays.stream(outcomes).map(result -> result.label).toArray(String[]::new);
         new AlertDialog.Builder(activity).setTitle("Report compatibility")
-                .setItems(outcomes, (dialog, which) -> preview(activity, title, name, version, outcomes[which]))
+                .setItems(choices, (dialog, which) -> {
+                    var result = outcomes[which];
+                    if (result != CompatibilityReportText.Result.FAILED) {
+                        preview(activity, title, name, version, result, null);
+                        return;
+                    }
+                    new AlertDialog.Builder(activity).setTitle("Where did it fail?")
+                            .setItems(new String[]{"During the build", "When launching the game", "Not sure"},
+                                    (phase, choice) -> preview(activity, title, name, version, result, switch (choice) {
+                                        case 0 -> CompatibilityReportText.FailurePhase.BUILD;
+                                        case 1 -> CompatibilityReportText.FailurePhase.LAUNCH;
+                                        default -> CompatibilityReportText.FailurePhase.UNKNOWN;
+                                    }))
+                            .setNegativeButton("Back", (phase, button) -> open(activity, title, name, version)).show();
+                })
                 .setNegativeButton("Cancel", null).show();
     }
 
-    private static void preview(Activity activity, String title, String name, String version, String outcome) {
-        String subject = "Vita Native compatibility · " + title + " · " + name;
-        String summary = "Game: " + name + "\nTitle ID: " + title
-                + "\nVersion: " + (version.trim().isEmpty() ? "Unknown" : version)
-                + "\nDevice: " + Build.MODEL + "\nAndroid: " + Build.VERSION.RELEASE
-                + "\nResult: " + outcome;
+    private static void preview(Activity activity, String title, String name, String version,
+                                CompatibilityReportText.Result result, CompatibilityReportText.FailurePhase phase) {
+        String subject = CompatibilityReportText.subject(title, name);
+        String appVersion;
+        try { appVersion = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName; }
+        catch (PackageManager.NameNotFoundException unavailable) { appVersion = null; }
+        String summary = CompatibilityReportText.summary(title, name, version, appVersion, Build.MODEL,
+                Build.VERSION.RELEASE, result, phase);
         EditText notes = new EditText(activity);
         notes.setHint("Gameplay, controls, audio, saves or DLC tested");
         notes.setMinLines(2);
