@@ -14,6 +14,19 @@ import release_checks
 
 
 class ReleaseChecksTest(unittest.TestCase):
+    def test_java_suite_inventory_fails_on_new_unclassified_suite_or_stale_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tests = Path(tmp)
+            (tests / "QueueRecoveryTest.java").touch()
+            (tests / "FixtureHelper.java").touch()
+            release_checks.verify_java_suite_inventory(tests, ("QueueRecoveryTest",))
+            with self.assertRaisesRegex(ValueError, "unclassified: QueueRecoveryTest"):
+                release_checks.verify_java_suite_inventory(tests, ())
+            with self.assertRaisesRegex(ValueError, "missing files: OldTest"):
+                release_checks.verify_java_suite_inventory(tests, ("QueueRecoveryTest", "OldTest"))
+            with self.assertRaisesRegex(ValueError, "Duplicate Java test"):
+                release_checks.verify_java_suite_inventory(tests, ("QueueRecoveryTest", "QueueRecoveryTest"))
+
     def test_device_batch_initializes_with_separate_qa_evidence_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

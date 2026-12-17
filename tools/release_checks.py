@@ -34,6 +34,19 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
+def verify_java_suite_inventory(tests_dir, declared):
+    """Keep each standalone Java test deliberately classified in the runner."""
+    expected = {path.stem for path in tests_dir.glob("*Test.java")}
+    if len(declared) != len(set(declared)):
+        raise ValueError("Duplicate Java test suite in the runner")
+    missing = sorted(expected - set(declared))
+    unknown = sorted(set(declared) - expected)
+    if missing or unknown:
+        missing_text = ", ".join(missing) or "none"
+        unknown_text = ", ".join(unknown) or "none"
+        raise ValueError(f"Java suite inventory mismatch: unclassified: {missing_text}; missing files: {unknown_text}")
+
+
 def digest(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -110,6 +123,7 @@ def save_presented_frames(path, intervals):
 
 def compile_java_tests(t, android, aapt, cmd, *, all_app=False):
     """Compile real app resources and Java tests against the installed SDK."""
+    verify_java_suite_inventory(ROOT / "tests", TESTS)
     manifest = (APP / "AndroidManifest.xml").read_text(encoding="utf8")
     (t / "AndroidManifest.xml").write_text(manifest.replace("<manifest ", f'<manifest package="{JAVA_PKG}" ', 1)
                                            .replace("$" + "{applicationId}", JAVA_PKG), encoding="utf8")
