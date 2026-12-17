@@ -19,12 +19,6 @@ final class Vita3kSetupTrophies {
     private static final LinkOption LOCAL = LinkOption.NOFOLLOW_LINKS;
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
     private static final Object PLAN_LOCK = new Object();
-    record Summary(int handled, int newUnlocks, int duplicates, int deferred, int rejected) {
-        String display() {
-            return "Trophies: " + newUnlocks + " imported, " + duplicates + " already unlocked, "
-                    + handled + " sets checked, " + deferred + " pending a local match or access, " + rejected + " not imported.";
-        }
-    }
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("setup-vita3k-trophies", Context.MODE_PRIVATE);
@@ -88,7 +82,8 @@ final class Vita3kSetupTrophies {
         Uri user = Uri.parse(state.getString("user", ""));
         Set<String> sets = sets(context, user);
         var finished = new TreeSet<>(state.getStringSet("finished", Set.of()));
-        var counts = new int[]{state.getInt("added", 0), state.getInt("duplicates", 0)};
+        int addedBefore = state.getInt("added", 0), duplicatesBefore = state.getInt("duplicates", 0);
+        var counts = new int[]{addedBefore, duplicatesBefore};
         int deferred = 0, rejected = 0;
         SetupLinkedTrophyDefinitions links = null;
         boolean linksUnavailable = false;
@@ -156,8 +151,8 @@ final class Vita3kSetupTrophies {
         }
         synchronized (PLAN_LOCK) {
             if (!current(context, state, generation)) return;
-            String summary = sets.isEmpty() ? "No Vita3K trophy sets found in the selected user folder."
-                    : new Summary(finished.size(), counts[0], counts[1], deferred, rejected).display();
+            String summary = SetupTrophyStatus.checked(sets.size(), finished.size(), addedBefore,
+                    duplicatesBefore, counts[0], counts[1], deferred, rejected);
             state.edit().putString("status", summary).putBoolean("complete", deferred == 0 && rejected == 0).commit();
         }
     }

@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Setup trophy reporting
+
+With a disposable linked Vita3K user, check a first import, then let a previously unresolved set become available and reopen setup. The latest check should count only new work and keep the across-runs totals separate. An unchanged repeat leaves local trophy bytes intact and plays no trophy sound. Verify an unreadable source is not shown as empty, and that a different profile never shows the first profile's totals. See the [trophy reporting follow-up](docs/reviews/2026-12-17-trophy-reporting-followup.md).
+
 ## Packaged content inventory
 
 Run the local APK inventory on the exact candidate before signing. For a firmware-only builder, require both the release-content and firmware-only checks. An isolated QA APK with candidate patch assets must fail the release-content check. Inspect remaining dependencies and sources manually; no inventory result verifies the APK signer, license compliance, game compatibility, or device upgrade. See the [release APK inventory follow-up](docs/reviews/2026-12-17-apk-inventory-followup.md).

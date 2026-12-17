@@ -49,6 +49,27 @@ public final class SetupTrophyDiscoveryTest {
             SetupTrophyDiscovery.sets(USER, (parent, name) -> { throw new SecurityException("revoked"); }, ignored -> Set.of());
             throw new AssertionError("revoked permission must remain pending");
         } catch (SecurityException expected) {}
-        System.out.println("Setup trophy discovery: save-only, empty, populated, denied and failed listings passed.");
+        String first = SetupTrophyStatus.checked(3, 1, 0, 0, 2, 1, 1, 1);
+        check(first.startsWith("Latest trophy check: 2 newly imported, 1 already unlocked"),
+                "first scan reports imports and pre-existing unlocks separately");
+        check(first.contains("1 waiting for a local match or access, 1 could not be imported"),
+                "deferred and rejected sets remain visible");
+        String retry = SetupTrophyStatus.checked(3, 2, 2, 1, 3, 4, 1, 0);
+        check(retry.startsWith("Latest trophy check: 1 newly imported, 3 already unlocked"),
+                "retry shows this pass, not lifetime import counts");
+        check(retry.contains("(across runs): 3 imported, 4 already unlocked when checked, 2 sets handled"),
+                "retry preserves cumulative counts");
+        String unchanged = SetupTrophyStatus.checked(2, 2, 3, 4, 3, 4, 0, 0);
+        check(unchanged.startsWith("Latest trophy check: 0 newly imported, 0 already unlocked among newly checked sets"),
+                "previously handled sets do not count again");
+        String emptied = SetupTrophyStatus.checked(0, 2, 3, 4, 3, 4, 0, 0);
+        check(emptied.startsWith("No Vita3K trophy sets found") && emptied.contains("(across runs): 3 imported"),
+                "empty source on retry does not hide past results");
+        String empty = SetupTrophyStatus.checked(0, 0, 0, 0, 0, 0, 0, 0);
+        check(!empty.contains("totals"), "save-only setup has no trophy totals");
+        check(SetupTrophyStatus.display("Trophies: 2 imported").equals("Trophy setup totals (across runs): 2 imported"),
+                "old saved summaries still read as cumulative");
+        check(SetupTrophyStatus.display(first).equals(first), "new saved summaries are not relabeled");
+        System.out.println("Setup trophy discovery and first-pass, retry, and legacy summaries passed.");
     }
 }

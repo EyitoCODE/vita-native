@@ -32,6 +32,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 ### Achievements and Vita3K
 
 - Added a local Achievements view with trophy art, counts by grade, and explicit reveal for hidden details. Earned trophies get grade-colored toasts and a built-in, muted, or custom per-profile WAV chime.
+- Setup trophy results separate newly imported and already-unlocked trophies from cumulative totals, and call out sets that still could not be imported.
 - Added [Vita3K trophy import](docs/vita3k-trophy-import.md) during setup and from Achievements for matching sets. Setup previews what is linked, copied, or merged. Imports leave emulator files untouched, retain existing unlocks, and no longer wait for trophies when the selected user has only saves.
 
 ### Builds, saves, and storage
