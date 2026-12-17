@@ -1,5 +1,6 @@
 """Local, opt-in release batches. See TESTING.md for prerequisites."""
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -19,9 +20,12 @@ import release_arm64
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app/src/main"
-PKG = "dev.vitanative.library"
+JAVA_PKG = "dev.vitanative.library"
+PRODUCTION_PKG = JAVA_PKG
 HOST_TESTS = ("BuildArchiveTest", "HostedSavesTest", "GameUpdateRecoveryTest", "HostedBuildPublicationTest", "StorageCopyTest", "VitaDumpTest", "FirmwareArchiveTest",
-              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "BuildPreflightTest", "BuildSourceInfoTest", "LibraryGridTest", "LibraryVisibilityTest", "DualSenseSignalsTest", "SettingsValuesTest", "TrophyCatalogTest", "OnlineLaunchTest")
+              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "BuildPreflightTest", "BuildSourceInfoTest", "LibraryGridTest", "LibraryVisibilityTest", "DualSenseSignalsTest", "SettingsValuesTest", "TrophyCatalogTest", "OnlineLaunchTest",
+              "AchievementChimePcmTest", "CpuTemperatureTest", "PatchPlansTest",
+              "Vita3kTrophyImportTest", "SetupTrophyDiscoveryTest")
 TESTS = (*HOST_TESTS, "UpdateReleaseTest")
 
 
@@ -47,16 +51,57 @@ def snapshot():
     return rev.decode(), h.hexdigest()
 
 
+def verify_save_export(path, title, expected):
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        for name in ("vita-native-title.txt", "savedata0/fixture.dat"):
+            require(names.count(name) == 1, "Missing or duplicated save export entry")
+        require(archive.getinfo("vita-native-title.txt").file_size <= 32, "Invalid title marker size")
+        require(archive.read("vita-native-title.txt").decode().strip() == title, "Title mismatch")
+        require(archive.getinfo("savedata0/fixture.dat").file_size == len(expected), "Save size mismatch")
+        require(archive.read("savedata0/fixture.dat") == expected, "Save bytes mismatch")
+
+
+def presentation_sample(old, output):
+    new = {int(p[1]) for line in output.splitlines() for p in [line.split()]
+           if len(p) == 3 and p[1].isascii() and p[1].isdigit()
+           and 0 < int(p[1]) < 2**63-1}
+    require(new and (not old or old & new), "Missing or discontinuous presentation samples")
+    return new, new - old
+
+
+def save_presented_frames(path, intervals):
+    with path.with_suffix(".csv").open("x", encoding="utf8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(("elapsed_seconds", "presented_frame_time_ms"))
+        writer.writerows((f"{elapsed:.9f}", f"{delta:.6f}") for elapsed, delta in intervals)
+    end = intervals[-1][0]
+    peak = max(delta for _, delta in intervals)
+    points = " ".join(f"{56 + elapsed / end * 804:.2f},{308 - delta / peak * 254:.2f}"
+                      for elapsed, delta in intervals)
+    with path.with_suffix(".svg").open("x", encoding="utf8") as handle:
+        handle.write(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 360">'
+            '<rect width="900" height="360" fill="white"/>'
+            '<path d="M56 54V308H860" stroke="#555" fill="none"/>'
+            f'<polyline points="{points}" fill="none" stroke="#095fbd" stroke-width="1.25"/>'
+            f'<text x="56" y="29">Presented frame time (ms), {len(intervals)} intervals</text>'
+            f'<text x="5" y="59">{peak:.1f}</text><text x="32" y="310">0</text>'
+            f'<text x="56" y="335">0 s</text><text x="798" y="335">{end:.2f} s</text></svg>'
+        )
+
+
 class Batch:
     def __init__(self, args, tmp):
         self.a, self.tmp = args, tmp
         self.sha = digest(args.apk)
         self.rev, self.source = snapshot()
         device_key = (f"host-only-{time.time_ns()}" if args.host_only
-                      else hashlib.sha256(f"{args.serial}:{args.user}".encode()).hexdigest()[:12])
+                      else hashlib.sha256(f"{args.serial}:{args.user}:{self.package}".encode()).hexdigest()[:12])
         self.out = ROOT / "build/release-checks" / self.sha / self.source / device_key / args.title
         self.out.mkdir(parents=True, exist_ok=True)
         self.rows = []
+        self.package = args.qa_package or PRODUCTION_PKG
         self.phase = args.phase
         self.bt = args.build_tools
         self.adb = [args.adb, "-s", args.serial]
@@ -113,7 +158,7 @@ class Batch:
     def save(self, finished=False):
         data = dict(apk=self.sha, source=self.source, revision=self.rev, serial=self.a.serial,
                     rows=self.rows, finished=finished, timestamp=time.time(), log=self.log.name,
-                    user=self.a.user,
+                    user=self.a.user, package=self.package,
                     title=self.a.title)
         path = self.out / f"{self.phase}.json"
         temp = path.with_suffix(".tmp")
@@ -143,7 +188,7 @@ class Batch:
         if self.phase >= 3:
             require(self.shell("am", "get-current-user") == str(self.a.user),
                     "Switch to the disposable QA user before app checks")
-        path = self.shell("pm", "path", "--user", self.a.user, PKG)
+        path = self.shell("pm", "path", "--user", self.a.user, self.package)
         require(path.startswith("package:") and "\n" not in path, "Install the single signed candidate first")
         require(self.shell("sha256sum", path[8:]).split()[:1] == [self.sha], "Installed APK differs")
         return self.shell("getprop", "ro.product.model") + " Android " + self.shell("getprop", "ro.build.version.release")
@@ -172,7 +217,7 @@ class Batch:
             self.shell("chmod", "500", remote)
             if java:
                 output = self.shell("env", "CLASSPATH=" + remote, "app_process", "/system/bin",
-                                    PKG + ".UpdateReleaseTest")
+                                    JAVA_PKG + ".UpdateReleaseTest")
                 require("Update release selection tests passed." in output, "Missing update test completion marker")
             else:
                 require("ARM64_OK" in self.shell(remote), "ARM64 fixture missing completion marker")
@@ -182,8 +227,8 @@ class Batch:
     def java_classes(self):
         t = self.tmp
         manifest = (APP / "AndroidManifest.xml").read_text(encoding="utf8")
-        (t / "AndroidManifest.xml").write_text(manifest.replace("<manifest ", f'<manifest package="{PKG}" ', 1)
-                                               .replace("$" + "{applicationId}", PKG), encoding="utf8")
+        (t / "AndroidManifest.xml").write_text(manifest.replace("<manifest ", f'<manifest package="{JAVA_PKG}" ', 1)
+                                               .replace("$" + "{applicationId}", JAVA_PKG), encoding="utf8")
         self.cmd(self.build_tool("aapt2"), "compile", "--dir", APP / "res", "-o", t / "res.zip")
         self.cmd(self.build_tool("aapt2"), "link", "-I", self.a.android, "--manifest", t / "AndroidManifest.xml",
                  "--java", t, "-o", t / "resources.apk", t / "res.zip")
@@ -196,7 +241,7 @@ class Batch:
 
     def java_host_test(self, name, *fixture_paths):
         self.cmd("java", "-ea", "-cp", os.pathsep.join(map(str, [self.tmp / "classes", self.a.android])),
-                 PKG + "." + name, *fixture_paths)
+                 JAVA_PKG + "." + name, *fixture_paths)
 
     def java_update(self):
         t = self.tmp
@@ -254,27 +299,46 @@ class Batch:
         self.manual("Remaining item 41 cases, profile training and cold/incremental guest builds")
 
     def phase3(self):
+        expected = {state: (state + ":" + self.sha + self.source).encode() for state in ("A", "B", "C")}
+
         def fixtures():
-            for kind in ("valid", "wrong-title"):
-                with zipfile.ZipFile(self.out / (kind + ".zip"), "w") as z:
-                    wrong = "PCSE99999" if self.a.title != "PCSE99999" else "PCSE99998"
-                    z.writestr("vita-native-title.txt", self.a.title if kind == "valid" else wrong)
-                    z.writestr("savedata0/fixture.dat", self.sha + self.source)
+            wrong = "PCSE99999" if self.a.title != "PCSE99999" else "PCSE99998"
+            seeds = [(state, self.a.title, data) for state, data in expected.items()]
+            for name, title, contents in seeds + [("wrong-title", wrong, b"wrong-title")]:
+                with zipfile.ZipFile(self.out / (name + ".zip"), "w") as z:
+                    z.writestr("vita-native-title.txt", title)
+                    z.writestr("savedata0/fixture.dat", contents)
+
+        def checked_export(prompt, state):
+            path = Path(input(prompt + " > ").strip().strip('"')).resolve()
+            require(path not in {self.out / (n + ".zip") for n in ("A", "B", "C", "wrong-title")},
+                    "Use a new app export, not an input fixture")
+            require(path not in used_exports, "Use a separate fresh export for each step")
+            verify_save_export(path, self.a.title, expected[state])
+            used_exports.add(path)
+            return path
+
         self.check("Disposable save archives", fixtures)
         self.manual("New and reused roots, disconnected storage, firmware, imports and queue recovery")
         self.manual("Region, update, DLC and profile isolation on disposable data")
-        if not self.manual("Disposable saves only. Reject wrong-title.zip, import valid.zip and export a fresh backup"):
+        if not self.manual("Disposable saves only: import A.zip, reject wrong-title.zip, then export to a new file"):
             return
-        def backup():
-            with zipfile.ZipFile(input("Local exported backup path > ").strip().strip('"')) as z:
-                require(z.read("vita-native-title.txt").decode().strip() == self.a.title, "Title mismatch")
-                require(z.read("savedata0/fixture.dat") == (self.sha + self.source).encode(), "Restore mismatch")
-        self.check("Round-trip save contents", backup)
+        used_exports = set()
+        self.check("Wrong-title rejection preserved A", checked_export, "Export of A after rejection", "A")
+        if not self.manual("Import B.zip and export backup B to a new file"):
+            return
+        self.check("Backup B contents", checked_export, "Exported backup B", "B")
+        if not self.manual("Import C.zip, then export to a new file to prove the active data changed"):
+            return
+        self.check("Replacement C contents", checked_export, "Export of C", "C")
+        if not self.manual("Restore the app-exported backup B (not B.zip), then export again to a new file"):
+            return
+        self.check("Restored B contents", checked_export, "Fresh export after restoring B", "B")
 
     def phase4(self):
         def launch():
             result = self.shell("am", "start", "-W", "--user", self.a.user, "-a", "android.intent.action.VIEW",
-                                "-d", "vitanative://play/" + self.a.title, "-p", PKG)
+                                "-d", "vitanative://play/" + self.a.title, "-p", self.package)
             require("Status: ok" in result and "Error:" not in result, "Launch intent failed")
         self.check("Title deep link", launch)
         self.manual("Actual game launch, frontends, covers, invalid IDs and switching profiles")
@@ -285,41 +349,40 @@ class Batch:
         for mode in ("Off", "ZeroFG", "Lossless"):
             if not self.manual(mode + " active in the same scene, record real FPS from the overlay"):
                 continue
-            self.check("Frames " + mode, self.frames)
+            self.check("Frames " + mode, self.frames, mode)
             self.manual(mode + " pacing, cuts, text, input lag and artifacts")
         self.manual("Cold/warm shaders, scaling, overlay, heat, battery and driver fallback")
 
-    def frames(self):
+    def frames(self, mode):
         names = [s for s in self.shell("dumpsys", "SurfaceFlinger", "--list").splitlines()
-                 if PKG in s and "SurfaceView" in s]
+                 if re.search(r"(?<![\w.])" + re.escape(self.package) + r"(?![\w.])", s) and "SurfaceView" in s]
         require(names, "No candidate SurfaceView")
         if len(names) > 1:
             print(*enumerate(names), sep="\n")
         layer = names[0] if len(names) == 1 else names[int(input("Game layer number > "))]
-        def timestamps():
-            lines = self.shell("dumpsys", "SurfaceFlinger", "--latency", layer).splitlines()
-            return {int(p[1]) for line in lines for p in [line.split()]
-                    if len(p) == 3 and p[1].isdigit() and 0 < int(p[1]) < 2**63-1}
+        def timestamps(old):
+            return presentation_sample(old, self.shell("dumpsys", "SurfaceFlinger", "--latency", layer))
         def resources():
             thermal = self.shell("dumpsys", "thermalservice")
-            memory = self.shell("dumpsys", "meminfo", PKG)
+            memory = self.shell("dumpsys", "meminfo", self.package)
             pss = re.search(r"TOTAL PSS:\s*([\d,]+)", memory)
             status = re.search(r"Thermal Status:\s*(\d+)", thermal)
             return (pss[1] if pss else "unknown") + " KiB PSS, thermal status " + (status[1] if status else "unknown")
         before = resources()
-        old = timestamps()
+        old, _ = timestamps(set())
         times = set()
         start = time.monotonic()
         while time.monotonic() - start < self.a.seconds:
             time.sleep(.45)
-            new = timestamps()
-            require(new and (not old or old & new), "Missing or discontinuous presentation samples")
-            times.update(new - old)
-            old = new
+            old, added = timestamps(old)
+            times.update(added)
         after = resources()
         stamps = sorted(times)
         require(len(stamps) >= 101 and stamps[-1]-stamps[0] >= .85*self.a.seconds*1e9, "Short frame sample")
-        ms = sorted((b-a)/1e6 for a, b in zip(stamps, stamps[1:]))
+        intervals = [((b-stamps[0])/1e9, (b-a)/1e6) for a, b in zip(stamps, stamps[1:])]
+        if self.a.save_frame_traces:
+            save_presented_frames(self.out / f"presented-{mode.lower()}-{time.time_ns()}", intervals)
+        ms = sorted(delta for _, delta in intervals)
         low = 1000/statistics.mean(ms[-max(1, len(ms)//100):])
         return (f"{1000/statistics.mean(ms):.1f} presented FPS, slowest 1% {low:.1f} FPS, "
                 f"p99 {ms[int(.99*len(ms))]:.1f} ms, {sum(x > 50 for x in ms)} over 50 ms. "
@@ -334,6 +397,8 @@ class Batch:
 
     def run(self):
         print(self.out)
+        if self.a.qa_package:
+            print(f"Isolated QA only: {self.package}; not production release approval.")
         if self.a.host_only:
             self.phase1()
             require(self.sha == digest(self.a.apk) and (self.rev, self.source) == snapshot(), "Inputs changed")
@@ -359,7 +424,7 @@ class Batch:
         finally:
             def crashes():
                 logs = self.shell("logcat", "-b", "crash", "-d", "-T", since + ".000")
-                require(PKG not in logs, "Candidate crash log requires review")
+                require(not re.search(r"(?<![\w.])" + re.escape(self.package) + r"(?![\w.])", logs), "Candidate crash log requires review")
             self.check("Crash buffer", crashes)
         require(self.sha == digest(self.a.apk) and (self.rev, self.source) == snapshot(), "Candidate changed")
         self.save(True)
@@ -374,6 +439,8 @@ if __name__ == "__main__":
     p.add_argument("--serial")
     p.add_argument("--host-only", action="store_true",
                    help="Phase 1 diagnostics only; no ADB and no credit toward release approval.")
+    p.add_argument("--qa-package", help="Use an isolated dev.vitanative.*qa APK; never counts toward production release approval.")
+    p.add_argument("--save-frame-traces", action="store_true", help="Save chronological presented-frame CSV and SVG in phase 5.")
     p.add_argument("--user", type=int, help="Non-owner Android user ID reserved for QA.")
     p.add_argument("--allow-gameplay", action="store_true", help="Allow gameplay batches (4 and 5).")
     p.add_argument("--adb", default="adb")
@@ -388,6 +455,10 @@ if __name__ == "__main__":
     for attr in ("apk", "android", "build_tools", "clang"):
         if getattr(a, attr):
             setattr(a, attr, getattr(a, attr).resolve())
+    if a.qa_package and (a.host_only or a.phase == 6 or not re.fullmatch(r"dev\.vitanative\.[a-z][a-z0-9]*qa", a.qa_package)):
+        p.error("--qa-package requires an isolated dev.vitanative.*qa ID and device phases 1–5")
+    if a.save_frame_traces and a.phase != 5:
+        p.error("--save-frame-traces is only supported in phase 5")
     if a.host_only and (a.phase != 1 or a.serial or a.user is not None):
         p.error("--host-only is only for phase 1 without --serial or --user")
     if not a.host_only and (not a.serial or a.user is None or a.user <= 0):

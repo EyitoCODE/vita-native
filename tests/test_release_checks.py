@@ -1,0 +1,57 @@
+import csv
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import release_checks
+
+
+class ReleaseChecksTest(unittest.TestCase):
+    def test_qapackage_cannot_target_regular_apk_or_production_upgrade(self):
+        runner = Path(release_checks.__file__)
+        for phase, package in [(1, "dev.vitanative.library"), (6, "dev.vitanative.auditqa")]:
+            with self.subTest(phase=phase, package=package):
+                result = subprocess.run([sys.executable, "-B", str(runner), str(phase),
+                                         "--authorized-release", "--apk", "unused.apk",
+                                         "--qa-package", package, "--serial", "unused", "--user", "11"],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--qa-package requires an isolated", result.stderr)
+
+    def test_actual_save_export_readback_distinguishes_seed_and_restore(self):
+        title = "PCSE99995"
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "restored.zip"
+            with zipfile.ZipFile(export, "w") as archive:
+                archive.writestr("vita-native-title.txt", title)
+                archive.writestr("savedata0/fixture.dat", b"backup B")
+            release_checks.verify_save_export(export, title, b"backup B")
+            with self.assertRaisesRegex(ValueError, "Save bytes mismatch"):
+                release_checks.verify_save_export(export, title, b"latest C")
+            with self.assertRaisesRegex(ValueError, "Title mismatch"):
+                release_checks.verify_save_export(export, "PCSE99994", b"backup B")
+
+    def test_presentation_overlap_and_ordered_trace_keep_stall(self):
+        old, _ = release_checks.presentation_sample(set(), "period\n0 10000000 0\n0 20000000 0")
+        new, added = release_checks.presentation_sample(
+            old, "0 20000000 0\n0 90000000 0\n0 100000000 0\n0 9223372036854775807 0")
+        self.assertEqual(added, {90000000, 100000000})
+        with self.assertRaisesRegex(ValueError, "discontinuous"):
+            release_checks.presentation_sample(new, "0 200000000 0")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trace"
+            release_checks.save_presented_frames(path, [(0.01, 10), (0.08, 70), (0.09, 10)])
+            with path.with_suffix(".csv").open() as handle:
+                records = list(csv.DictReader(handle))
+            self.assertEqual([float(row["presented_frame_time_ms"]) for row in records], [10, 70, 10])
+            self.assertEqual([float(row["elapsed_seconds"]) for row in records], [0.01, 0.08, 0.09])
+            self.assertIn("Presented frame time", path.with_suffix(".svg").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
