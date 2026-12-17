@@ -30,8 +30,26 @@ public final class BuildPreflightTest {
                 || BuildStorageReview.work(true, false) != BuildStorageReview.Work.REUSE
                 || BuildStorageReview.work(true, true) != BuildStorageReview.Work.UPDATE_COPY)
             throw new AssertionError("Incorrect storage routing mode");
+        subtotal(BuildStorageReview.Destination.INTERNAL, BuildStorageReview.Work.UPDATE_COPY, 30, 80, 110);
+        subtotal(BuildStorageReview.Destination.INTERNAL, BuildStorageReview.Work.UPDATE_COPY, -1, 80, -1);
+        subtotal(BuildStorageReview.Destination.INTERNAL, BuildStorageReview.Work.UPDATE_COPY, 30, -1, -1);
+        subtotal(BuildStorageReview.Destination.INTERNAL, BuildStorageReview.Work.UPDATE_COPY, Long.MAX_VALUE, 1, -1);
+        subtotal(BuildStorageReview.Destination.LINKED, BuildStorageReview.Work.UPDATE_COPY, 30, 80, -1);
+        subtotal(BuildStorageReview.Destination.UNAVAILABLE, BuildStorageReview.Work.UPDATE_COPY, 30, 80, -1);
+        subtotal(BuildStorageReview.Destination.INTERNAL, BuildStorageReview.Work.NEW_COPY, 30, 80, -1);
         var root = java.nio.file.Files.createTempDirectory("build-storage-fixture-");
         try {
+            var modules = root.resolve("modules");
+            if (BuildStorageReview.measureExistingModules(modules) != 0)
+                throw new AssertionError("An absent native directory has no retained files");
+            java.nio.file.Files.createDirectory(modules);
+            java.nio.file.Files.write(modules.resolve("module.so"), new byte[11]);
+            if (BuildStorageReview.measureExistingModules(modules) != 11)
+                throw new AssertionError("Retained native logical size");
+            var wrong = java.nio.file.Files.write(root.resolve("wrong-modules"), new byte[20]);
+            if (BuildStorageReview.measureExistingModules(wrong) != BuildStorageReview.UNKNOWN)
+                throw new AssertionError("Unexpected module path is unknown, not zero");
+
             var installed = java.nio.file.Files.createDirectory(root.resolve("installed"));
             var folder = java.nio.file.Files.createDirectory(installed.resolve("data"));
             java.nio.file.Files.write(folder.resolve("archive.bin"), new byte[7]);
@@ -55,6 +73,14 @@ public final class BuildPreflightTest {
                     java.nio.file.Files.delete(path);
             }
         }
+    }
+
+    private static void subtotal(BuildStorageReview.Destination destination, BuildStorageReview.Work work,
+                                 long archive, long game, long expected) {
+        var estimate = new BuildStorageReview.Estimate(work, destination, "", 1_000,
+                true, archive, game, 500);
+        if (BuildStorageReview.internalStageSubtotal(estimate) != expected)
+            throw new AssertionError("Subtotal must only include overlapping temporary files: " + estimate);
     }
 
     private static void clean(boolean supported, Input input, Firmware firmware, Destination folder, long bytes,

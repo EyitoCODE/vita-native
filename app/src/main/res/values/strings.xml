@@ -301,6 +301,13 @@
     <string name="build_space_update_copy">Existing game files to stage: about %1$s on the installed game-data drive, before adding update files.</string>
     <string name="build_space_update_pkg_unknown">Temporary update PKG: internal storage. Package size unavailable.</string>
     <string name="build_space_update_pkg">Temporary update PKG: %1$s on internal storage.</string>
+    <string name="build_space_update_internal_subtotal">Known temporary files on internal storage: about %1$s for the base copy and PKG together. This is not total build space.</string>
+    <string name="build_space_do_not_add_free">Do not add the free-space readings together. Linked storage can share capacity with internal storage.</string>
+    <string name="build_space_rollback_game">Recovery keeps about %1$s of existing game files on their current drive. These bytes already take up space.</string>
+    <string name="build_space_rollback_game_unknown">Recovery keeps the existing game files on their current drive. Their size is unavailable.</string>
+    <string name="build_space_rollback_native">The previous native files (about %1$s) already occupy internal space and stay until the swap succeeds.</string>
+    <string name="build_space_rollback_native_unknown">The size of any previous native files on internal storage is unavailable.</string>
+    <string name="build_space_rollback_lifetime">These files are for interrupted-update recovery, not a rollback option after a successful update.</string>
     <string name="build_space_final_unknown">Final game size and additional compiler space are not known yet. The startup minimum is not a total estimate.</string>
 
     <string name="patch_stock_checking">Checking stock game revision…</string>

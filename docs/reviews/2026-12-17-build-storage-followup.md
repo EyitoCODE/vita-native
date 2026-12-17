@@ -7,3 +7,9 @@ This addresses the build storage visibility portion of the [storage backlog](202
 - The readout can show a linked volume's name and free space at the time of the check. An unavailable location is called out separately. The final updated game size, filesystem allocation overhead, and extra compiler bytes remain unknown. No totals are fabricated and no new blocking threshold, relocation, cleanup, or recovery behavior was introduced.
 
 PC fixtures cover the three work modes, a complete size calculation, an incomplete scan, a missing path, and no-follow handling where symlinks are available. Android storage providers, real removable-drive behavior, and update staging remain unverified by this pass.
+
+## Update overlap and retained recovery files
+
+Confirmation now describes the two known overlapping temporary inputs: the staged base copy and the update PKG. It adds them only when both sizes are available and both are in app-internal storage. On linked storage, the two locations remain separate; capacity readings must not be added together. The native staging size, unpacked update growth, and final allocation are still unknown. Existing game data and old native files are labeled as already occupying their respective storage locations. They are moved for interrupted-update recovery, not copied to a post-update rollback archive. Old native module sizes use a bounded no-follow scan, and a pending update journal makes recovery estimates unavailable. These are advisory logical sizes, not a new preflight gate.
+
+PC cases cover same-location overlap, unknown and overflowing lengths, linked and disconnected locations, and missing or unreadable module layouts. Android installation and removable-storage readings remain untested in this pass.

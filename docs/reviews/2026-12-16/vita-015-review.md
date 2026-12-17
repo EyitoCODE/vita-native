@@ -102,7 +102,7 @@ Each row is a proposed change or extension, not a claim that the whole capabilit
 | Priority | Area | Concrete next changes | Acceptance signal |
 |---|---|---|---|
 | P1 | Saves | Show last successful backup, pending reason and destination. Preview restore differences. [Manual backup exports use readback verification before transfer](../2026-12-17-verified-save-export-followup.md). | Backup can be restored to a disposable profile with identical file hashes. |
-| P1 | Storage | Show required temporary, final and rollback bytes per volume. Explain disconnected roots. Offer reconnect by identity. | No silent switch to an empty root or duplicate install. |
+| P1 | Storage | [Storage estimates and recovery space](../2026-12-17-build-storage-followup.md) distinguish known overlapping temporary bytes, retained old files, and unknown final sizes. [Exact folder relink](../2026-12-17-folder-relink-followup.md) preserves order. | No silent switch to an empty root or duplicate install. |
 | P1 | Updates | Show installed and candidate version, rebuild reason, recovery state and rollback availability. | A restart at every swap boundary converges to one usable version. |
 | P1 | Patch UX | Show exact revision, conflicts, changed selection and why a build is stale. Offer stock launch explicitly. | A stale mix cannot be mistaken for the selected build. |
 | P1 | Build diagnostics | Stage durations, [aggregate cache miss reasons](../2026-12-17-compiler-cache-counts-followup.md) and anonymized error codes are available when measured. The [timing report can include aggregate memory from existing opt-in QA sampling](../2026-12-17-compiler-memory-followup.md). | A report explains slow generation versus compilation versus linking without source paths. |

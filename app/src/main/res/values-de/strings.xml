@@ -301,6 +301,13 @@
     <string name="build_space_update_copy">Vorhandene Spieldateien zum Kopieren: etwa %1$s auf dem vorhandenen Spieldatenlaufwerk, ohne neue Update-Dateien.</string>
     <string name="build_space_update_pkg_unknown">Temporäre Update-PKG: interner Speicher. Paketgröße nicht verfügbar.</string>
     <string name="build_space_update_pkg">Temporäre Update-PKG: %1$s im internen Speicher.</string>
+    <string name="build_space_update_internal_subtotal">Bekannte temporäre Dateien im internen Speicher: etwa %1$s für Kopie und PKG zusammen. Das ist nicht der gesamte Speicherbedarf.</string>
+    <string name="build_space_do_not_add_free">Addiere die freien Speicherwerte nicht. Der verknüpfte Speicher kann sich die Kapazität mit dem internen Speicher teilen.</string>
+    <string name="build_space_rollback_game">Die Wiederherstellung behält etwa %1$s vorhandene Spieldateien auf ihrem aktuellen Laufwerk. Diese Dateien belegen bereits Speicher.</string>
+    <string name="build_space_rollback_game_unknown">Die Wiederherstellung behält die vorhandenen Spieldateien auf ihrem aktuellen Laufwerk. Ihre Größe ist nicht verfügbar.</string>
+    <string name="build_space_rollback_native">Die bisherigen nativen Dateien (etwa %1$s) belegen bereits internen Speicher und bleiben bis zum erfolgreichen Austausch erhalten.</string>
+    <string name="build_space_rollback_native_unknown">Die Größe eventuell vorhandener nativer Dateien im internen Speicher ist nicht verfügbar.</string>
+    <string name="build_space_rollback_lifetime">Diese Dateien dienen der Wiederherstellung eines unterbrochenen Updates, nicht der Rückkehr nach einem erfolgreichen Update.</string>
     <string name="build_space_final_unknown">Endgültige Spielgröße und zusätzlicher Compilerbedarf sind noch nicht bekannt. Der Mindestwert zum Start ist keine Gesamtschätzung.</string>
 
     <string name="patch_stock_checking">Version des unveränderten Spiels wird geprüft…</string>

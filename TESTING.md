@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Update staging and recovery space
+
+In a disposable Android title, compare update confirmation with game data internal and with data on a removable drive. Check that the known copy-plus-PKG subtotal appears only for internal game data and only when both sizes are known. Recovery files should be labeled as already occupying space, with no promise of post-update rollback. Verify a pending update journal, unreadable files, and unavailable provider sizes produce unknowns rather than zeroes. See the [storage follow-up](docs/reviews/2026-12-17-build-storage-followup.md).
+
 ## QA compiler memory in timing reports
 
 On the isolated cold-build QA variant only, enable its existing cold-profile and peak-memory options and run a disposable cold build. Verify the report includes an aggregate RSS peak, complete/total sample count, and time spent sampling. Check a warm/no-work case and a normal build without sampling. Do not compare these numbers to whole-app or linker memory. See the [QA memory follow-up](docs/reviews/2026-12-17-compiler-memory-followup.md).

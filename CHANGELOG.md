@@ -52,6 +52,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 - Hosted game Saves settings show the last confirmed local automatic backup and whether a new one is pending. Restoring a local backup now previews which files would change and refuses to continue if the save or backup changes after review.
 - Added a separate [review and confirmation for older local automatic backups](docs/automatic-save-backups.md). It replaces silent pruning and keeps the newest five recognized backups, recent copies, manual backups, and external copies.
 
+- Update confirmation separates known temporary staging space from already occupied recovery files, without counting them twice or promising a final size.
 - In the isolated opt-in QA build, timing reports can include sampled compiler memory and explain incomplete coverage. Standard builds don’t sample memory.
 - Build timing reports distinguish missing compiler cache entries from failed validation and unreadable entries when measured.
 - Waiting builds show whether charger power, the configured start window, or both are holding them back.

@@ -598,7 +598,23 @@ public final class AndroidBuildActivity extends Activity {
                 ? getString(R.string.build_space_update_pkg_unknown)
                 : getString(R.string.build_space_update_pkg,
                         Formatter.formatShortFileSize(this, estimate.updateArchiveBytes())));
-        if (details) text += "\n" + getString(R.string.build_space_final_unknown);
+        if (details && estimate.work() == BuildStorageReview.Work.UPDATE_COPY) {
+            long subtotal = BuildStorageReview.internalStageSubtotal(estimate);
+            if (subtotal >= 0) text += "\n" + getString(R.string.build_space_update_internal_subtotal,
+                    Formatter.formatShortFileSize(this, subtotal));
+            if (estimate.destination() == BuildStorageReview.Destination.LINKED)
+                text += "\n" + getString(R.string.build_space_do_not_add_free);
+            text += "\n\n" + (estimate.gameCopyBytes() < 0 ? getString(R.string.build_space_rollback_game_unknown)
+                    : getString(R.string.build_space_rollback_game,
+                            Formatter.formatShortFileSize(this, estimate.gameCopyBytes())));
+            if (estimate.oldModuleBytes() > 0)
+                text += "\n" + getString(R.string.build_space_rollback_native,
+                        Formatter.formatShortFileSize(this, estimate.oldModuleBytes()));
+            else if (estimate.oldModuleBytes() < 0)
+                text += "\n" + getString(R.string.build_space_rollback_native_unknown);
+            text += "\n" + getString(R.string.build_space_rollback_lifetime);
+        }
+        if (details) text += "\n\n" + getString(R.string.build_space_final_unknown);
         return text;
     }
 
