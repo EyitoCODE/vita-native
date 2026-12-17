@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Packaged content inventory
+
+Run the local APK inventory on the exact candidate before signing. For a firmware-only builder, require both the release-content and firmware-only checks. An isolated QA APK with candidate patch assets must fail the release-content check. Inspect remaining dependencies and sources manually; no inventory result verifies the APK signer, license compliance, game compatibility, or device upgrade. See the [release APK inventory follow-up](docs/reviews/2026-12-17-apk-inventory-followup.md).
+
 ## Generated runtime source report
 
 Hosted APK assembly writes a sibling runtime-sources JSON file. Check its APK SHA-256 against the actual artifact and compare its reported exporter revision and SDL archive hash to the pinned build inputs. If a rewrite fails, read the named step, file and expected versus actual anchor count before editing the generator. The report records generated Java and schema inputs; it does not attest to the origin of a prebuilt native runtime. See the [runtime template follow-up](docs/reviews/2026-12-17-runtime-template-followup.md).

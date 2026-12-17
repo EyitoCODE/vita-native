@@ -57,6 +57,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Verification
 
+- Added an offline APK and toolkit inventory with component checksums, license notices, and a release-content check for QA markers and unexpected packaged files.
+
 - Hosted APK assembly names failed Android source rewrites and saves a local source report with the APK checksum.
 
 - APK assembly checks the packaged version, manifest, and compiled components, including separate private processes for stock and patched play. Unsigned production builds require a code higher than every supplied upgrade baseline.
