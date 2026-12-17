@@ -831,7 +831,9 @@ final class LibrarySettings {
             libraryChanged.run();
             List<LibraryFiles.Item> items = result.items();
             String summary = items.size() + (items.size() == 1 ? " item found" : " items found")
-                    + (result.inaccessible() == 0 ? "" : " · " + result.inaccessible() + " locations unavailable");
+                    + (result.inaccessible() == 0 ? "" : " · " + result.inaccessible() + " locations unavailable")
+                    + (result.health().pending() == 0 ? "" : "\n" + activity.getResources().getQuantityString(
+                            R.plurals.library_pending_locations, result.health().pending(), result.health().pending()));
             report(summary);
             if (items.isEmpty()) notice("Refresh library", summary);
             else new AlertDialog.Builder(activity).setTitle("Refresh results")

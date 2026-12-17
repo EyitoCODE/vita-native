@@ -23,7 +23,36 @@ public final class LibraryVisibilityTest {
         hosted(false, true, true, false, true, "retain disconnected stamped data without a module");
         hosted(false, true, false, true, true, "retain disconnected older complete build");
         hosted(false, true, false, false, false, "do not trust an unverified disconnected directory");
+        emptyStates();
         System.out.println("Library visibility tests passed.");
+    }
+
+    private static void emptyStates() {
+        var status = new LibraryFolderHealth();
+        expect(LibraryFolderHealth.Empty.LOADING, false, false, status, true, false);
+        expect(LibraryFolderHealth.Empty.MY_GAMES, true, false, status, true, false);
+        expect(LibraryFolderHealth.Empty.FILTER, true, false, status, true, true);
+        expect(LibraryFolderHealth.Empty.FILTER, true, false, status, false, false);
+        status.observe("linked", LibraryFolderHealth.listing(true, false));
+        status.observe("linked", LibraryFolderHealth.listing(true, false));
+        expect(LibraryFolderHealth.Empty.PROVIDER_LOADING, true, false, status, true, false);
+        if (!status.counts().equals(new LibraryFolderHealth.Counts(0, 1)))
+            throw new AssertionError("Do not double-count repeated partial queries");
+        status.observe("linked", LibraryFolderHealth.listing(true, true));
+        status.observe("remote", LibraryFolderHealth.listing(true, false));
+        status.observe("ordinary", LibraryFolderHealth.listing(false, false));
+        expect(LibraryFolderHealth.Empty.LOCATIONS_UNAVAILABLE, true, false, status, true, true);
+        if (!status.counts().equals(new LibraryFolderHealth.Counts(1, 1)))
+            throw new AssertionError("Provider failure takes precedence over loading for one location");
+        expect(LibraryFolderHealth.Empty.REFRESH_FAILED, false, true, status, false, false);
+        expect(LibraryFolderHealth.Empty.REFRESH_FAILED, true, true, status, true, false);
+        expect(LibraryFolderHealth.Empty.MY_GAMES, true, false, new LibraryFolderHealth(), true, false);
+    }
+
+    private static void expect(LibraryFolderHealth.Empty expected, boolean loaded, boolean failed,
+                               LibraryFolderHealth status, boolean myGames, boolean filtered) {
+        var actual = LibraryFolderHealth.empty(loaded, failed, status.counts(), myGames, filtered);
+        if (actual != expected) throw new AssertionError("Expected " + expected + ", got " + actual);
     }
 
     private static void check(boolean linked, boolean prepared, boolean standalone, boolean pending,

@@ -136,7 +136,8 @@ public final class LibraryActivity extends Activity {
     private String pendingLibraryFocus;
     private boolean scanning;
     private boolean scanAgain;
-    private int unavailableLocations;
+    private LibraryFolderHealth.Counts folderCounts = new LibraryFolderHealth.Counts(0, 0);
+    private boolean libraryRefreshFailed;
     private Game selected = Game.SUPPORTED.get(0);
     private Game editingGame;
     private boolean gameSettingsFromLibrary;
@@ -251,17 +252,26 @@ public final class LibraryActivity extends Activity {
         }
         scanning = true;
         new Thread(() -> {
-            LibraryFiles.Catalog discovered = new LibraryFiles(this, catalogIcons).catalog();
+            LibraryFiles.Catalog result;
+            try { result = new LibraryFiles(this, catalogIcons).catalog(); }
+            catch (RuntimeException unavailable) {
+                android.util.Log.w("VitaNativeLibrary", "Library refresh could not finish");
+                result = null;
+            }
+            var discovered = result;
             runOnUiThread(() -> {
                 scanning = false;
                 if (isDestroyed() || isFinishing()) return;
                 List<LibraryFiles.Entry> previousEntries = libraryEntries;
-                libraryEntries = discovered.entries();
-                updateGameCover();
-                localUpdates = discovered.updates();
-                catalogLoaded = true;
-                continueSetupTrophies();
-                unavailableLocations = discovered.unavailable();
+                libraryRefreshFailed = discovered == null;
+                if (discovered != null) {
+                    libraryEntries = discovered.entries();
+                    updateGameCover();
+                    localUpdates = discovered.updates();
+                    catalogLoaded = true;
+                    folderCounts = discovered.health();
+                    continueSetupTrophies();
+                }
                 if (active == Tab.SETTINGS && editingGame == null && section == Section.SAVES
                         && !libraryEntries.stream().map(LibraryFiles.Entry::game).collect(java.util.stream.Collectors.toList())
                                 .equals(previousEntries.stream().map(LibraryFiles.Entry::game)
@@ -988,15 +998,24 @@ public final class LibraryActivity extends Activity {
                 button.setLayoutParams(slot);
             }
         }
-        if (unavailableLocations > 0) {
-            heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or relink it below.", 15, SUBTLE);
-            action(page, "Open folder settings", false, this::openLibraryFolders).setTag("library.reconnect");
+        if (folderCounts.unavailable() > 0) {
+            heading(page, getResources().getQuantityString(R.plurals.library_unavailable_locations,
+                    folderCounts.unavailable(), folderCounts.unavailable()), 15, SUBTLE);
+            action(page, getString(R.string.library_open_folder_settings), false, this::openLibraryFolders).setTag("library.reconnect");
+        }
+        if (folderCounts.pending() > 0) {
+            heading(page, getResources().getQuantityString(R.plurals.library_pending_locations,
+                    folderCounts.pending(), folderCounts.pending()), 15, SUBTLE);
+        }
+        if (libraryRefreshFailed) heading(page, getString(R.string.library_refresh_failed), 15, SUBTLE);
+        if (folderCounts.pending() > 0 || folderCounts.unavailable() > 0 || libraryRefreshFailed) {
+            action(page, getString(R.string.library_retry_refresh), false, this::refreshLibrary).setTag("library.refresh");
         }
         List<LibraryFiles.Entry> visible = libraryCandidates().stream()
                 .filter(entry -> matchesFilter(entry.game()))
                 .filter(entry -> LibraryVisibility.showEntry(myGamesOnly, () -> isMyGame(entry)))
                 .collect(java.util.stream.Collectors.toList());
-        if (!catalogLoaded) {
+        if (!catalogLoaded && !libraryRefreshFailed) {
             heading(page, "Loading your library...", 16, SUBTLE);
             return;
         }
@@ -1006,12 +1025,20 @@ public final class LibraryActivity extends Activity {
                 case 2 -> R.string.empty_unbuilt_games;
                 default -> R.string.empty_filter;
             };
-            heading(page, myGamesOnly && filter == 0 ? "No linked or installed games yet" : getString(emptyMessage),
-                    22, SUBTLE).setAccessibilityHeading(true);
+            var empty = LibraryFolderHealth.empty(catalogLoaded, libraryRefreshFailed, folderCounts,
+                    myGamesOnly, filter != 0);
+            int message = switch (empty) {
+                case LOCATIONS_UNAVAILABLE -> R.string.library_empty_unavailable;
+                case PROVIDER_LOADING, LOADING -> R.string.library_empty_pending;
+                case REFRESH_FAILED -> R.string.library_empty_refresh_failed;
+                case MY_GAMES -> R.string.library_no_my_games;
+                case FILTER -> emptyMessage;
+            };
+            heading(page, getString(message), 22, SUBTLE).setAccessibilityHeading(true);
             if (filter != 0) {
                 action(page, myGamesOnly ? "Show all my games" : getString(R.string.show_all_games), true,
                         () -> selectFilter(0, !page.isInTouchMode()));
-            } else if (myGamesOnly) {
+            } else if (empty == LibraryFolderHealth.Empty.MY_GAMES) {
                 heading(page, "Add a game above or switch back to the full catalog. This view does not remove any files.",
                         15, SUBTLE);
             }

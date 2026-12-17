@@ -45,7 +45,9 @@ final class LibraryFiles {
     record Vita3kSaveUser(String name, Uri saveDirectory, Uri userDirectory, boolean hasTrophies) {}
     record SaveImport(int copied, int existing, int unavailable) {}
     record Duplicate(Item keep, Item copy) {}
-    record Scan(List<Item> items, int inaccessible) {}
+    record Scan(List<Item> items, LibraryFolderHealth.Counts health) {
+        int inaccessible() { return health.unavailable(); }
+    }
     private record Child(Uri uri, String name, long size, boolean directory) {}
     private record Vita3kPaths(Uri storage, Uri ux0) {}
     private final Context context;
@@ -339,28 +341,42 @@ final class LibraryFiles {
         return new SaveImport(copied, existing, unavailable);
     }
 
+    private final ThreadLocal<LibraryFolderHealth> folderHealth = new ThreadLocal<>();
+
     Scan scan() {
         Map<String, Item> found = new LinkedHashMap<>();
-        int unavailable = 0;
-        List<Folder> sources = folders();
-        Vita3kSource vita3k = vita3kSource();
-        if (vita3k != null && vita3k.games() != null) sources.add(new Folder(Kind.GAME, vita3k.games()));
-        for (Folder folder : sources) {
-            if (folder.kind() == Kind.DLC) continue;
-            try {
-                unavailable += scanFolder(folder.kind(), treeDocument(folder.uri()), 2, found);
-            } catch (IOException | RuntimeException error) {
-                unavailable++;
+        var health = new LibraryFolderHealth();
+        folderHealth.set(health);
+        try {
+            List<Folder> sources = folders();
+            Vita3kSource vita3k = vita3kSource();
+            if (vita3k != null && vita3k.games() != null) sources.add(new Folder(Kind.GAME, vita3k.games()));
+            for (Folder folder : sources) {
+                if (folder.kind() == Kind.DLC) continue;
+                Uri directory = folder.uri();
+                try {
+                    directory = treeDocument(directory);
+                    scanFolder(folder.kind(), directory, 2, found);
+                } catch (IOException | RuntimeException error) {
+                    noteListing(directory, LibraryFolderHealth.Listing.UNAVAILABLE);
+                }
             }
-        }
-        for (String uri : entries("imports")) {
-            try {
-                add(found, inspect(Uri.parse(uri)));
-            } catch (IOException | RuntimeException error) {
-                unavailable++;
+            for (String uri : entries("imports")) {
+                try {
+                    add(found, inspect(Uri.parse(uri)));
+                } catch (IOException | RuntimeException error) {
+                    health.observe(uri, LibraryFolderHealth.Listing.UNAVAILABLE);
+                }
             }
+            return new Scan(List.copyOf(found.values()), health.counts());
+        } finally {
+            folderHealth.remove();
         }
-        return new Scan(java.util.Collections.unmodifiableList(new java.util.ArrayList<>(found.values())), unavailable);
+    }
+
+    private void noteListing(Uri directory, LibraryFolderHealth.Listing listing) {
+        var health = folderHealth.get();
+        if (health != null) health.observe(directory.toString(), listing);
     }
 
     private static String identity(Uri uri) {
@@ -371,9 +387,8 @@ final class LibraryFiles {
         found.putIfAbsent(identity(item.uri()), item);
     }
 
-    private int scanFolder(Kind kind, Uri folder, int depth, Map<String, Item> found) throws IOException {
-        if (protectedPath(folder)) return 0;
-        int unavailable = 0;
+    private void scanFolder(Kind kind, Uri folder, int depth, Map<String, Item> found) throws IOException {
+        if (protectedPath(folder)) return;
         List<Child> children = children(folder);
         if (kind == Kind.GAME) {
             for (Child child : children) {
@@ -383,7 +398,7 @@ final class LibraryFiles {
                 } catch (IOException ignored) {
                     // Ignore incomplete dumps discovered during a scan.
                 }
-                return 0;
+                return;
             }
         }
         for (Child child : children) {
@@ -391,9 +406,9 @@ final class LibraryFiles {
             if (child.directory()) {
                 if (depth > 0 && !name.equals("savedata") && !name.equals("android") && !name.startsWith(".")) {
                     try {
-                        unavailable += scanFolder(kind, child.uri(), depth - 1, found);
+                        scanFolder(kind, child.uri(), depth - 1, found);
                     } catch (IOException | RuntimeException error) {
-                        unavailable++;
+                        noteListing(child.uri(), LibraryFolderHealth.Listing.UNAVAILABLE);
                     }
                 }
             } else if (kind == Kind.GAME && name.matches("pcs[a-i][0-9]{5}\\.(png|jpg|jpeg|webp)")
@@ -409,7 +424,6 @@ final class LibraryFiles {
                 }
             }
         }
-        return unavailable;
     }
 
     Item inspect(Uri chosen) throws IOException {
@@ -517,7 +531,7 @@ final class LibraryFiles {
         Entry(Game game, android.graphics.drawable.Drawable artwork) { this(game, artwork, null, false); }
     }
     record Patch(Uri uri, String version) {}
-    record Catalog(List<Entry> entries, int unavailable, Map<String,Patch> updates) {}
+    record Catalog(List<Entry> entries, LibraryFolderHealth.Counts health, Map<String,Patch> updates) {}
 
     private static int versionNumber(String value) {
         if (value == null || !value.matches("[0-9]{1,4}\\.[0-9]{1,2}")) return -1;
@@ -711,7 +725,7 @@ final class LibraryFiles {
                     versionNumber(pair.getValue().version()) <= versionNumber(base.game().version());
         });
         games.replaceAll((id,entry) -> enrich(entry));
-        return new Catalog(new ArrayList<>(games.values()), scan.inaccessible(), patches);
+        return new Catalog(new ArrayList<>(games.values()), scan.health(), patches);
     }
 
     private static String displayTitle(byte[] sfo) {
@@ -770,17 +784,31 @@ final class LibraryFiles {
     private List<Child> children(Uri directory) throws IOException {
         var cache = scanFolders.get();
         if (cache != null && cache.containsKey(directory)) return cache.get(directory);
-        Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(directory, DocumentsContract.getDocumentId(directory));
         List<Child> found = new ArrayList<>();
-        try (Cursor cursor = resolver.query(uri, new String[]{Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
-                Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE}, null, null, null)) {
-            if (cursor == null) throw new IOException("Folder is unavailable.");
-            while (cursor.moveToNext()) {
-                found.add(new Child(DocumentsContract.buildDocumentUriUsingTree(directory, cursor.getString(0)),
-                        cursor.getString(1), cursor.getLong(3), Document.MIME_TYPE_DIR.equals(cursor.getString(2))));
+        var listing = LibraryFolderHealth.Listing.COMPLETE;
+        try {
+            Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(directory, DocumentsContract.getDocumentId(directory));
+            try (Cursor cursor = resolver.query(uri, new String[]{Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+                    Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE}, null, null, null)) {
+                if (cursor == null) throw new IOException("Folder is unavailable.");
+                if (cache != null || folderHealth.get() != null) {
+                    var flags = cursor.getExtras();
+                    if (flags != null) listing = LibraryFolderHealth.listing(
+                            flags.getBoolean(DocumentsContract.EXTRA_LOADING),
+                            flags.getString(DocumentsContract.EXTRA_ERROR) != null);
+                }
+                while (cursor.moveToNext()) {
+                    found.add(new Child(DocumentsContract.buildDocumentUriUsingTree(directory, cursor.getString(0)),
+                            cursor.getString(1), cursor.getLong(3), Document.MIME_TYPE_DIR.equals(cursor.getString(2))));
+                }
             }
+        } catch (IOException | RuntimeException unavailable) {
+            noteListing(directory, LibraryFolderHealth.Listing.UNAVAILABLE);
+            throw unavailable;
         }
-        if (cache != null && cache.size() < 256 && found.size() <= 128) cache.put(directory, found);
+        noteListing(directory, listing);
+        if (listing == LibraryFolderHealth.Listing.COMPLETE && cache != null && cache.size() < 256 && found.size() <= 128)
+            cache.put(directory, found);
         return found;
     }
 

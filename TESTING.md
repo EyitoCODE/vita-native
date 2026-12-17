@@ -73,6 +73,10 @@ In an isolated Android profile, set both a profile default and a per-game overri
 
 Source checks verify that German and default resource keys, format arguments, and singular/plural forms match. On the next authorized Android QA build, set the app language to German. Check pause, resume, CPU temperature (including decimal formatting and the unavailable state), the patched-launch verifier, and patch-plan repair with one and multiple damaged files. In a small window with large text, verify wrapped buttons, controller focus, and that Cancel leaves the selection intact. See the [localization review follow-up](docs/reviews/2026-12-17-localization-followup.md).
 
+## Library folder status
+
+In an isolated profile, compare a genuinely empty linked folder, a provider still returning results, and an unavailable folder or disconnected drive. With **My games only** and no visible cards, only a completed scan should say there are no linked or installed games. Verify the retry and folder-settings shortcuts with controller focus, and confirm that an already discovered or installed title remains usable when other locations are unavailable. Reconnect and refresh without removing or replacing the original folder link. See the [library folder-status follow-up](docs/reviews/2026-12-17-library-folder-status-followup.md).
+
 ## Library cover-art rescan model
 
 Run the PC model with JDK 17. It creates and removes synthetic fixtures inside the benchmark build directory, not the game library:

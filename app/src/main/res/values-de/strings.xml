@@ -317,4 +317,20 @@
     <string name="report_include_stock_context">Aktuelles unverändertes Spiel, Laufzeit und Grafikeinstellungen einbeziehen</string>
     <string name="report_context_checking">Aktuelle Konfiguration wird geprüft…</string>
     <string name="report_context_unavailable">Technische Details sind nicht verfügbar. Es wird nur der Basisbericht geteilt.</string>
+
+    <string name="library_open_folder_settings">Ordnereinstellungen öffnen</string>
+    <string name="library_retry_refresh">Bibliothek aktualisieren</string>
+    <string name="library_refresh_failed">Die Bibliothek konnte nicht vollständig aktualisiert werden. Zuvor gefundene Spiele können weiterhin angezeigt werden.</string>
+    <string name="library_empty_unavailable">Nicht alle Speicherorte konnten geprüft werden</string>
+    <string name="library_empty_pending">Einige Ordner werden noch geladen</string>
+    <string name="library_empty_refresh_failed">Diese Ansicht konnte nicht geprüft werden</string>
+    <string name="library_no_my_games">Noch keine verknüpften oder installierten Spiele</string>
+    <plurals name="library_unavailable_locations">
+        <item quantity="one">%1$d Speicherort ist nicht verfügbar. Verbinde das Laufwerk erneut oder verknüpfe den Ordner neu.</item>
+        <item quantity="other">%1$d Speicherorte sind nicht verfügbar. Verbinde das Laufwerk erneut oder verknüpfe die Ordner neu.</item>
+    </plurals>
+    <plurals name="library_pending_locations">
+        <item quantity="one">%1$d Speicherort wird noch geladen. Aktualisiere die Bibliothek, um erneut zu prüfen.</item>
+        <item quantity="other">%1$d Speicherorte werden noch geladen. Aktualisiere die Bibliothek, um erneut zu prüfen.</item>
+    </plurals>
 </resources>

@@ -317,4 +317,20 @@
     <string name="report_include_stock_context">Include current stock game, runtime, and graphics settings</string>
     <string name="report_context_checking">Checking current configuration…</string>
     <string name="report_context_unavailable">Technical details are unavailable. Only the basic report will be shared.</string>
+
+    <string name="library_open_folder_settings">Open folder settings</string>
+    <string name="library_retry_refresh">Refresh library</string>
+    <string name="library_refresh_failed">The library refresh did not finish. Previously found games may still appear.</string>
+    <string name="library_empty_unavailable">Not all game locations could be checked</string>
+    <string name="library_empty_pending">Some folders are still loading</string>
+    <string name="library_empty_refresh_failed">Could not check this view</string>
+    <string name="library_no_my_games">No linked or installed games yet</string>
+    <plurals name="library_unavailable_locations">
+        <item quantity="one">%1$d library location is unavailable. Reconnect storage or relink the folder.</item>
+        <item quantity="other">%1$d library locations are unavailable. Reconnect storage or relink the folders.</item>
+    </plurals>
+    <plurals name="library_pending_locations">
+        <item quantity="one">%1$d location is still loading. Refresh to check again.</item>
+        <item quantity="other">%1$d locations are still loading. Refresh to check again.</item>
+    </plurals>
 </resources>
