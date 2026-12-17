@@ -144,6 +144,17 @@ public final class HostedSaves {
         return backups.resolve(name);
     }
 
+    void exportBackup(String name, VerifiedSaveExport.Destination destination) throws IOException {
+        if (!localBackupFolder()) throw new IOException("The local backup folder is unavailable.");
+        Path archive = backupFile(name);
+        if (!Files.isRegularFile(archive, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("The selected local backup is unavailable.");
+        long size = Files.readAttributes(archive, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).size();
+        try (InputStream source = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
+            VerifiedSaveExport.copy(source, size, destination);
+        }
+    }
+
     public void requestAutomaticBackup() throws IOException {
         Files.write(root.resolve(".auto-pending"), new byte[0]);
     }

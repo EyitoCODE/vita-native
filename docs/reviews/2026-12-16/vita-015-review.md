@@ -101,7 +101,7 @@ Each row is a proposed change or extension, not a claim that the whole capabilit
 
 | Priority | Area | Concrete next changes | Acceptance signal |
 |---|---|---|---|
-| P1 | Saves | Show last successful backup, pending reason and destination. Preview restore differences. Offer verified export before migration. | Backup can be restored to a disposable profile with identical file hashes. |
+| P1 | Saves | Show last successful backup, pending reason and destination. Preview restore differences. [Manual backup exports use readback verification before transfer](../2026-12-17-verified-save-export-followup.md). | Backup can be restored to a disposable profile with identical file hashes. |
 | P1 | Storage | Show required temporary, final and rollback bytes per volume. Explain disconnected roots. Offer reconnect by identity. | No silent switch to an empty root or duplicate install. |
 | P1 | Updates | Show installed and candidate version, rebuild reason, recovery state and rollback availability. | A restart at every swap boundary converges to one usable version. |
 | P1 | Patch UX | Show exact revision, conflicts, changed selection and why a build is stale. Offer stock launch explicitly. | A stale mix cannot be mistaken for the selected build. |

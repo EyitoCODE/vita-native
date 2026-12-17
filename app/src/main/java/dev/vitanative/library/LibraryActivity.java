@@ -2141,11 +2141,13 @@ public final class LibraryActivity extends Activity {
                     return name;
                 }, name -> {
                     new AlertDialog.Builder(this).setTitle("Backup created")
-                            .setMessage("Export a ZIP to transfer this save to another device.")
+                            .setMessage("Export a ZIP to transfer this save. Vita Native reads the copy back before marking it verified.")
                             .setNegativeButton(getString(R.string.done), null)
                             .setPositiveButton("Export ZIP", (dialog, which) -> openSavePicker(game, name))
                             .show();
                 }));
+        settingRow(page, "Export an existing backup", "Choose a local ZIP to copy and verify before transferring saves.",
+                () -> runSaveTask(saves::backups, names -> chooseExportBackup(game, names)));
         settingRow(page, "Review older automatic backups",
                 "Remove eligible local restore points after reviewing them.",
                 () -> reviewAutomaticSaveBackups(game, saves));
@@ -2341,13 +2343,25 @@ public final class LibraryActivity extends Activity {
         AlertDialog.Builder picker = new AlertDialog.Builder(this).setTitle(getString(R.string.restore_saves))
                 .setNegativeButton(getString(R.string.cancel), null);
         if (names.isEmpty()) picker.setMessage("No local backups yet. Use Import saves to restore a ZIP.");
-        else picker.setItems(names.stream().map(name -> {
+        else picker.setItems(backupLabels(names), (dialog, which) -> runSaveTask(
+                () -> saves.previewRestore(names.get(which)), preview -> confirmSaveRestore(game, saves, preview)));
+        picker.show();
+    }
+
+    private void chooseExportBackup(Game game, List<String> names) {
+        var picker = new AlertDialog.Builder(this).setTitle("Export a local backup")
+                .setNegativeButton(getString(R.string.cancel), null);
+        if (names.isEmpty()) picker.setMessage("No local backups yet. Back up this game's saves first.");
+        else picker.setItems(backupLabels(names), (dialog, which) -> openSavePicker(game, names.get(which)));
+        picker.show();
+    }
+
+    private static String[] backupLabels(List<String> names) {
+        return names.stream().map(name -> {
             String[] parts = name.split("_", 5);
             return parts.length == 5 ? parts[0] + "  " + parts[1].replace('-', ':')
                     + "   ·   " + parts[3].replace('-', ' ') : name;
-        }).toArray(String[]::new), (dialog, which) -> runSaveTask(
-                () -> saves.previewRestore(names.get(which)), preview -> confirmSaveRestore(game, saves, preview)));
-        picker.show();
+        }).toArray(String[]::new);
     }
 
     private void confirmSaveRestore(Game game, HostedSaves saves, HostedSaves.RestorePreview preview) {
@@ -2405,11 +2419,15 @@ public final class LibraryActivity extends Activity {
         HostedSaves saves = hostedSaves(game);
         if (request == EXPORT_SAVE) {
             runSaveTask(() -> {
-                try (OutputStream output = getContentResolver().openOutputStream(file, "wt")) {
-                    if (output == null) throw new IOException("Couldn't open the export destination.");
-                    java.nio.file.Files.copy(saves.backupFile(backup), output);
-                }
-                return "Backup ZIP exported.";
+                saves.exportBackup(backup, new VerifiedSaveExport.Destination() {
+                    @Override public OutputStream openForWrite() throws IOException {
+                        return getContentResolver().openOutputStream(file, "wt");
+                    }
+                    @Override public java.io.InputStream reopenForRead() throws IOException {
+                        return getContentResolver().openInputStream(file);
+                    }
+                });
+                return "Backup ZIP exported and verified against the local copy.";
             }, this::saveResult);
         } else {
             confirmSaveChange("Import saves?", game, "Import", () -> runSaveTask(() -> {

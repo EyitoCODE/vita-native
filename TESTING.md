@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Verified save ZIP export
+
+On Android, export an existing disposable local backup to a new file using the picker. Verify the app only reports success after reopening it, and restore it into disposable storage to compare save files. Test a read-denied or disconnected provider and a failed write. The app must not claim success, change the local backup/live save, or delete the selected external document if verification fails. See the [save export verification follow-up](docs/reviews/2026-12-17-verified-save-export-followup.md).
+
 ## Read-only profile comparison
 
 In two disposable Vita Native profiles set different game volumes, the same render scale with one explicit choice, and different per-game overrides for a title. Compare profiles from Users. Confirm the value and source differences are distinguished and per-game settings do not appear. Verify the active profile, both preference files, and device-wide build preferences remain unchanged. See the [profile comparison follow-up](docs/reviews/2026-12-17-profile-comparison-followup.md).

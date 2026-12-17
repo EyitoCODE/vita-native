@@ -117,6 +117,7 @@ public final class HostedSavesTest {
             automaticRetention(root);
             automaticBackupStatus(root);
             reviewedRestore(root);
+            verifiedExport(root);
             oversizedExistingSave(root);
             stagedTreeLimits(root);
             System.out.println("Hosted save tests passed.");
@@ -125,6 +126,53 @@ public final class HostedSavesTest {
                 for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+    }
+
+    private static void verifiedExport(Path root) throws Exception {
+        var saves = new HostedSaves(root.resolve("before-transfer").toFile(), TITLE);
+        Path live = Files.createDirectories(saves.location()).resolve(SAVE);
+        Files.writeString(live, "exact saved progress");
+        String name = saves.backup();
+        byte[] local = Files.readAllBytes(saves.backupFile(name));
+        var sink = new ByteArrayOutputStream();
+        saves.exportBackup(name, new VerifiedSaveExport.Destination() {
+            public java.io.OutputStream openForWrite() { return sink; }
+            public java.io.InputStream reopenForRead() { return new ByteArrayInputStream(sink.toByteArray()); }
+        });
+        check(java.util.Arrays.equals(local, sink.toByteArray()), "successful export is the exact local archive");
+        var disposable = new HostedSaves(root.resolve("after-transfer").toFile(), TITLE);
+        disposable.importSaves(new ByteArrayInputStream(sink.toByteArray()));
+        check(Files.mismatch(live, disposable.location().resolve(SAVE)) == -1, "verified export restores exact bytes");
+
+        byte[] altered = local.clone();
+        altered[altered.length / 2] ^= 1;
+        for (byte[] offered : new byte[][]{altered, java.util.Arrays.copyOf(local, local.length - 1),
+                java.util.Arrays.copyOf(local, local.length + 1), null}) {
+            try {
+                saves.exportBackup(name, new VerifiedSaveExport.Destination() {
+                    public java.io.OutputStream openForWrite() { return new ByteArrayOutputStream(); }
+                    public java.io.InputStream reopenForRead() {
+                        return offered == null ? null : new ByteArrayInputStream(offered);
+                    }
+                });
+                throw new AssertionError("Incorrect readback must not be marked as verified");
+            } catch (IOException expected) {
+                check(expected.getMessage().contains("Couldn't verify"), "readback failure is reported separately");
+            }
+        }
+        try {
+            saves.exportBackup(name, new VerifiedSaveExport.Destination() {
+                public java.io.OutputStream openForWrite() throws IOException {
+                    throw new IOException("No space remaining");
+                }
+                public java.io.InputStream reopenForRead() { throw new AssertionError("Failed write cannot verify"); }
+            });
+            throw new AssertionError("Incomplete write must fail");
+        } catch (IOException expected) {
+            check(expected.getMessage().contains("Couldn't finish writing"), "write failure is not a successful export");
+        }
+        check(java.util.Arrays.equals(local, Files.readAllBytes(saves.backupFile(name))), "source archive was not changed");
+        check(Files.readString(live).equals("exact saved progress"), "live save was not changed");
     }
 
     private static void automaticRetention(Path root) throws Exception {

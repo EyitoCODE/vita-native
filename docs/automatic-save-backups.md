@@ -2,7 +2,7 @@
 
 The hosted game's **Saves** settings show the most recent recognized local automatic backup and whether another is pending. A pending request runs after the game closes and can retry on a later return to the library. The timestamp identifies an app-marked local archive, not a copy in a linked folder or verification of every file in the ZIP. Older unmarked archives can still appear under **Restore saves** even when the status shows no confirmed automatic backup.
 
-Open the hosted game’s **Saves** settings and choose **Review older automatic backups**. The preview lists exact local restore points; nothing is removed until you confirm. After removal, the listed copies are no longer available under **Restore saves** on this device. Export a backup first if you want to keep another copy.
+Open the hosted game’s **Saves** settings and choose **Review older automatic backups**. The preview lists exact local restore points; nothing is removed until you confirm. After removal, the listed copies are no longer available under **Restore saves** on this device. Use **Export an existing backup** first if you want another copy. Export success requires reading back the selected ZIP and matching it to the local one.
 
 When you select a local backup in **Restore saves**, the app reports how many files would be added, replaced, removed, or left unchanged. Choosing Cancel does not restore anything. After confirmation, the app checks that the current save and backup still match the preview, then makes a safety copy before replacing existing save data. External ZIP import is a separate flow.
 

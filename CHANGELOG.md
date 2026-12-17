@@ -14,6 +14,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 - Added a persistent **Add / Build a game** entry, including for an empty library, with checks for game files and build readiness before compiling. Checks can use game ZIPs picked through Android document providers, even when the provider only streams the file.
 - Added an adaptive portrait library grid with D-pad focus navigation, plus the optional per-profile **My games only** catalog filter.
+- Manual save backup exports are read back and checked against the original ZIP. Existing local backups can be exported again without creating a new snapshot.
 - **Compare profile defaults** shows common audio, graphics, and input settings and their sources without switching profiles or changing preferences.
 - Game settings now label app defaults, inherited profile settings, and explicit game overrides. Resets preview which values will be cleared and provide an immediate undo. Resetting profile defaults no longer clears game overrides or shared build preferences.
 - Updated in-game Android styling and added an explicit **Touch** mode in compatible runtimes. A debug-only DualSense test can check what Android reports; the touchpad is not mapped to Vita touch.
