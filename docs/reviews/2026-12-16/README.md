@@ -27,6 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [release handoff and recovery runbook](../../release-recovery.md) for freeze evidence, older-updater behavior, and save-preserving recovery.
+
 - See the [controller mapping follow-up](../2026-12-17-controller-mapping-followup.md) for shared-button hints and capture previews.
 
 - See the [regional library follow-up](../2026-12-17-region-filter-followup.md) for the Region filter and exact-edition labels.
