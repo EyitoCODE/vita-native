@@ -18,6 +18,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 - Manual save backup exports are read back and checked against the original ZIP. Existing local backups can be exported again without creating a new snapshot.
 - **Compare profile defaults** shows common audio, graphics, and input settings and their sources without switching profiles or changing preferences.
 - Game settings now label app defaults, inherited profile settings, and explicit game overrides. Resets preview which values will be cleared and provide an immediate undo. Resetting profile defaults no longer clears game overrides or shared build preferences.
+- Controller button capture previews conflicts before changing any bindings. Manual choices show shared buttons, and a read-only review shows what Android advertises.
 - Updated in-game Android styling and added an explicit **Touch** mode in compatible runtimes. A debug-only DualSense test can check what Android reports; the touchpad is not mapped to Vita touch.
 
 - Added a compact launcher menu for Library, Builds and Storage, with clearer toolbar icons and visible focus. My Games keeps eligible queued or prepared titles visible and offers a shortcut to relink unavailable folders.

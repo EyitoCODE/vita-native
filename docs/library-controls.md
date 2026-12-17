@@ -23,6 +23,8 @@ Launchers that accept links can use `vitanative://play/PCSE00240`. Replace the e
 
 ## Input and capture
 
+In **Controls → Button mapping**, review shared buttons before saving a captured mapping. The manual picker labels buttons already in use but still lets you share one intentionally. **Review controller mappings** is read-only; Android device capabilities are not live input tests.
+
 Save up to three button layouts per user in Controls. Applying a slot copies its bindings into the current settings scope. Rear cursor speed and axis inversion affect controller sticks. Gyro calibration estimates bias from a quiet interval after motion starts. Keep the controller still for two seconds.
 
 Use the game sidebar or **Ctrl+F9** for a PNG screenshot and **Ctrl+F10** to toggle a silent MP4. Tap the red indicator to stop. Clips target 30 FPS at up to 1280 × 720 and stop on pause or after five minutes. Capture uses the game surface, so separate Android overlays are excluded. Look in the Vita Native subfolders of Pictures and Movies.

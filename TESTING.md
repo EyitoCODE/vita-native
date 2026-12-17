@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Controller mapping review
+
+With disposable profile and game settings, create shared assignments manually and confirm they appear in the review. Capture a button already in use, confirm the preview names every affected action, cancel, then repeat and apply. Verify no writes on cancel, only scoped changes on Apply, and an unused button still saves without a conflict dialog. Test reconnect and game input separately; the capability snapshot is not evidence of live touch contacts. See the [controller mapping follow-up](docs/reviews/2026-12-17-controller-mapping-followup.md).
+
 ## Regional library view
 
 On Android, use disposable entries with matching names and different title IDs, including two IDs from the same region. Change the region while using Built/Unbuilt and My games only. Verify clear filters resets region and build state but preserves My games only. Check portrait, landscape, large text, rotate with a region selected, and use an exact external launcher shortcut while another region is selected. Compare save locations for both editions. See the [region filter follow-up](docs/reviews/2026-12-17-region-filter-followup.md).

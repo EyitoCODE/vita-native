@@ -15,7 +15,30 @@ public final class DualSenseSignalsTest {
         expect(0, 0, InputDevice.SOURCE_TOUCHPAD, Source.UNIDENTIFIED_POINTER);
         expect(0, 0, InputDevice.SOURCE_TOUCHSCREEN, Source.OTHER);
         expect(0, 0, InputDevice.SOURCE_MOUSE, Source.UNIDENTIFIED_POINTER);
-        System.out.println("DualSense Android source classification tests passed.");
+        mappingConflicts();
+        System.out.println("DualSense Android source and controller mapping tests passed.");
+    }
+
+    private static void mappingConflicts() {
+        var cross = new ControllerMapping.Binding("cross", "Cross", "south");
+        var circle = new ControllerMapping.Binding("circle", "Circle", "east");
+        var rear = new ControllerMapping.Binding("rear", "Rear touch cursor", "east");
+        var other = new ControllerMapping.Binding("L", "L", "none");
+        var bindings = java.util.List.of(cross, circle, rear, other);
+        if (!ControllerMapping.duplicates(bindings).get("east").equals(java.util.List.of(circle, rear)))
+            throw new AssertionError("Duplicate actions must remain visible in order");
+        if (!ControllerMapping.owners(bindings, "circle", "east").equals(java.util.List.of(rear))
+                || !ControllerMapping.owners(bindings, "cross", "none").isEmpty())
+            throw new AssertionError("Exclude the chosen action and unassigned inputs");
+        var changes = ControllerMapping.capture(bindings, "cross", "east");
+        if (!changes.equals(java.util.List.of(new ControllerMapping.Move(circle, "south"),
+                new ControllerMapping.Move(rear, "none"), new ControllerMapping.Move(cross, "east"))))
+            throw new AssertionError("Preview must exactly describe all affected actions");
+        if (!ControllerMapping.capture(bindings, "cross", "south").isEmpty())
+            throw new AssertionError("Capturing its current button must not modify bindings");
+        if (!ControllerMapping.capture(bindings, "cross", "north").equals(
+                java.util.List.of(new ControllerMapping.Move(cross, "north"))))
+            throw new AssertionError("Assigning an unused button should not touch another action");
     }
 
     private static void expect(int vendor, int product, int source, Source expected) {

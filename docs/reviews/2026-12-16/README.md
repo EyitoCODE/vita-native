@@ -27,6 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [controller mapping follow-up](../2026-12-17-controller-mapping-followup.md) for shared-button hints and capture previews.
+
 - See the [regional library follow-up](../2026-12-17-region-filter-followup.md) for the Region filter and exact-edition labels.
 
 - See the [remaining work triage](../2026-12-17-v015-remaining-work.md) for the current PC shortlist, grouped Android validation and longer-term ideas.

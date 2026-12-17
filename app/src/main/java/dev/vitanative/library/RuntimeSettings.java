@@ -72,12 +72,13 @@ final class RuntimeSettings {
 
     void capture(Activity owner, SharedPreferences prefs, Game game, Runnable redraw) {
         var buttons = group("CONTROLS", "Button mapping");
+        String profile = new UserProfiles(owner).active().id();
         String[] labels = buttons.stream().map(o -> o.optString("label")).toArray(String[]::new);
         new android.app.AlertDialog.Builder(owner).setTitle("Choose a Vita action").setItems(labels, (d, index) -> {
             var selected = buttons.get(index);
             String name = selected.optString("key");
             var dialog = new android.app.AlertDialog.Builder(owner).setTitle(labels[index])
-                    .setMessage("Press a controller button. If already assigned, the two bindings will swap. For analog triggers, use the manual list.")
+                    .setMessage("Press a controller button. If it is in use, review the changes before saving. For analog triggers, use the manual list.")
                     .setNegativeButton("Cancel", null).create();
             dialog.setOnKeyListener((current, code, event) -> {
                 if (!event.isFromSource(android.view.InputDevice.SOURCE_GAMEPAD)
@@ -103,21 +104,85 @@ final class RuntimeSettings {
                 };
                 if (binding == null) return false;
                 if (event.getAction() != android.view.KeyEvent.ACTION_UP || event.isCanceled()) return true;
-                var changes = prefs.edit();
-                String previous = bindingValue(prefs, game, selected);
-                for (var other : buttons) {
-                    if (other != selected && binding.equals(bindingValue(prefs, game, other))) {
-                        changes.putString(key(game, other.optString("key")), previous);
-                        previous = "none";
-                    }
-                }
-                changes.putString(key(game, name), binding).apply();
+                var before = mappingSnapshot(buttons, prefs, game);
+                var changes = ControllerMapping.capture(before, name, binding);
                 current.dismiss();
-                redraw.run();
+                if (changes.isEmpty()) {
+                    android.widget.Toast.makeText(owner, "This button is already assigned.", android.widget.Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                Runnable apply = () -> {
+                    if (!profile.equals(new UserProfiles(owner).active().id())
+                            || !before.equals(mappingSnapshot(buttons, prefs, game))) {
+                        new AlertDialog.Builder(owner).setTitle("Bindings changed")
+                                .setMessage("Open Button mapping again. Nothing was changed by this preview.")
+                                .setPositiveButton("OK", null).show();
+                        return;
+                    }
+                    var edit = prefs.edit();
+                    for (var move : changes) edit.putString(key(game, move.binding().key()), move.after());
+                    edit.apply();
+                    redraw.run();
+                };
+                if (changes.size() == 1) apply.run();
+                else {
+                    var preview = new StringBuilder("Review the affected Vita actions before saving.");
+                    for (var move : changes) {
+                        preview.append("\n\n").append(move.binding().label()).append(": ")
+                                .append(physicalLabel(selected, move.binding().button())).append(" to ")
+                                .append(physicalLabel(selected, move.after()));
+                    }
+                    new AlertDialog.Builder(owner).setTitle("Controller button already in use")
+                            .setMessage(preview.toString()).setNegativeButton("Cancel", null)
+                            .setPositiveButton("Apply changes", (confirm, which) -> apply.run()).show();
+                }
                 return true;
             });
             dialog.show();
         }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static List<ControllerMapping.Binding> mappingSnapshot(List<JSONObject> buttons, SharedPreferences prefs, Game game) {
+        return buttons.stream().map(option -> new ControllerMapping.Binding(
+                option.optString("key"), option.optString("label"), bindingValue(prefs, game, option))).toList();
+    }
+
+    private static String physicalLabel(JSONObject option, String button) {
+        var values = option.optJSONArray("values");
+        var names = option.optJSONArray("labels");
+        if (values != null && names != null) for (int i = 0; i < values.length(); i++)
+            if (button.equals(values.optString(i))) return names.optString(i);
+        return "Unknown button";
+    }
+
+    String mappingReview(SharedPreferences prefs, Game game) {
+        var buttons = group("CONTROLS", "Button mapping");
+        var duplicates = ControllerMapping.duplicates(mappingSnapshot(buttons, prefs, game));
+        var message = new StringBuilder();
+        if (duplicates.isEmpty()) message.append("No controller buttons are shared by multiple Vita actions.");
+        else {
+            message.append("These buttons are assigned to more than one Vita action. Sharing can be intentional.");
+            for (var entry : duplicates.entrySet()) {
+                String actions = entry.getValue().stream().map(ControllerMapping.Binding::label)
+                        .collect(java.util.stream.Collectors.joining(", "));
+                message.append("\n\n").append(physicalLabel(buttons.get(0), entry.getKey())).append(": ").append(actions);
+            }
+        }
+        int entries = 0, touchpads = 0;
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            var device = android.view.InputDevice.getDevice(id);
+            if (device == null || device.isVirtual()) continue;
+            int sources = device.getSources();
+            if (!DualSenseSignals.hasSource(sources, android.view.InputDevice.SOURCE_GAMEPAD)
+                    && !DualSenseSignals.hasSource(sources, android.view.InputDevice.SOURCE_JOYSTICK)) continue;
+            entries++;
+            if (DualSenseSignals.hasSource(sources, android.view.InputDevice.SOURCE_TOUCHPAD)) touchpads++;
+        }
+        return message.append("\n\nAndroid gamepad or joystick entries: ").append(entries)
+                .append("\nEntries advertising a touchpad: ").append(touchpads)
+                .append("\nThese are device capabilities, not observed touch contacts or player assignments. ")
+                .append("A touchpad can appear on a separate Android device entry. No mappings changed.")
+                .toString();
     }
 
     private static String bindingValue(SharedPreferences prefs, Game game, JSONObject option) {
@@ -231,7 +296,7 @@ final class RuntimeSettings {
         catch (NumberFormatException error) { return false; }
     }
 
-    static void edit(Activity activity, SharedPreferences preferences, Game game, JSONObject option, Runnable redraw) {
+    void edit(Activity activity, SharedPreferences preferences, Game game, JSONObject option, Runnable redraw) {
         option = contextual(preferences, game, option);
         String key = key(game, option.optString("key"));
         JSONArray values = option.optJSONArray("values");
@@ -245,8 +310,16 @@ final class RuntimeSettings {
         boolean inherits = game != null && !"frame_rate".equals(option.optString("key"));
         if (inherits) labels.add(activity.getString(R.string.setting_use_profile));
         JSONArray names = option.optJSONArray("labels");
-        for (int i = 0; i < names.length(); i++) labels.add(names.optString(i)
-                + (isDefault(values.optString(i), option) ? " (default)" : ""));
+        String name = option.optString("key");
+        var snapshot = name.startsWith("pad_bind_") ? mappingSnapshot(group("CONTROLS", "Button mapping"), preferences, game)
+                : List.<ControllerMapping.Binding>of();
+        for (int i = 0; i < names.length(); i++) {
+            String value = values.optString(i);
+            var assigned = ControllerMapping.owners(snapshot, name, value);
+            String detail = assigned.isEmpty() ? "" : " (also used by " + assigned.stream()
+                    .map(ControllerMapping.Binding::label).collect(java.util.stream.Collectors.joining(", ")) + ")";
+            labels.add(names.optString(i) + (isDefault(value, option) ? " (default)" : "") + detail);
+        }
         int offset = inherits ? 1 : 0;
         String current = preferences.getString(key, "");
         if ("camera".equals(option.optString("key"))) current = SettingsValues.androidCameraSource(current);

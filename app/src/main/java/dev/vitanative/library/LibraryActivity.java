@@ -2881,7 +2881,7 @@ public final class LibraryActivity extends Activity {
         String tag = "runtime." + option.optString("key");
         settingRow(page, label, current, () -> {
             boolean controller = !getWindow().getDecorView().isInTouchMode();
-            RuntimeSettings.edit(this, preferences, game, option, () -> {
+            runtimeSettings.edit(this, preferences, game, option, () -> {
                 showPage(false);
                 View target = getWindow().getDecorView().findViewWithTag(tag);
                 if (controller && target != null) target.requestFocusFromTouch();
@@ -2950,6 +2950,10 @@ public final class LibraryActivity extends Activity {
     private void buildButtonMapping(LinearLayout page, Game game, List<org.json.JSONObject> options) {
         settingRow(page, "Map by pressing a button", game == null ? "Profile defaults" : game.name(),
                 () -> runtimeSettings.capture(this, preferences, game, () -> refreshSettings(false)));
+        settingRow(page, "Review controller mappings", "See shared buttons and the controller capabilities Android currently reports.",
+                () -> new AlertDialog.Builder(this).setTitle("Controller mapping review")
+                        .setMessage(runtimeSettings.mappingReview(preferences, game))
+                        .setPositiveButton(R.string.done, null).show());
         heading(page, "Bindings apply on next launch.", 15, SUBTLE);
         heading(page, "Presets", 18, TEXT);
         heading(page, "Save a layout in this profile to reuse it across games.", 14, SUBTLE);
