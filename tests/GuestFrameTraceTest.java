@@ -24,7 +24,9 @@ public final class GuestFrameTraceTest {
             ring[(int)((i - 1) & 127)] = 710_000_000 + i;
             trace.sample(i, ring);
         }
-        assert trace.snapshot().length == GuestFrameTrace.LIMIT;
+        long[] bounded = trace.snapshot();
+        assert bounded.length == GuestFrameTrace.LIMIT;
+        assert bounded[0] == 710_000_000 + 281 && bounded[bounded.length - 1] == 710_000_000 + GuestFrameTrace.LIMIT + 280;
         long[] exported = trace.snapshot();
         trace.reset();
         assert trace.snapshot().length == 0 && exported.length == GuestFrameTrace.LIMIT;

@@ -1,15 +1,14 @@
 package dev.vitanative.library;
 
-import java.util.ArrayDeque;
-
 /** Monotonic guest flips only. Never use these timestamps as panel presentation samples. */
 final class GuestFrameTrace {
     static final int LIMIT = 8192;
-    private final ArrayDeque<Long> trace = new ArrayDeque<>();
+    private final long[] trace = new long[LIMIT];
+    private int cursor, size;
     private long seen;
 
     void reset() {
-        trace.clear();
+        cursor = size = 0;
         seen = 0;
     }
 
@@ -29,16 +28,19 @@ final class GuestFrameTrace {
     }
 
     private void append(long stamp) {
-        if (stamp <= 0 || !trace.isEmpty() && stamp <= trace.getLast()) trace.clear();
+        if (stamp <= 0 || size > 0 && stamp <= trace[(cursor + LIMIT - 1) % LIMIT]) cursor = size = 0;
         if (stamp <= 0) return;
-        if (trace.size() == LIMIT) trace.removeFirst();
-        trace.addLast(stamp);
+        trace[cursor] = stamp;
+        cursor = (cursor + 1) % LIMIT;
+        size = Math.min(size + 1, LIMIT);
     }
 
     long[] snapshot() {
-        long[] result = new long[trace.size()];
-        int i = 0;
-        for (long stamp : trace) result[i++] = stamp;
+        long[] result = new long[size];
+        int start = (cursor + LIMIT - size) % LIMIT;
+        int tail = Math.min(size, LIMIT - start);
+        System.arraycopy(trace, start, result, 0, tail);
+        System.arraycopy(trace, 0, result, tail, size - tail);
         return result;
     }
 }
