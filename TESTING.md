@@ -23,6 +23,10 @@ Use synthetic patch packs and disposable game/save data in a separately authoriz
 - **Compiler cache:** keep an untouched completed cache entry beside a damaged test entry. The valid object should be reused, only the invalid object rebuilt, and the build should still report an unrelated real failure without an automatic second link attempt.
 - **Interrupted queue:** queue two disposable jobs, then stop only the QA app with one waiting and one active. Reopen the app, inspect recovery in the build queue, and confirm no work restarts by itself. Reopen the explicit setup or patch-selection path; confirm a removed or completed job is not offered as interrupted work.
 
+## Diagnostics and update checks
+
+First use the host fixtures. In a future authorized Android QA pass, check failure and recovery of foreground updates without sending unnecessary requests. Verify the compatibility preview can be canceled and opens the expected share or GitHub draft without posting. In the HUD CSV, check that undersampled low-FPS cells are blank and that the existing columns are unchanged. Long-stall classification and display presentation remain separate.
+
 ## Evidence to collect
 
 Record the candidate revision and APK hash, runtime and builder versions, device, OS, driver revision, game region and update, settings, scene, observations and unresolved failures. Keep sensitive logs local. Mark unavailable devices unverified.

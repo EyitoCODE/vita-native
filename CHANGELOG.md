@@ -35,6 +35,11 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 - A corrupt or unreadable compiler cache entry is rebuilt individually. The build queue can show interrupted jobs without automatically resuming or reusing old inputs.
 
+### Diagnostics and updates
+
+- Failed automatic update checks can retry after 30 minutes on the next foreground visit. A successful check keeps the daily interval.
+- Compatibility previews distinguish app and game versions and let you identify build or launch failures. Unmeasured low-FPS values are left blank in the HUD CSV.
+
 ### Verification
 
 - Added source CI for app compilation and host regression tests, expanded the release runner's isolated QA coverage, and added opt-in guest frame-time export separate from Android display presentation timing.

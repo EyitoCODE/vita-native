@@ -48,7 +48,7 @@ final class CompatibilityReportText {
                         || Character.getType(cp) == Character.LINE_SEPARATOR
                         || Character.getType(cp) == Character.PARAGRAPH_SEPARATOR ? ' ' : cp)
                 .forEach(buffer::appendCodePoint);
-        String result = buffer.toString().strip();
+        String result = buffer.toString().trim();
         return result.isEmpty() ? "Unknown" : result;
     }
 }
