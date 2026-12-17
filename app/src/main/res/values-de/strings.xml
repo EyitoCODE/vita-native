@@ -268,4 +268,20 @@
     <string name="reset_settings_undo_hint">Du kannst das Zurücksetzen rückgängig machen, bevor du diese Meldung schließt.</string>
     <string name="reset_settings_undo">Zurücksetzen rückgängig machen</string>
     <string name="reset_settings_undo_stale">Die Einstellungen wurden nach dem Zurücksetzen geändert und nicht überschrieben.</string>
+
+    <string name="build_revision_after_build">Die installierte Version wird nach dem Build neu geprüft.</string>
+    <string name="build_revision_checking">Installierte Spielversion wird geprüft…</string>
+    <string name="build_revision_recovery">Eine frühere Spielaktualisierung muss wiederhergestellt werden. Die installierte Version ist noch nicht bestätigt.</string>
+    <string name="build_revision_not_prepared">Keine vorbereitete Spielkopie erkannt.</string>
+    <string name="build_revision_unknown">Installierte Version: nicht verfügbar</string>
+    <string name="build_revision_installed">Installierte Spielversion: %1$s</string>
+    <string name="build_update_running">Das Update wird geprüft und neu erstellt, bevor es die installierte Version ersetzt.</string>
+    <string name="build_update_checking">Metadaten des ausgewählten Updates werden geprüft…</string>
+    <string name="build_update_version_unavailable">Die Version des ausgewählten Updates konnte hier nicht gelesen werden. Der Builder prüft das Paket.</string>
+    <string name="build_update_wrong_title">Das ausgewählte Paket hat eine andere Titel-ID. Wähle das Update für dieses Spiel.</string>
+    <string name="build_update_wrong_type">Das ausgewählte Paket ist nicht als Spielupdate gekennzeichnet.</string>
+    <string name="build_update_wrong_edition">Das ausgewählte Update %1$s gehört laut Metadaten zu einer anderen Spielausgabe.</string>
+    <string name="build_update_not_newer">Das ausgewählte Update %1$s ist nicht neuer als die installierte Version.</string>
+    <string name="build_update_candidate">Ausgewählte Update-Version: %1$s. Der Builder prüft das Paket beim Erstellen.</string>
+    <string name="build_update_rebuild">Ein Update erstellt das native Modul neu. Plane Speicherplatz für temporäre Dateien und eine zusätzliche Spielkopie ein. Spielstände und DLC bleiben getrennt. Wird die Aktualisierung eines installierten Spiels vor dem Abschluss unterbrochen, versucht Vita Native, die vorherige Version wiederherzustellen. Nach einem erfolgreichen Update kann es nicht manuell zurückgesetzt werden.</string>
 </resources>

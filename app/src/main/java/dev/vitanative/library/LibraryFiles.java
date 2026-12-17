@@ -449,6 +449,10 @@ final class LibraryFiles {
         throw new IOException("This file does not have a recognized Vita PKG header.");
     }
 
+    GameUpdateReview.Revision updateMetadata(Uri uri) throws IOException {
+        return GameUpdateReview.read(packageSfo(uri));
+    }
+
     // PKG info entry 14 points to the plain SFO. Never load the game payload during a scan.
     private byte[] packageSfo(Uri uri) throws IOException {
         try (var fd = resolver.openFileDescriptor(uri, "r")) {

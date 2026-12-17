@@ -268,4 +268,20 @@
     <string name="reset_settings_undo_hint">You can undo this reset before closing this message.</string>
     <string name="reset_settings_undo">Undo reset</string>
     <string name="reset_settings_undo_stale">Settings changed after the reset. The app did not overwrite them.</string>
+
+    <string name="build_revision_after_build">Installed revision will refresh when the build ends.</string>
+    <string name="build_revision_checking">Checking installed game revision…</string>
+    <string name="build_revision_recovery">A previous game update needs storage recovery. The installed revision cannot be confirmed yet.</string>
+    <string name="build_revision_not_prepared">No prepared game copy detected.</string>
+    <string name="build_revision_unknown">Installed revision: unavailable</string>
+    <string name="build_revision_installed">Installed game revision: %1$s</string>
+    <string name="build_update_running">The update is checked and rebuilt before it replaces the installed revision.</string>
+    <string name="build_update_checking">Checking selected update metadata…</string>
+    <string name="build_update_version_unavailable">Selected update revision could not be read here. The builder will check the package.</string>
+    <string name="build_update_wrong_title">The selected package lists a different title ID. Choose the update for this game.</string>
+    <string name="build_update_wrong_type">The selected package is not listed as a game update.</string>
+    <string name="build_update_wrong_edition">Selected update %1$s lists a different edition than the prepared game.</string>
+    <string name="build_update_not_newer">Selected update %1$s is not newer than the installed revision.</string>
+    <string name="build_update_candidate">Selected update revision: %1$s. The builder still verifies the package.</string>
+    <string name="build_update_rebuild">An update rebuilds the native module. Allow space for staging and an extra game copy. Saves and DLC stay separate. If an update to an installed game is interrupted before it finishes, Vita Native tries to recover the previous revision. There is no rollback button after a successful update.</string>
 </resources>

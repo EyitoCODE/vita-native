@@ -48,12 +48,59 @@ public final class BuildSourceInfoTest {
                 "reject malformed executable header");
         rejects(() -> check(Map.of(SFO, title, "eboot.bin", arm), "PCSA00011", true));
         rejects(() -> check(Map.of("eboot.bin", arm), "PCSE00240", true));
+        reviewGameUpdate();
         System.out.println("First-build source detection and ZIP preflight tests passed.");
     }
 
+    private static void reviewGameUpdate() throws Exception {
+        var root = Files.createTempDirectory("vita-update-metadata-fixture-");
+        String id = "PCSE00240";
+        String content = "FIXTURE-PCSE00240-00001";
+        try {
+            var absent = GameUpdateReview.installed(root, id, false);
+            require(!absent.prepared() && !absent.recovering() && absent.revision() == null,
+                    "unprepared title does not infer a version");
+            var meta = root.resolve("fs/app0/sce_sys/param.sfo");
+            Files.createDirectories(meta.getParent());
+            Files.write(meta, sfo(id, "Fixture", "01.09", "gd", content));
+            var installed = GameUpdateReview.installed(root, id, true);
+            require(installed.revision().version().equals("01.09"), "read installed app revision from prepared metadata");
+            var next = GameUpdateReview.read(sfo(id, "Fixture", "01.10", "gp", content));
+            require(GameUpdateReview.compare(id, installed, next) == GameUpdateReview.Candidate.REVIEWED,
+                    "newer matching title metadata");
+            require(GameUpdateReview.compare(id, installed, GameUpdateReview.read(sfo(id, "Fixture", "01.9", "gp", content)))
+                    == GameUpdateReview.Candidate.NOT_NEWER, "compare revisions numerically");
+            require(GameUpdateReview.compare(id, installed, GameUpdateReview.read(sfo(id, "Fixture", "01.10", "gd", content)))
+                    == GameUpdateReview.Candidate.NOT_UPDATE, "base-game package is not an update");
+            require(GameUpdateReview.compare(id, installed, GameUpdateReview.read(sfo("PCSF00016", "Fixture", "01.10", "gp", content)))
+                    == GameUpdateReview.Candidate.WRONG_TITLE, "wrong regional title ID");
+            require(GameUpdateReview.compare(id, installed, GameUpdateReview.read(sfo(id, "Fixture", "01.10", "gp", "OTHER-EDITION")))
+                    == GameUpdateReview.Candidate.WRONG_EDITION, "same title with a different content ID");
+            require(GameUpdateReview.compare(id, installed, null) == GameUpdateReview.Candidate.UNVERIFIED,
+                    "missing provider metadata remains unknown");
+            require(GameUpdateReview.compare(id, installed, GameUpdateReview.read(sfo(id, "Fixture", "bogus", "gp", content)))
+                    == GameUpdateReview.Candidate.UNVERIFIED, "unknown version is never treated as newer");
+            Files.createDirectory(root.resolve(".update"));
+            var recovering = GameUpdateReview.installed(root, id, true);
+            require(recovering.recovering() && recovering.revision() == null, "do not report in-flight swap as installed");
+            require(Files.isDirectory(root.resolve(".update")), "preview does not run recovery");
+            Files.delete(root.resolve(".update"));
+            Files.write(meta, sfo("PCSF00016", "Fixture", "01.10", "gd", content));
+            require(GameUpdateReview.installed(root, id, true).revision() == null, "mismatched prepared metadata stays unavailable");
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
     private static byte[] sfo(String id, String name, String version) {
-        String[] names = {"TITLE_ID", "TITLE", "APP_VER"};
-        String[] values = {id, name, version};
+        return sfo(id, name, version, "", "");
+    }
+
+    private static byte[] sfo(String id, String name, String version, String category, String contentId) {
+        String[] names = {"TITLE_ID", "TITLE", "APP_VER", "CATEGORY", "CONTENT_ID"};
+        String[] values = {id, name, version, category, contentId};
         int keyStart = 20 + 16 * names.length;
         int valueStart = keyStart;
         for (String key : names) valueStart += key.length() + 1;

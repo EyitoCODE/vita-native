@@ -31,6 +31,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Builds, saves, and storage
 
+- The build screen identifies the prepared game revision and previews update metadata when readable. It explains the native rebuild and the difference between interrupted-update recovery and rollback after success.
+
 - Added clearer build-stage errors and [opt-in background alerts](docs/build-result-alerts.md) for completed or failed builds. Retrying an interrupted patched launch can reclaim incomplete game-data staging.
 - Hardened save import and restore so an incomplete scan or a backup tree that exceeds safe limits cannot replace live saves.
 - Added **Settings → Library → Space** cleanup for individual or all listed temporary files and rebuildable caches, with warnings before deletion. It keeps playable builds, current saves, backups, DLC, firmware, and unverified or active compiler workspaces out of cleanup.

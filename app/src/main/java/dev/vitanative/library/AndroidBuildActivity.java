@@ -42,6 +42,11 @@ public final class AndroidBuildActivity extends Activity {
     private Uri updatePackage;
     private boolean updateSubmitted;
     private Button updatePicker;
+    private TextView updateReviewRow;
+    private GameUpdateReview.Installed reviewedInstalled;
+    private GameUpdateReview.Revision reviewedUpdate;
+    private boolean checkingUpdate, wasUpdating;
+    private int updateReviewSequence;
     private static final int PROGRESS_MAX = 1000;
     private static final int LOW_BATTERY_PERCENT = 20;
     private static final int BG = BrandColors.BACKGROUND;
@@ -171,8 +176,8 @@ public final class AndroidBuildActivity extends Activity {
 
         TextView title = text(page, getString(R.string.build_title, target.gameName), 24, FG, true);
         title.setAccessibilityHeading(true);
-        String subtitle = (target.gameVersion.isEmpty() ? "" : target.gameVersion + " · ")
-                + target.titleId + (target.experimental() ? " · Experimental build" : " · On-device native module build");
+        String subtitle = target.titleId
+                + (target.experimental() ? " · Experimental build" : " · On-device native module build");
         text(page, subtitle, 14, MUTED, false).setPadding(0, dp(4), 0, dp(12));
 
         nextStep = button(page, getString(R.string.build_jump_game), true, this::jumpToNextStep);
@@ -212,12 +217,14 @@ public final class AndroidBuildActivity extends Activity {
         selectedSource.setVisibility(View.GONE);
         gameFeedback = text(gameCard, "", 13, MUTED, false);
         gameFeedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        updateReviewRow = text(gameCard, "", 13, MUTED, false);
+        updateReviewRow.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LibraryFiles.Vita3kSource vita3k = new LibraryFiles(this).vita3kSource();
         if (AndroidBuildService.supportsGameLicense(this)) {
             if (HostedBuild.experimentalEnabled(this)) {
                 updatePicker = button(gameCard, "Add game update PKG (optional)", false, () -> {
                     if (updatePackage == null) pick(GAME_UPDATE);
-                    else { updatePackage = null; renderState(); }
+                    else { updatePackage = null; inspectUpdateMetadata(); renderState(); }
                 });
             }
             Button licenseButton = button(gameCard, getString(R.string.build_game_license), false, () -> pick(GAME_LICENSE));
@@ -280,7 +287,7 @@ public final class AndroidBuildActivity extends Activity {
         timingReportButton = button(buildCard, getString(R.string.build_timing_preview), false, this::previewTimings);
         timingReportButton.setVisibility(View.GONE);
         reportButton = button(buildCard, getString(R.string.report_compatibility), false,
-                () -> CompatibilityReport.open(this, target.titleId, target.gameName, target.gameVersion));
+                () -> CompatibilityReport.open(this, target.titleId, target.gameName, reportGameVersion()));
         reportButton.setVisibility(View.GONE);
 
         if (saved == null && updatePicker != null && !hasPendingBuild())
@@ -297,6 +304,7 @@ public final class AndroidBuildActivity extends Activity {
         if (!firmwareOnly) {
             buildFolderSpace.setText(BuildFolderSpace.summary(this, new VitaNativeStorage(this).location()));
             nextDestinationCheck = 0;
+            if (!hasPendingBuild()) inspectUpdateMetadata();
         }
         handler.post(update);
     }
@@ -422,7 +430,11 @@ public final class AndroidBuildActivity extends Activity {
             android.util.Log.w("VitaNativeBuild", "Build input provider offers temporary access", temporaryGrant);
         }
         if (request == GAME || request == GAME_FOLDER) {
-            if (!data.getData().equals(game)) { license = null; updatePackage = null; }
+            if (!data.getData().equals(game)) {
+                license = null;
+                updatePackage = null;
+                inspectUpdateMetadata();
+            }
             game = data.getData();
             checkGameFolder();
         }
@@ -431,6 +443,7 @@ public final class AndroidBuildActivity extends Activity {
         else if (request == GAME_UPDATE) {
             updatePackage = data.getData();
             if (!hasPendingBuild()) AndroidBuildService.clearResult(target.titleId);
+            inspectUpdateMetadata();
         }
         startError = "";
         renderState();
@@ -491,6 +504,64 @@ public final class AndroidBuildActivity extends Activity {
         }, "vita-game-folder-check").start();
     }
 
+    private void inspectUpdateMetadata() {
+        int generation = ++updateReviewSequence;
+        Uri uri = updatePackage;
+        HostedBuild build = target;
+        checkingUpdate = true;
+        reviewedUpdate = null;
+        new Thread(() -> {
+            var installed = GameUpdateReview.installed(build.root, build.titleId, build.hasData());
+            GameUpdateReview.Revision candidate = null;
+            if (uri != null) {
+                try { candidate = new LibraryFiles(this).updateMetadata(uri); }
+                catch (IOException | RuntimeException unavailable) { /* Streaming providers may lack preview metadata. */ }
+            }
+            var selected = candidate;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || generation != updateReviewSequence
+                        || target != build || !java.util.Objects.equals(uri, updatePackage)) return;
+                reviewedInstalled = installed;
+                reviewedUpdate = selected;
+                checkingUpdate = false;
+                renderState();
+            });
+        }, "vita-update-metadata").start();
+    }
+
+    private String reportGameVersion() {
+        var installed = reviewedInstalled;
+        if (checkingUpdate) return "";
+        if (installed != null && installed.revision() != null) return installed.revision().version();
+        return target.hasData() ? "" : target.gameVersion;
+    }
+
+    private String updateReview(boolean building) {
+        var live = reviewedInstalled;
+        String installed;
+        if (building) installed = getString(R.string.build_revision_after_build);
+        else if (checkingUpdate || live == null) installed = getString(R.string.build_revision_checking);
+        else if (live.recovering()) installed = getString(R.string.build_revision_recovery);
+        else if (!live.prepared()) installed = getString(R.string.build_revision_not_prepared);
+        else if (live.revision() == null || live.revision().version().isEmpty())
+            installed = getString(R.string.build_revision_unknown);
+        else installed = getString(R.string.build_revision_installed, live.revision().version());
+        if (updatePackage == null) return installed;
+
+        String detail;
+        if (building) detail = getString(R.string.build_update_running);
+        else if (checkingUpdate) detail = getString(R.string.build_update_checking);
+        else detail = switch (GameUpdateReview.compare(target.titleId, live, reviewedUpdate)) {
+            case UNVERIFIED -> getString(R.string.build_update_version_unavailable);
+            case WRONG_TITLE -> getString(R.string.build_update_wrong_title);
+            case NOT_UPDATE -> getString(R.string.build_update_wrong_type);
+            case WRONG_EDITION -> getString(R.string.build_update_wrong_edition, reviewedUpdate.version());
+            case NOT_NEWER -> getString(R.string.build_update_not_newer, reviewedUpdate.version());
+            case REVIEWED -> getString(R.string.build_update_candidate, reviewedUpdate.version());
+        };
+        return installed + "\n" + detail;
+    }
+
     private boolean hasGameInput() {
         return target.hasData() || game != null && !checkingGame && !gameRejected;
     }
@@ -511,8 +582,8 @@ public final class AndroidBuildActivity extends Activity {
                 .append(" available (2.0 GB minimum).\n")
                 .append("• Time & background: runs in the background and can take several minutes. Do not force-close the app.\n")
                 .append("• Power: keep your device charged while building.");
-        if (updatePackage != null) message.append("\n\nThe new version will use a generated game profile. "
-                + "Allow space for a second game copy and the update. Saves and DLC stay separate.");
+        if (updatePackage != null) message.append("\n\n").append(updateReview(false)).append("\n\n")
+                .append(getString(R.string.build_update_rebuild));
         if (battery.percent >= 0 && !battery.charging && battery.percent < LOW_BATTERY_PERCENT) {
             message.append("\n\nWarning: Battery is at ").append(battery.percent)
                     .append("% and not charging. Plug in a charger so Android does not stop the build.");
@@ -758,6 +829,9 @@ public final class AndroidBuildActivity extends Activity {
             }
         }
         boolean busy = starting || activeBuild || queuedBuild;
+        if (wasUpdating && !busy) inspectUpdateMetadata();
+        wasUpdating = busy;
+        checklistText(updateReviewRow, updateReview(activeBuild || starting));
         boolean ready = !busy && updatePackage == null && target.ready();
         boolean hasData = target.hasData();
 
