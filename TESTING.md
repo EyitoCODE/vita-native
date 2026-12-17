@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Larger library text
+
+Use a small handset or handheld at 130%, 150%, and 200% Android system font size in both orientations. Verify filters, Add / Build, game title, status, and selected game actions wrap without clipping and both actions remain reachable by scrolling. With a controller check filter switching, top and bottom card boundaries, returning from Play through Game settings to the selected card, and selection after rotating. Recheck the normal-size landscape rail. See the [library text follow-up](docs/reviews/2026-12-17-library-large-text-followup.md).
+
 ## Community report metadata
 
 On Android, open Community compatibility with a legacy cache and while offline. Old rows should still open their issues and show an unavailable issue date. A failed refresh must leave counts and the last successful fetch intact. After an explicit successful refresh, confirm a search miss still shows the saved total and issue dates are labeled separately from the fetch date. See the [community report follow-up](docs/reviews/2026-12-17-community-report-dates-followup.md).

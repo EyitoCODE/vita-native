@@ -16,6 +16,12 @@ final class LibraryGrid {
         return widthDp < 840 ? 3 : 4;
     }
 
+    static boolean stackForText(float fontScale) { return fontScale >= 1.3f; }
+
+    static int columns(int widthDp, int heightDp, float fontScale) {
+        return stackForText(fontScale) ? 1 : columns(widthDp, heightDp);
+    }
+
     static int selection(List<String> ids, String current) {
         return ids.isEmpty() ? STAY : current == null ? 0 : Math.max(0, ids.indexOf(current));
     }

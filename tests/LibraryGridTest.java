@@ -10,6 +10,11 @@ public final class LibraryGridTest {
         expect(3, LibraryGrid.columns(800, 1280), "tablet portrait");
         expect(4, LibraryGrid.columns(900, 1200), "wide tablet portrait");
         expect(0, LibraryGrid.columns(960, 420), "handheld rail");
+        expect(2, LibraryGrid.columns(390, 844, 1.29f), "standard text phone");
+        expect(1, LibraryGrid.columns(390, 844, 1.3f), "large text phone");
+        expect(1, LibraryGrid.columns(960, 420, 2.0f), "large text handheld scrolls vertically");
+        expect(0, LibraryGrid.columns(960, 420, 1.0f), "standard text keeps the landscape rail");
+        expect(1, LibraryGrid.columns(900, 1200, 1.5f), "large text on a wide tablet");
         expect(LibraryGrid.STAY, LibraryGrid.selection(List.of(), "C"), "empty filter");
         expect(2, LibraryGrid.selection(List.of("A", "B", "C"), "C"), "restore visible game");
         expect(0, LibraryGrid.selection(List.of("A", "B"), "C"), "replace hidden selection");

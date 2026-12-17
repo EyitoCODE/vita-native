@@ -6,6 +6,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Library, controls, and setup
 
+- At larger Android text sizes, the library stacks its filters, cards, and game actions in a scrollable column with wrapping labels.
 - The library distinguishes an empty view from folders that are unavailable or still loading, and offers a refresh without removing any links.
 - A manually linked folder can be replaced in place through the Android picker without moving its files or changing the priority of other folders.
 

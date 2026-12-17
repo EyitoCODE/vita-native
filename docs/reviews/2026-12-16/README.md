@@ -27,6 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [library text follow-up](../2026-12-17-library-large-text-followup.md) for a scrollable layout at larger system font sizes.
+
 - See the [community report follow-up](../2026-12-17-community-report-dates-followup.md) for issue dates, fetch freshness, and matching versus saved counts.
 
 - See the [build accessibility follow-up](../2026-12-17-build-accessibility-followup.md) for build-stage announcements and progress details.
