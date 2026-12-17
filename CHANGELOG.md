@@ -10,10 +10,14 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 - Added an adaptive portrait library grid with D-pad focus navigation, plus the optional per-profile **My games only** catalog filter.
 - Updated in-game Android styling and added an explicit **Touch** mode in compatible runtimes. A debug-only DualSense test can check what Android reports; the touchpad is not mapped to Vita touch.
 
+- Added a compact launcher menu for Library, Builds and Storage, with clearer toolbar icons and visible focus. My Games keeps eligible queued or prepared titles visible and offers a shortcut to relink unavailable folders.
+
 ### Game patches
 
 - Added a [regional patch catalog](patches/SUPPORT.md) with exact game-build targets, contributors, and evidence levels. The offline desktop wizard and CLI can author, verify, export, and independently select patches from multiple packs.
 - Added an [Android patch-plan preview](docs/android-patch-plan-preview.md) for eligible hosted builds. Preview and verify the selected mix before compiling or launching it. Patched builds and saves stay separate from stock **Play**. Catalog entries are not automatically enabled; compatibility still depends on the exact game version and device.
+
+- Hardened the Android-packaged analyzer so it rejects invalid module table boundaries instead of reading past them.
 
 ### Achievements and Vita3K
 
@@ -32,5 +36,9 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 - Added source CI for app compilation and host regression tests, expanded the release runner's isolated QA coverage, and added opt-in guest frame-time export separate from Android display presentation timing.
 - A production-signed in-place upgrade is still pending. See the [release checklist](TESTING.md) and [upgrade gate](docs/releasing.md#0150-upgrade-gate).
 
-<!-- Integration note: add @stiben7 and describe only the changes actually carried forward from
-https://github.com/EyitoCODE/vita-native/pull/7 and https://github.com/EyitoCODE/vita-native/pull/8. -->
+### Contributor credits
+
+- [**stiben7**](https://github.com/stiben7): Back, Library and Settings icon artwork and compact launcher navigation from [#7](https://github.com/EyitoCODE/vita-native/pull/7); the cleaner local-games view proposed in [#8](https://github.com/EyitoCODE/vita-native/pull/8).
+- [**MrMemeKnight**](https://github.com/MrMemeKnight): Android analyzer table-bound checks from [#12](https://github.com/EyitoCODE/vita-native/pull/12) and catalog-visibility regression cases from [#13](https://github.com/EyitoCODE/vita-native/pull/13).
+
+See the [integration review](docs/reviews/2026-12-17-pr-integration.md) for what was adapted and what was left out.
