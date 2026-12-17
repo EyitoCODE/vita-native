@@ -291,7 +291,7 @@ public final class AndroidBuildActivity extends Activity {
         timingReportButton = button(buildCard, getString(R.string.build_timing_preview), false, this::previewTimings);
         timingReportButton.setVisibility(View.GONE);
         reportButton = button(buildCard, getString(R.string.report_compatibility), false,
-                () -> CompatibilityReport.open(this, target.titleId, target.gameName, reportGameVersion()));
+                () -> CompatibilityReport.open(this, target.titleId, target.gameName, reportGameVersion(), target));
         reportButton.setVisibility(View.GONE);
 
         if (saved == null && updatePicker != null && !hasPendingBuild())

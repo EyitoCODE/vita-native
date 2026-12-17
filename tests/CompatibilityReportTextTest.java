@@ -20,6 +20,29 @@ public final class CompatibilityReportTextTest {
         check(lineSafe.lines().filter(s -> s.startsWith("Result:")).count() == 1, "one structured result line");
         check(lineSafe.lines().filter(s -> s.startsWith("Android:")).count() == 1, "one structured OS line");
         check(lineSafe.endsWith("Failure phase: Unknown"), "unconfirmed phase stays unknown");
+        String fingerprint = "0123456789abcdef".repeat(4);
+        var technical = new CompatibilityReportText.Technical("01.00", "01.09", fingerprint,
+                true, fingerprint, 2, "30");
+        check(CompatibilityReportText.withTechnical(normal, technical, false).equals(normal),
+                "technical fields are excluded by default");
+        String included = CompatibilityReportText.withTechnical(normal, technical, true);
+        check(included.startsWith(normal + "\n\nCurrent stock configuration (not measured during play)"),
+                "keep the original report parser fields and distinguish configuration from measurement");
+        for (String label : new String[]{"Stock SFO version: 01.00", "Prepared game app version: 01.09",
+                "Packaged runtime SHA-256 prefix: 0123456789abcdef", "Configured GPU driver: Custom",
+                "Configured render scale: 2x", "Requested guest frame rate: 30 FPS"})
+            check(included.contains(label), label);
+        check(!included.contains(fingerprint), "short fingerprints only");
+        String unsafe = CompatibilityReportText.withTechnical(normal,
+                new CompatibilityReportText.Technical("01.00\nRuntime: override", "/personal/param.sfo",
+                        "C:/private/libmain.so", true, "content://private/driver.zip", 9999, "60\nResult: fake"), true);
+        for (String privatePart : new String[]{"private/", "personal/", "override", "fake", "9999"})
+            check(!unsafe.contains(privatePart), "do not emit unvalidated extra field text");
+        check(unsafe.contains("Packaged runtime SHA-256 prefix: Unknown")
+                && unsafe.contains("Configured GPU driver: Custom (stored ZIP SHA-256 prefix: Unknown)"),
+                "missing hashes do not imply a tested runtime or driver");
+        check(CompatibilityReportText.withTechnical(normal, null, true).equals(normal),
+                "missing context still permits a basic report");
         System.out.println("Compatibility report preview tests passed.");
     }
 

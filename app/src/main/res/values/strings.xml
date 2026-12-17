@@ -313,4 +313,8 @@
     <string name="patch_selection_saved_status">Last build status for this saved mix: %1$s</string>
     <string name="patch_verified_review">%1$s\n\nVerified entries: %2$d. Verify and save checked the stock executable, not the compiled patch build. Check and play rechecks the exact cached build; if it is missing, stale or damaged, it will not launch. Return to the library for stock Play and your original saves.</string>
     <string name="patch_check_and_play">Check and play patched</string>
+
+    <string name="report_include_stock_context">Include current stock game, runtime, and graphics settings</string>
+    <string name="report_context_checking">Checking current configuration…</string>
+    <string name="report_context_unavailable">Technical details are unavailable. Only the basic report will be shared.</string>
 </resources>

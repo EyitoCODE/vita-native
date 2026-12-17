@@ -49,6 +49,10 @@ Use an isolated update-capable Android build to check a first import to internal
 
 In an isolated Android profile with a disposable hosted build and synthetic packs, verify the plan shows both revision fields and the target checksum prefix. Toggle an overlapping patch and a compatible patch to check conflict and unsaved labels. A previously built mix must not be shown as current while the checkboxes describe a different draft. After **Verify and save**, use **Check and play patched** with an exact, missing, stale, and corrupted cached build; only the exact build should launch. Confirm stock Play and saves are unchanged.
 
+## Optional compatibility report context
+
+In an isolated Android app with a prepared hosted game, open a compatibility preview. The basic report must be unchanged until **Include current stock game, runtime, and graphics settings** is checked. Confirm that checking adds only the reviewed technical fields, unchecking removes them, and Cancel does not share anything. Verify the same preview text is passed to the chosen share sheet or GitHub draft without submitting a test report. Check unknown runtime and custom-driver revisions as well as build/launch failures. See the [compatibility context follow-up](docs/reviews/2026-12-17-compatibility-context-followup.md).
+
 ## Game update metadata preview
 
 On an isolated update-capable build, select a same-region update, an older or equal update, a different edition, and a package from a streaming document provider. Verify that the prepared title revision comes from local metadata, the selected update remains advisory, and an unreadable candidate is marked unknown. Queue a disposable update, cancel or interrupt it, and confirm the preview does not report staged files as installed. On a successful test update the installed revision should refresh. Verify saves and DLC separately; do not run a production upgrade for this source check.

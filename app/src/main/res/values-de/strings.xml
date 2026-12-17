@@ -313,4 +313,8 @@
     <string name="patch_selection_saved_status">Letzter Build-Status dieser gespeicherten Auswahl: %1$s</string>
     <string name="patch_verified_review">%1$s\n\nGeprüfte Einträge: %2$d. Die Prüfung galt der unveränderten ausführbaren Datei, nicht dem kompilierten Patch-Build. „Prüfen und spielen“ kontrolliert den genauen gespeicherten Build erneut. Fehlt er oder ist er veraltet oder beschädigt, wird nichts gestartet. Das unveränderte Spiel und deine ursprünglichen Spielstände findest du in der Bibliothek.</string>
     <string name="patch_check_and_play">Patches prüfen und spielen</string>
+
+    <string name="report_include_stock_context">Aktuelles unverändertes Spiel, Laufzeit und Grafikeinstellungen einbeziehen</string>
+    <string name="report_context_checking">Aktuelle Konfiguration wird geprüft…</string>
+    <string name="report_context_unavailable">Technische Details sind nicht verfügbar. Es wird nur der Basisbericht geteilt.</string>
 </resources>

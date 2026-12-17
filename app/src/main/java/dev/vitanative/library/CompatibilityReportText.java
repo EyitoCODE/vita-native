@@ -17,7 +17,34 @@ final class CompatibilityReportText {
         FailurePhase(String label) { this.label = label; }
     }
 
+    record Technical(String sfoVersion, String preparedVersion, String runtimeSha, boolean customDriver,
+                     String driverSha, int renderScale, String requestedFps) {}
+
     private CompatibilityReportText() {}
+
+    static String withTechnical(String summary, Technical context, boolean include) {
+        if (!include || context == null) return summary;
+        String scale = context.renderScale() == 0 ? "Default"
+                : context.renderScale() >= 1 && context.renderScale() <= 6 ? context.renderScale() + "x" : "Unknown";
+        String frameRate = switch (context.requestedFps() == null ? "" : context.requestedFps()) {
+            case "", "0" -> "Game default";
+            case "30", "60", "90", "120" -> context.requestedFps() + " FPS";
+            default -> "Unknown";
+        };
+        String driver = !context.customDriver() ? "System"
+                : "Custom (stored ZIP SHA-256 prefix: " + shaPrefix(context.driverSha()) + ")";
+        return summary + "\n\nCurrent stock configuration (not measured during play)"
+                + "\nStock SFO version: " + version(context.sfoVersion())
+                + "\nPrepared game app version: " + version(context.preparedVersion())
+                + "\nPackaged runtime SHA-256 prefix: " + shaPrefix(context.runtimeSha())
+                + "\nConfigured GPU driver: " + driver
+                + "\nConfigured render scale: " + scale
+                + "\nRequested guest frame rate: " + frameRate;
+    }
+
+    private static String shaPrefix(String value) {
+        return value != null && value.matches("[a-f0-9]{64}") ? value.substring(0, 16) : "Unknown";
+    }
 
     static String subject(String title, String name) {
         return "Vita Native compatibility - " + titleId(title) + " - " + line(name);

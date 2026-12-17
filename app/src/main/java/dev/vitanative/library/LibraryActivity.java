@@ -1840,7 +1840,8 @@ public final class LibraryActivity extends Activity {
         action(areas, "Local compatibility and recommendations", false, () -> localCompatibility(game));
         action(areas, "Community compatibility", false, () -> new CommunityReports(this, game.titleId()));
         action(areas, getString(R.string.report_compatibility), false,
-                () -> CompatibilityReport.open(this, game.titleId(), game.name(), game.version()));
+                () -> CompatibilityReport.open(this, game.titleId(), game.name(), game.version(),
+                        hostedSetup(game) == null ? null : hostedBuildFor(game)));
     }
 
     private Intent gameLink(Game game) {
