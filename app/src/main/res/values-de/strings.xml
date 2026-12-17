@@ -239,4 +239,16 @@
     <string name="build_timing_preview">Build-Zeiten prüfen</string>
     <string name="build_timing_preview_body">Kopiere diesen Bericht, um Build-Zeiten zu teilen. Rohprotokolle, Dateipfade sowie Spiel- und Gerätekennungen sind nicht enthalten.\\n\\n%1$s</string>
     <string name="build_timing_copy">Zeitbericht kopieren</string>
+
+    <string name="setting_value_source">%1$s · %2$s</string>
+    <string name="setting_source_app">App-Standard</string>
+    <string name="setting_source_profile">Profileinstellung</string>
+    <string name="setting_source_inherited_app">Übernimmt App-Standard</string>
+    <string name="setting_source_inherited_profile">Übernimmt Profileinstellung</string>
+    <string name="setting_source_game">Spielspezifische Einstellung</string>
+    <string name="setting_source_game_default">Spielstandard</string>
+    <string name="setting_source_mixed_game">Gemischt: Spiel und Standardwerte</string>
+    <string name="setting_source_mixed_profile">Gemischt: Profil und App-Standard</string>
+    <string name="setting_use_profile">Profilstandard verwenden</string>
+    <string name="setting_use_app">Auf App-Standard zurücksetzen</string>
 </resources>

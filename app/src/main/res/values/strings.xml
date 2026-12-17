@@ -239,4 +239,16 @@
     <string name="build_timing_preview">Review build timings</string>
     <string name="build_timing_preview_body">Copy this report to share build timings. It leaves out raw logs, file paths, and game or device identifiers.\\n\\n%1$s</string>
     <string name="build_timing_copy">Copy timing report</string>
+
+    <string name="setting_value_source">%1$s · %2$s</string>
+    <string name="setting_source_app">App default</string>
+    <string name="setting_source_profile">Profile setting</string>
+    <string name="setting_source_inherited_app">Inherits app default</string>
+    <string name="setting_source_inherited_profile">Inherits profile setting</string>
+    <string name="setting_source_game">Game override</string>
+    <string name="setting_source_game_default">Game default</string>
+    <string name="setting_source_mixed_game">Mixed: game and defaults</string>
+    <string name="setting_source_mixed_profile">Mixed: profile and app defaults</string>
+    <string name="setting_use_profile">Use profile default</string>
+    <string name="setting_use_app">Reset to app default</string>
 </resources>

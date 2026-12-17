@@ -2667,7 +2667,8 @@ public final class LibraryActivity extends Activity {
 
     private void runtimeOptionRow(LinearLayout page, Game game, org.json.JSONObject option) {
         String label = option.optString("label");
-        String current = RuntimeSettings.label(preferences, game, option);
+        var readout = RuntimeSettings.readout(preferences, game, option);
+        String current = settingReadout(readout.value(), readout.source());
         String tag = "runtime." + option.optString("key");
         settingRow(page, label, current, () -> {
             boolean controller = !getWindow().getDecorView().isInTouchMode();
@@ -3273,12 +3274,11 @@ public final class LibraryActivity extends Activity {
         heading(page, "Adds generated frames between game frames. It does not raise the game’s native FPS.", 15, SUBTLE);
         boolean ready = FrameGeneration.ready(this);
         boolean zero = FrameGeneration.zeroAvailable(this);
-        boolean inherited = game != null && !preferences.contains(key(game, "lsfg"));
         int savedEngine = effectiveChoice(game, "lsfg");
         var engine = PerformanceOptions.engine(savedEngine, ready, zero);
         boolean unavailable = engine == PerformanceOptions.Engine.OFF && savedEngine > 1;
-        settingRow(page, "Frame generation engine", RuntimeSettings.settingValue(
-                unavailable ? "Off · saved engine unavailable" : engine.label, savedEngine <= 1, inherited),
+        settingRow(page, "Frame generation engine", settingReadout(
+                unavailable ? "Off · saved engine unavailable" : engine.label, choiceSource(game, "lsfg")),
                 () -> chooseFrameGenerationEngine(game, ready, zero)).setTag("frame-generation-engine");
         int suggestion = GraphicsPolicy.recommend(this);
         String advice = suggestion == 3 ? "ZeroFG 2×" : suggestion == 2 ? "Lossless Scaling 2×" : "Off";
@@ -3329,7 +3329,7 @@ public final class LibraryActivity extends Activity {
         var choices = PerformanceOptions.engineChoices(losslessReady, zeroAvailable);
         boolean inherit = game != null;
         var labels = new java.util.ArrayList<String>();
-        if (inherit) labels.add("Use global default");
+        if (inherit) labels.add(getString(R.string.setting_use_profile));
         int checked = inherit ? 0 : -1;
         int saved = preferences.getInt(key, 1);
         for (var engine : choices) {
@@ -3436,12 +3436,12 @@ public final class LibraryActivity extends Activity {
                 && !preferences.contains(key(game, y));
         String current = SettingsValues.dimensionLabel(ratio, w, h);
         String tag = "dimensions." + prefix;
-        settingRow(page, label, RuntimeSettings.settingValue(current, false, inherited), () -> {
+        settingRow(page, label, settingReadout(current, choiceSource(game, x, y)), () -> {
             boolean controller = !getWindow().getDecorView().isInTouchMode();
             var values = SettingsValues.dimensions(ratio, w, h);
             java.util.ArrayList<String> labels = new java.util.ArrayList<>();
             int offset = game != null ? 1 : 0;
-            if (offset != 0) labels.add("Use global default");
+            if (offset != 0) labels.add(getString(R.string.setting_use_profile));
             int checked = inherited ? 0 : -1;
             for (var value : values) {
                 labels.add(value.label());
@@ -3491,9 +3491,8 @@ public final class LibraryActivity extends Activity {
     private void driverSettings(LinearLayout page, Game game) {
         GpuDrivers drivers = new GpuDrivers(this);
         String uri = driverUri(game);
-        boolean inherited = game != null && !preferences.contains(key(game, "driver_uri"));
-        heading(page, "Current driver", 20, TEXT);
-        settingRow(page, "Select GPU driver", drivers.label(uri) + (inherited ? " · inherited" : ""),
+        heading(page, "Driver selection", 20, TEXT);
+        settingRow(page, "Select GPU driver", settingReadout(drivers.label(uri), choiceSource(game, "driver_uri")),
                 () -> chooseGpuDriver(game, drivers, driverUri(game))).setTag("gpu-driver-picker");
         if (drivers.mismatch(drivers.lookup(uri))) {
             heading(page, "The selected ZIP declares a different GPU family. Choose the system driver.", 15, SUBTLE);
@@ -3519,7 +3518,7 @@ public final class LibraryActivity extends Activity {
         var choices = new java.util.ArrayList<String>();
         if (game != null) {
             choices.add(null);
-            labels.add("Use global driver");
+            labels.add(getString(R.string.setting_use_profile));
         }
         int checked = inherited ? 0 : current.isEmpty() ? choices.size() : -1;
         choices.add("");
@@ -3964,6 +3963,28 @@ public final class LibraryActivity extends Activity {
         return game == null ? name : "game." + game.titleId() + "." + name;
     }
 
+    private SettingsValues.Source choiceSource(Game game, String... names) {
+        int overrides = 0, profileValues = 0;
+        for (String name : names) {
+            if (game != null && preferences.contains(key(game, name))) overrides++;
+            if (preferences.contains(key(null, name))) profileValues++;
+        }
+        return SettingsValues.source(game != null, false, names.length, overrides, profileValues);
+    }
+
+    private String settingReadout(String value, SettingsValues.Source source) {
+        return getString(R.string.setting_value_source, value, getString(switch (source) {
+            case APP_DEFAULT -> R.string.setting_source_app;
+            case PROFILE_SETTING -> R.string.setting_source_profile;
+            case INHERITED_APP_DEFAULT -> R.string.setting_source_inherited_app;
+            case INHERITED_PROFILE -> R.string.setting_source_inherited_profile;
+            case GAME_OVERRIDE -> R.string.setting_source_game;
+            case GAME_DEFAULT -> R.string.setting_source_game_default;
+            case MIXED_GAME -> R.string.setting_source_mixed_game;
+            case MIXED_PROFILE -> R.string.setting_source_mixed_profile;
+        }));
+    }
+
     private int effectiveChoice(Game game, String name) {
         return preferences.getInt(key(game, name), preferences.getInt(name, 0));
     }
@@ -3987,12 +4008,11 @@ public final class LibraryActivity extends Activity {
         int first = defaultIndex == 0 ? 0 : 1;
         int effective = effectiveChoice(game, name);
         if (first == 1 && effective == 0) effective = defaultIndex;
-        String current = RuntimeSettings.settingValue(options[effective], effective == defaultIndex,
-                override && !preferences.contains(preference));
+        String current = settingReadout(options[effective], choiceSource(game, name));
         settingRow(page, label, current, () -> {
             boolean controller = !getWindow().getDecorView().isInTouchMode();
             java.util.ArrayList<String> choices = new java.util.ArrayList<>();
-            if (override) choices.add("Use global default");
+            if (override) choices.add(getString(R.string.setting_use_profile));
             for (int i = first; i < options.length; i++) {
                 choices.add(options[i] + (i == defaultIndex ? " (default)" : ""));
             }

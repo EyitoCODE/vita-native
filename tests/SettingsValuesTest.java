@@ -5,6 +5,7 @@ import java.util.List;
 /** Host-only picker values; Android focus, preference writes and relaunch need QA. */
 public final class SettingsValuesTest {
     public static void main(String[] args) throws Exception {
+        sourceLabels();
         var volume = SettingsValues.numeric("volume", "0", "1", "0.05", "1", "0.35");
         require(volume.get(0).label().equals("Mute (0%)"), "mute");
         require(volume.get(volume.size() - 1).label().equals("100%"), "max volume");
@@ -126,6 +127,29 @@ public final class SettingsValuesTest {
 
     private static long count(List<SettingsValues.Dimension> values, int w, int h) {
         return values.stream().filter(c -> c.width() == w && c.height() == h).count();
+    }
+
+    private static void sourceLabels() {
+        require(SettingsValues.source(false, false, 1, 0, 0) == SettingsValues.Source.APP_DEFAULT,
+                "unset profile setting falls back to app default");
+        require(SettingsValues.source(false, false, 1, 0, 1) == SettingsValues.Source.PROFILE_SETTING,
+                "explicit profile setting comes from that profile even if saved value equals the default");
+        require(SettingsValues.source(true, false, 1, 0, 0) == SettingsValues.Source.INHERITED_APP_DEFAULT,
+                "game with no override and no profile entry inherits the app default");
+        require(SettingsValues.source(true, false, 1, 0, 1) == SettingsValues.Source.INHERITED_PROFILE,
+                "game without its own key follows the profile");
+        require(SettingsValues.source(true, false, 1, 1, 1) == SettingsValues.Source.GAME_OVERRIDE,
+                "an explicit game setting wins even if it is equal to the profile value");
+        require(SettingsValues.source(true, true, 1, 0, 1) == SettingsValues.Source.GAME_DEFAULT,
+                "title-only frame rate does not inherit profile settings");
+        require(SettingsValues.source(true, true, 1, 1, 0) == SettingsValues.Source.GAME_OVERRIDE,
+                "a supported explicit title-only setting is a game override");
+        require(SettingsValues.source(true, false, 2, 1, 2) == SettingsValues.Source.MIXED_GAME,
+                "legacy dimensions can take one component from the game and one from the profile");
+        require(SettingsValues.source(true, false, 2, 0, 1) == SettingsValues.Source.MIXED_PROFILE,
+                "an inherited dimension can combine a profile and app default");
+        require(SettingsValues.source(true, false, 2, 2, 0) == SettingsValues.Source.GAME_OVERRIDE,
+                "both dimensions are explicitly set for that game");
     }
 
     private static void require(boolean passed, String label) {

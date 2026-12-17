@@ -37,6 +37,10 @@ First use the host fixtures. In a future authorized Android QA pass, check failu
 
 On a later authorized isolated Android build, use **Review build timings** after a completed cold build, a warm rebuild, and an early build failure. Verify the queue time, reached stages, and primary compiler object/link timings and cache counts when measured. Confirm that declining the dialog leaves the clipboard unchanged, Copy shares only the preview, and the summary disappears when a new build starts or the app process restarts. Do not upload or attach raw logs to test this action. See the [build diagnostics review](docs/reviews/2026-12-17-build-diagnostics-followup.md).
 
+## Per-game settings source labels
+
+In an isolated Android profile, set an output or input setting at profile level. Check a title with no entry and one with an explicit value equal to the profile choice. Change the profile setting and verify that only the inheriting title follows it. In the overridden title, choose **Use profile default**, verify the source label updates, then change the profile again. Also check a fixed-frame-rate title, an unavailable frame-generation engine, and a legacy dimensions pair with one field set for the game. Repeat with controller focus and large text. See the [settings-source review](docs/reviews/2026-12-17-settings-source-followup.md).
+
 ## German build and patch UI
 
 Source checks verify that German and default resource keys, format arguments, and singular/plural forms match. On the next authorized Android QA build, set the app language to German. Check pause, resume, CPU temperature (including decimal formatting and the unavailable state), the patched-launch verifier, and patch-plan repair with one and multiple damaged files. In a small window with large text, verify wrapped buttons, controller focus, and that Cancel leaves the selection intact. See the [localization review follow-up](docs/reviews/2026-12-17-localization-followup.md).

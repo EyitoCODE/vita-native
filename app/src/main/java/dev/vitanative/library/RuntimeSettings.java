@@ -179,29 +179,26 @@ final class RuntimeSettings {
         return "camera".equals(name) ? SettingsValues.androidCameraSource(value) : value;
     }
 
-    static String label(SharedPreferences preferences, Game game, JSONObject option) {
-        option = contextual(preferences, game, option);
-        String value = effective(preferences, game, option.optString("key"));
-        if (value.isEmpty()) value = option.optString("default");
-        boolean frameRate = "frame_rate".equals(option.optString("key"));
-        String label = value;
-        JSONArray values = option.optJSONArray("values");
-        if (values == null) label = SettingsValues.label(option.optString("key"), value);
-        JSONArray labels = option.optJSONArray("labels");
-        if (values != null) {
-            for (int i = 0; i < values.length(); i++) if (value.equals(values.optString(i))) label = labels.optString(i);
-        }
-        if (frameRate && label.equals(value)) {
-            JSONArray names = option.optJSONArray("labels");
-            return settingValue(names.optString(0), true, false);
-        }
-        return settingValue(label, isDefault(value, option),
-                !frameRate && game != null && !preferences.contains(key(game, option.optString("key"))));
-    }
+    record Readout(String value, SettingsValues.Source source) {}
 
-    static String settingValue(String label, boolean defaultValue, boolean inherited) {
-        if (inherited) return label + "  ·  Inherited";
-        return defaultValue ? label + " (default)" : label;
+    static Readout readout(SharedPreferences preferences, Game game, JSONObject option) {
+        option = contextual(preferences, game, option);
+        String name = option.optString("key");
+        boolean frameRate = "frame_rate".equals(name);
+        String value = effective(preferences, game, name);
+        if (value.isEmpty()) value = option.optString("default");
+        boolean override = game != null && preferences.contains(key(game, name));
+        boolean profileValue = preferences.contains(key(null, name));
+        var source = SettingsValues.source(game != null, frameRate, 1,
+                override ? 1 : 0, profileValue ? 1 : 0);
+        JSONArray values = option.optJSONArray("values");
+        if (values == null) return new Readout(SettingsValues.label(name, value), source);
+        JSONArray labels = option.optJSONArray("labels");
+        for (int i = 0; i < values.length(); i++) if (value.equals(values.optString(i))) {
+            return new Readout(labels.optString(i), source);
+        }
+        if (frameRate) return new Readout(labels.optString(0), SettingsValues.Source.GAME_DEFAULT);
+        return new Readout(value, source);
     }
 
     private static JSONObject contextual(SharedPreferences preferences, Game game, JSONObject option) {
@@ -239,7 +236,7 @@ final class RuntimeSettings {
         }
         List<String> labels = new ArrayList<>();
         boolean inherits = game != null && !"frame_rate".equals(option.optString("key"));
-        if (inherits) labels.add("Use global default");
+        if (inherits) labels.add(activity.getString(R.string.setting_use_profile));
         JSONArray names = option.optJSONArray("labels");
         for (int i = 0; i < names.length(); i++) labels.add(names.optString(i)
                 + (isDefault(values.optString(i), option) ? " (default)" : ""));
@@ -299,7 +296,7 @@ final class RuntimeSettings {
         }
         new AlertDialog.Builder(activity).setTitle(title).setView(content)
                 .setNegativeButton("Cancel", null)
-                .setNeutralButton(game == null ? "Reset to default" : "Use global default", (dialog, index) -> {
+                .setNeutralButton(activity.getString(game == null ? R.string.setting_use_app : R.string.setting_use_profile), (dialog, index) -> {
                     preferences.edit().remove(key).apply();
                     redraw.run();
                 })
@@ -320,7 +317,7 @@ final class RuntimeSettings {
         var choices = SettingsValues.numeric(name, option.optString("min"), option.optString("max"),
                 option.optString("step"), fallback, selected);
         List<String> labels = new ArrayList<>();
-        labels.add(game == null ? "Reset to default" : "Use global default");
+        labels.add(activity.getString(game == null ? R.string.setting_use_app : R.string.setting_use_profile));
         int checked = 0;
         for (var choice : choices) {
             labels.add(choice.label() + (choice.saved() ? " (saved value)"

@@ -11,6 +11,20 @@ final class SettingsValues {
 
     record NumberChoice(String value, String label, boolean saved) {}
     record Dimension(int width, int height, String label) {}
+    enum Source { APP_DEFAULT, PROFILE_SETTING, INHERITED_APP_DEFAULT, INHERITED_PROFILE,
+        GAME_OVERRIDE, GAME_DEFAULT, MIXED_GAME, MIXED_PROFILE }
+
+    static Source source(boolean perGame, boolean titleOnly, int columns, int overrides, int profileValues) {
+        if (perGame) {
+            if (overrides == columns) return Source.GAME_OVERRIDE;
+            if (titleOnly) return Source.GAME_DEFAULT;
+            if (overrides != 0) return Source.MIXED_GAME;
+            if (profileValues == columns) return Source.INHERITED_PROFILE;
+            return profileValues == 0 ? Source.INHERITED_APP_DEFAULT : Source.MIXED_PROFILE;
+        }
+        if (profileValues == columns) return Source.PROFILE_SETTING;
+        return profileValues == 0 ? Source.APP_DEFAULT : Source.MIXED_PROFILE;
+    }
 
     enum AudioSlider {
         VOLUME("volume", 0, 100), SYNC("audio_sync_trim_ms", -100, 100);
