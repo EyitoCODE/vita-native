@@ -26,9 +26,14 @@ final class BuildFeedback {
     static Cause classify(String failure) {
         String s = failure == null ? "" : failure.toLowerCase(Locale.ROOT);
         if (s.contains("free space") || s.contains("free internal space") || s.contains("enospc")
+                || s.contains("not enough destination space") || s.contains("no space left on device")
                 || s.contains("internal storage") && s.contains("free")) return Cause.STORAGE;
         if (s.contains("couldn't start the build service") || s.contains("could not start an isolated")) return Cause.START;
-        if (s.contains("permission denied") || s.contains("could not open the selected file")) return Cause.ACCESS;
+        if (s.contains("permission denied") || s.contains("could not open the selected file")
+                || s.contains("reconnect the game data drive") || s.contains("reconnect the drive containing")
+                || s.contains("choose the vita native folder again") || s.contains("cannot read that folder")
+                || s.contains("the selected zip could not be opened") || s.contains("cannot be read. choose it again"))
+            return Cause.ACCESS;
         if (s.contains("no packaged build profile")) return Cause.PROFILE;
         if (s.contains("selected game license") || s.contains("pfs-encrypted")) return Cause.LICENSE;
         if (s.contains("set up firmware") || s.contains("firmware could not")) return Cause.FIRMWARE;
@@ -43,9 +48,9 @@ final class BuildFeedback {
     static Hint hint(Cause cause, int stage) {
         return switch (cause) {
             case STORAGE -> new Hint("Not enough build storage.",
-                    "Free space on internal storage and on the selected game drive.");
+                    "Free space on internal storage. If you build to a selected drive, check its free space too.");
             case ACCESS -> new Hint("Android could not access a selected file or folder.",
-                    "Reconnect removable storage, then select the file or folder again.");
+                    "Reconnect the game drive if you use one. Then select the file or folder again to renew access.");
             case LICENSE -> new Hint("The selected game files did not pass the license check.",
                     "Check that the local license matches the base game, not an update or add-on.");
             case FIRMWARE -> new Hint("The firmware could not be prepared or read.",
@@ -75,6 +80,44 @@ final class BuildFeedback {
     static String detail(Cause cause, int step, int exit) {
         String text = hint(cause, step).reason();
         return exit > 0 && exit <= 255 ? text + " (Tool exit code " + exit + ".)" : text;
+    }
+
+    // Patch scratch logs can disappear on a failed build. Never point the user at the
+    // stock build log or display an exception message containing a private path or URI.
+    static String patchFailure(int step, Cause cause, int exit, String refusal) {
+        Hint hint = switch (refusal == null ? "" : refusal) {
+            case "Close the stock game or finish its recovery, then try again." ->
+                    new Hint("This title is busy.", "Close the stock game or finish storage recovery, then retry.");
+            case "Set up verified firmware before using patches." ->
+                    hint(Cause.FIRMWARE, step);
+            case "Free at least 2 GB of internal storage." ->
+                    new Hint("The separate build needs at least 2 GB of free internal storage.",
+                            "Free internal storage, then build the selected mix again.");
+            case "An exact cached patch artifact failed validation; it was not overwritten." ->
+                    new Hint("The existing patch build failed verification and was not overwritten.",
+                            "Use stock Play for now. Retrying the same mix cannot repair an invalid cache.");
+            case "Selected patches no longer match this stock title, revision or executable.",
+                 "The saved patch selection changed. Verify it and build again.",
+                 "The generated executable did not match the patch plan." ->
+                    new Hint("The patch does not match the current game files or selection.",
+                            "Verify the exact title and game version, then verify and save the patch selection again.");
+            case "Switch back to the profile that selected these patches.",
+                 "The selected profile changed. Nothing was installed." ->
+                    new Hint("The selected Vita Native profile changed.",
+                            "Switch back to the profile that selected the patches and verify the mix again.");
+            case "Build the generated stock title first." ->
+                    new Hint("A ready stock build is needed.", "Build the stock game first, then try the patch mix.");
+            default -> switch (cause) {
+                case TOOL_EXIT -> new Hint(hint(cause, step).reason(),
+                        "Retry the selected mix. If it fails again, note this step and tool exit code.");
+                case UNKNOWN -> new Hint("Vita Native could not finish the separate build.",
+                        "Retry the selected mix. If it fails again, note the step shown above.");
+                default -> hint(cause, step);
+            };
+        };
+        return "Patch build failed. " + stageText(step) + "\n" + hint.reason()
+                + (exit > 0 && exit <= 255 ? " (Tool exit code " + exit + ".)" : "")
+                + "\nNext: " + hint.nextStep() + "\nStock Play and saves are unchanged.";
     }
 
     static String clipboardSummary(int step, Cause cause, int exit) {

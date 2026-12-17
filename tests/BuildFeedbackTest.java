@@ -26,6 +26,24 @@ public final class BuildFeedbackTest {
                 && !interrupted.contains("exit code"), "Unknown interruptions need cautious wording");
         require(BuildFeedback.clipboardSummary(6, BuildFeedback.Cause.LOW_MEMORY, 0).contains("Android reported"),
                 "Explicit Android memory pressure should be attributed");
+        require(BuildFeedback.classify("Reconnect the game data drive and check Vita Native's All files access.")
+                == BuildFeedback.Cause.ACCESS, "Missing direct-drive recovery");
+        require(BuildFeedback.classify("The selected ZIP cannot be read. Choose it again or reconnect its drive.")
+                == BuildFeedback.Cause.ACCESS, "Unreadable ZIP must offer a new picker grant");
+        require(BuildFeedback.classify("java.io.IOException: No space left on device")
+                == BuildFeedback.Cause.STORAGE, "Mid-build storage failure");
+        String patchLink = BuildFeedback.patchFailure(7, BuildFeedback.Cause.TOOL_EXIT, 139, null);
+        require(patchLink.contains("Link native module") && patchLink.contains("139")
+                && patchLink.contains("Stock Play and saves") && !patchLink.contains("build log"), "Wrong patch tool advice");
+        String invalidCache = BuildFeedback.patchFailure(0, BuildFeedback.Cause.UNKNOWN, 0,
+                "An exact cached patch artifact failed validation; it was not overwritten.");
+        require(invalidCache.contains("was not overwritten") && invalidCache.contains("cannot repair"), "Unsafe cache advice");
+        String patchPrivate = BuildFeedback.patchFailure(1, BuildFeedback.Cause.UNKNOWN, 0, fake);
+        require(!patchPrivate.contains("content:") && !patchPrivate.contains("game.zip") && !patchPrivate.contains("@"),
+                "Patch refusal leaked raw diagnostics");
+        String patchStorage = BuildFeedback.patchFailure(0, BuildFeedback.Cause.STORAGE, 0,
+                "Free at least 2 GB of internal storage.");
+        require(patchStorage.contains("2 GB") && patchStorage.contains("Free internal storage"), "Patch storage advice");
         System.out.println("Build feedback privacy and messaging tests passed.");
     }
 

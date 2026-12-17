@@ -356,10 +356,9 @@ public final class AndroidBuildService extends Service {
                         cause = failure instanceof SecurityException
                                 ? BuildFeedback.Cause.ACCESS : BuildFeedback.classify(failure.getMessage());
                     }
-                    state = failure instanceof PatchBuildRefused
-                            ? "Patch build refused. " + failure.getMessage()
-                            : (job.patch() == null ? "Build failed. " : "Patch build failed. ")
-                            + BuildFeedback.detail(cause, attempt.step(), exit);
+                    state = job.patch() == null ? "Build failed. " + BuildFeedback.detail(cause, attempt.step(), exit)
+                            : BuildFeedback.patchFailure(attempt.step(), cause, exit,
+                                    failure instanceof PatchBuildRefused ? failure.getMessage() : null);
                 }
             } finally {
                 if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
