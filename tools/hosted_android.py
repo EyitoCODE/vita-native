@@ -327,17 +327,19 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     }""")
     java = replace(java, '"Pause game"};',
                    '"Pause game", "Export session logs", "Export performance CSV", '
-                   '"Screenshot to gallery", "Start / stop silent clip (5 min)"};')
-    java = replace(java, 'new int[]{0, 5, 1, 2, 3, 4}', 'new int[]{0, 5, 1, 2, 3, 6, 7, 8, 9, 4}')
-    java = replace(java, 'new int[]{0, 1, 2, 3, 4}', 'new int[]{0, 1, 2, 3, 6, 7, 8, 9, 4}')
+                   '"Screenshot to gallery", "Start / stop silent clip (5 min)", "Export guest frame times"};')
+    java = replace(java, 'new int[]{0, 5, 1, 2, 3, 4}', 'new int[]{0, 5, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
+    java = replace(java, 'new int[]{0, 1, 2, 3, 4}', 'new int[]{0, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
     java = replace(java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
                    '                else if (action == 6) exportSessionLogs();\n'
                    '                else if (action == 7 && gameHud != null) gameHud.export(EXPORT_HUD);\n'
+                   '                else if (action == 10 && gameHud != null) gameHud.exportGuestFrames(EXPORT_GUEST_FRAMES);\n'
                    '                else if (action == 8 || action == 9) captureTools().capture(action == 9);\n'
                    '                else if (action == 4) new android.app.AlertDialog.Builder(this)')
     java = java.rstrip()[:-1] + '''
     private static final int EXPORT_SESSION_LOGS = 201;
     private static final int EXPORT_HUD = 202;
+    private static final int EXPORT_GUEST_FRAMES = 203;
     private dev.vitanative.library.GameCapture vitaCapture;
     private dev.vitanative.library.GameCapture captureTools() {
         if (vitaCapture == null) vitaCapture = new dev.vitanative.library.GameCapture(this);
@@ -363,6 +365,10 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     @Override
     protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
+        if (request == EXPORT_GUEST_FRAMES) {
+            if (gameHud != null) gameHud.saveGuestFrames(result == RESULT_OK && intent != null ? intent.getData() : null);
+            return;
+        }
         if (request == EXPORT_HUD && result == RESULT_OK && intent != null && intent.getData() != null && gameHud != null) {
             gameHud.save(intent.getData());
             return;

@@ -48,6 +48,8 @@ public final class GameHud extends View {
     private final int fullHeight;
     private final boolean showSensors;
     private final long[] times = new long[128];
+    private final GuestFrameTrace guestTrace = new GuestFrameTrace();
+    private long[] pendingGuestTrace;
     private final float[] history = new float[4096], sorted = new float[4096];
     private final java.util.ArrayDeque<String> recording = new java.util.ArrayDeque<>();
     private final HudSensors sensors = new HudSensors();
@@ -149,6 +151,7 @@ public final class GameHud extends View {
             }
         }
         previousFlip = last = 0;
+        guestTrace.reset();
         generated = -1;
         invalidate();
         if (level > 0 && isAttachedToWindow() && getWindowVisibility() == VISIBLE) post(tick);
@@ -170,6 +173,7 @@ public final class GameHud extends View {
             invalidate();
             return;
         }
+        guestTrace.sample(flips, times);
         long now = SystemClock.elapsedRealtime();
         if (previousFlip == 0 || previousFlip > flips) previousFlip = Math.max(1, flips);
         for (long i = Math.max(previousFlip + 1, flips - 126); i <= flips; i++) {
@@ -224,6 +228,44 @@ public final class GameHud extends View {
         }
         invalidate();
         postDelayed(tick, level == 2 ? 200 : 1000);
+    }
+
+    public void exportGuestFrames(int request) {
+        long[] capture = guestTrace.snapshot();
+        if (capture.length < 101) {
+            message("Enable the FPS overlay and collect at least 100 continuous guest frames.");
+            return;
+        }
+        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/csv").putExtra(Intent.EXTRA_TITLE, "vita-native-guest-frame-times.csv");
+        try {
+            pendingGuestTrace = capture;
+            activity.startActivityForResult(picker, request);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            pendingGuestTrace = null;
+            message("File picker unavailable.");
+        }
+    }
+
+    public void saveGuestFrames(android.net.Uri uri) {
+        var capture = pendingGuestTrace;
+        pendingGuestTrace = null;
+        if (uri == null || capture == null) return;
+        new Thread(() -> {
+            try (var stream = activity.getContentResolver().openOutputStream(uri, "wt")) {
+                if (stream == null) throw new java.io.IOException("No output stream");
+                var out = new java.io.BufferedWriter(new java.io.OutputStreamWriter(stream,
+                        java.nio.charset.StandardCharsets.UTF_8));
+                out.write("elapsed_guest_ns,guest_frame_ns\n");
+                for (int i = 1; i < capture.length; i++) {
+                    out.write((capture[i] - capture[0]) + "," + (capture[i] - capture[i - 1]) + "\n");
+                }
+                out.flush();
+                post(() -> message("Guest frame times exported."));
+            } catch (Exception failure) {
+                post(() -> message("Could not export guest frame times."));
+            }
+        }, "vita-guest-frame-export").start();
     }
 
     public void export(int request) {
