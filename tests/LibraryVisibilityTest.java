@@ -8,6 +8,11 @@ public final class LibraryVisibilityTest {
         check(false, false, true, false, false, true, "standalone APK with no app-private data");
         check(false, false, false, true, false, true, "queued or active build");
         check(false, false, false, false, true, true, "disconnected but managed game storage");
+        checkCatalog(true, false, false, false, false, "hide catalog-only built-in");
+        checkCatalog(true, true, false, false, true, "retain discovered source");
+        checkCatalog(true, false, true, false, true, "retain complete hosted build");
+        checkCatalog(true, false, false, true, true, "retain installed standalone APK");
+        checkCatalog(false, false, false, false, true, "retain discovered non-built-in title");
         System.out.println("Library visibility tests passed.");
     }
 
@@ -17,3 +22,9 @@ public final class LibraryVisibilityTest {
             throw new AssertionError(scenario);
     }
 }
+
+    private static void checkCatalog(boolean builtIn, boolean source, boolean ready, boolean standalone,
+                                     boolean expected, String scenario) {
+        if (LibraryVisibility.keepBuiltIn(builtIn, source, ready, standalone) != expected)
+            throw new AssertionError(scenario);
+    }
