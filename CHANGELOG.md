@@ -39,6 +39,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Diagnostics and updates
 
+- Added German text for build pause and CPU temperature, plus patched launch and local patch-plan repair messages.
+
 - Failed automatic update checks can retry after 30 minutes on the next foreground visit. A successful check keeps the daily interval.
 - Compatibility previews distinguish app and game versions and let you identify build or launch failures.
 - The performance HUD retains completed long guest-frame stalls without counting pauses as hitches. Its summary CSV reports overwritten intervals and leaves unmeasured frame times and lows blank.

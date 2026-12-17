@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [German localization follow-up](../2026-12-17-localization-followup.md) for build controls, patch messages, and the resource-parity checks.
 - See the [PC HUD-stall follow-up](../2026-12-17-hud-stalls-followup.md) for the long-interval fix, pause boundaries, and ring loss reporting.
 - See the [PC library-artwork follow-up](../2026-12-17-library-artwork-followup.md) for the embedded-thumbnail rescan benchmark and the Android validation still needed.
 - See the [PC diagnostics and update follow-up](../2026-12-17-diagnostics-followup.md) for offline retry, compatibility report fields, and unavailable HUD percentile values.

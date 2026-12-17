@@ -33,7 +33,7 @@ public final class PatchPlayActivity extends Activity {
         super.onCreate(saved);
         var message = new TextView(this);
         message.setPadding(28, 28, 28, 28);
-        message.setText("Verifying and preparing the isolated patch build…");
+        message.setText(R.string.patch_play_preparing);
         setContentView(message);
         String title = getIntent().getStringExtra("title_id");
         String profile = getIntent().getStringExtra("profile");
@@ -41,7 +41,7 @@ public final class PatchPlayActivity extends Activity {
         if (saved != null || TICKETS.busy() || title == null || !PatchPlans.TITLE.matcher(title).matches()
                 || profile == null || !profile.matches("[a-z0-9-]{1,64}") || selection == null
                 || !selection.matches("[a-f0-9]{64}")) {
-            refuse("Close the current patch session, then choose Play patched again.");
+            refuse(getString(R.string.patch_play_close_current));
             return;
         }
         worker = new Thread(() -> prepare(title, profile, selection), "vita-patched-preflight");
@@ -69,11 +69,11 @@ public final class PatchPlayActivity extends Activity {
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
             MAIN.post(() -> {
-                if (!stopped && !isFinishing()) refuse("Verification was interrupted. Choose Play patched again.");
+                if (!stopped && !isFinishing()) refuse(getString(R.string.patch_play_interrupted));
             });
         } catch (IOException | RuntimeException invalid) {
             MAIN.post(() -> {
-                if (!stopped && !isFinishing()) refuse(invalid instanceof IOException ? invalid.getMessage() : "Patched play could not be prepared.");
+                if (!stopped && !isFinishing()) refuse(invalid instanceof IOException ? invalid.getMessage() : getString(R.string.patch_play_failed));
             });
         } finally {
             close(route);
@@ -86,10 +86,10 @@ public final class PatchPlayActivity extends Activity {
             return;
         }
         String oneUse = TICKETS.offer(prepared);
-        if (oneUse == null) { close(prepared); refuse("Another patch session is already running."); return; }
+        if (oneUse == null) { close(prepared); refuse(getString(R.string.patch_play_busy)); return; }
         if (!MAIN.postDelayed(() -> close(TICKETS.discard(oneUse)), 15000)) {
             close(TICKETS.discard(oneUse));
-            refuse("The isolated patch game process could not be started.");
+            refuse(getString(R.string.patch_play_start_failed));
             return;
         }
         try {
@@ -97,12 +97,12 @@ public final class PatchPlayActivity extends Activity {
             finish();
         } catch (RuntimeException unavailable) {
             close(TICKETS.discard(oneUse));
-            refuse("The isolated patch game process could not be started.");
+            refuse(getString(R.string.patch_play_start_failed));
         }
     }
 
     private void refuse(String text) {
-        Toast.makeText(this, text == null ? "Build the exact patch mix before playing." : text, Toast.LENGTH_LONG).show();
+        Toast.makeText(this, text == null ? getString(R.string.patch_play_build_exact) : text, Toast.LENGTH_LONG).show();
         finish();
     }
 

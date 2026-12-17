@@ -1589,16 +1589,15 @@ public final class LibraryActivity extends Activity {
     private record PatchMenuState(PatchPlanStore.Snapshot snapshot, PatchPlanStore.Repair repair) {}
 
     private void confirmPatchRepair(String title, String profile, PatchPlanStore store, PatchPlanStore.Repair repair) {
-        String details = repair.damaged().isEmpty() ? "The saved selection no longer matches the local patch files."
-                : repair.damaged().size() + " unreadable or changed patch file(s) are blocking this plan.";
-        new AlertDialog.Builder(this).setTitle("Repair local patch plan")
-                .setMessage(details + "\n\nRepair keeps a private recovery copy of the old selection and any damaged files. "
-                        + "Healthy patch files, saves, and builds stay in place. After repair, choose which patches "
-                        + "to enable again and verify them. Nothing will launch automatically.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Back up and clear selection", (dialog, which) -> {
+        int damaged = repair.damaged().size();
+        String details = damaged == 0 ? getString(R.string.patch_plan_selection_mismatch)
+                : getResources().getQuantityString(R.plurals.patch_plan_damaged_files, damaged, damaged);
+        new AlertDialog.Builder(this).setTitle(R.string.patch_plan_repair_title)
+                .setMessage(getString(R.string.patch_plan_repair_body, details))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.patch_plan_repair_confirm, (dialog, which) -> {
                     if (!profile.equals(profiles.active().id())) return;
-                    runFileTask("Could not repair patch plan", () -> store.repair(repair),
+                    runFileTask(getString(R.string.patch_plan_repair_failed), () -> store.repair(repair),
                             snapshot -> patchPlanDialog(title, profile, store, snapshot));
                 }).show();
     }
@@ -1659,7 +1658,7 @@ public final class LibraryActivity extends Activity {
                                     + "Build this mix separately, or reuse an exact verified cached build. "
                                     + "Stock Play and saves are unchanged.")
                                     .setNegativeButton("Later", null)
-                                    .setNeutralButton("Play patched", (confirm, action) -> {
+                                    .setNeutralButton(R.string.patch_play, (confirm, action) -> {
                                         try {
                                             startActivity(new Intent(this, PatchPlayActivity.class).putExtra("title_id", title)
                                                     .putExtra("profile", profile).putExtra("selection", PatchPlans.selectionKey(plan.entries())));

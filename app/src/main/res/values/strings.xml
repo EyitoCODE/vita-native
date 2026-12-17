@@ -203,4 +203,22 @@
     <string name="build_next_action">Next: %1$s</string>
     <string name="build_copy_error">Copy error summary</string>
     <string name="build_error_copied">Error summary copied.</string>
+
+    <string name="patch_play">Play patched</string>
+    <string name="patch_play_preparing">Verifying and preparing the isolated patch build.</string>
+    <string name="patch_play_close_current">Close the current patch session, then choose Play patched again.</string>
+    <string name="patch_play_interrupted">Verification was interrupted. Choose Play patched again.</string>
+    <string name="patch_play_failed">Patched play could not be prepared.</string>
+    <string name="patch_play_busy">Another patch session is already running.</string>
+    <string name="patch_play_start_failed">The isolated patch game process could not be started.</string>
+    <string name="patch_play_build_exact">Build the exact patch mix before playing.</string>
+    <string name="patch_plan_repair_title">Repair local patch plan</string>
+    <string name="patch_plan_selection_mismatch">The saved selection no longer matches the local patch files.</string>
+    <string name="patch_plan_repair_body">%1$s\n\nRepair keeps a private recovery copy of the old selection and any damaged files. Healthy patch files, saves, and builds stay in place. After repair, choose which patches to enable again and verify them. Nothing will launch automatically.</string>
+    <string name="patch_plan_repair_confirm">Back up and clear selection</string>
+    <string name="patch_plan_repair_failed">Could not repair patch plan</string>
+    <plurals name="patch_plan_damaged_files">
+        <item quantity="one">%1$d unreadable or changed patch file is blocking this plan.</item>
+        <item quantity="other">%1$d unreadable or changed patch files are blocking this plan.</item>
+    </plurals>
 </resources>

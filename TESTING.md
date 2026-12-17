@@ -27,6 +27,10 @@ Use synthetic patch packs and disposable game/save data in a separately authoriz
 
 First use the host fixtures. In a future authorized Android QA pass, check failure and recovery of foreground updates without sending unnecessary requests. Verify the compatibility preview can be canceled and opens the expected share or GitHub draft without posting. In the HUD CSV, confirm undersampled low-FPS cells are blank and schema 2 adds the expected columns after the original fields. With a disposable test title, exercise an artificial active 501 ms stall, an explicit hold and resume, and Home and return. The completed active stall must count; pause/background time must not. On a delayed HUD poll with more than 127 new flips, check the loss counter without inferring timings for missing intervals. Also verify that exporting while held preserves the last continuous guest segment and that resume starts a new one. See the [HUD stall follow-up](docs/reviews/2026-12-17-hud-stalls-followup.md). Guest flips are not display presentation samples.
 
+## German build and patch UI
+
+Source checks verify that German and default resource keys, format arguments, and singular/plural forms match. On the next authorized Android QA build, set the app language to German. Check pause, resume, CPU temperature (including decimal formatting and the unavailable state), the patched-launch verifier, and patch-plan repair with one and multiple damaged files. In a small window with large text, verify wrapped buttons, controller focus, and that Cancel leaves the selection intact. See the [localization review follow-up](docs/reviews/2026-12-17-localization-followup.md).
+
 ## Library cover-art rescan model
 
 Run the PC model with JDK 17. It creates and removes synthetic fixtures inside the benchmark build directory, not the game library:
