@@ -52,8 +52,12 @@ final class LibraryFiles {
     private final ContentResolver resolver;
     private final SharedPreferences storage;
     private final Map<String,Uri> covers = new HashMap<>();
+    private final CatalogIconCache<android.graphics.Bitmap> catalogIcons;
 
-    LibraryFiles(Context context) {
+    LibraryFiles(Context context) { this(context, null); }
+
+    LibraryFiles(Context context, CatalogIconCache<android.graphics.Bitmap> catalogIcons) {
+        this.catalogIcons = catalogIcons;
         this.context = context.getApplicationContext();
         resolver = context.getContentResolver();
         storage = context.getSharedPreferences("library_files", Context.MODE_PRIVATE);
@@ -578,15 +582,51 @@ final class LibraryFiles {
         return data;
     }
 
+
+    private android.graphics.Bitmap embeddedIcon(Child child) throws IOException {
+        Uri uri = child.uri();
+        if (catalogIcons == null || child.size() > CatalogIconCache.MAX_ENCODED) return streamedIcon(uri);
+        return catalogIcons.thumbnail(() -> input(uri), bytes -> {
+            var bounds = new android.graphics.BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            return iconSample(bounds)
+                    ? android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds) : null;
+        }, () -> streamedIcon(uri));
+    }
+
+    private android.graphics.Bitmap streamedIcon(Uri uri) throws IOException {
+        var bounds = new android.graphics.BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream source = input(uri)) {
+            android.graphics.BitmapFactory.decodeStream(source, null, bounds);
+        }
+        if (!iconSample(bounds)) return null;
+        try (InputStream pixels = input(uri)) {
+            return android.graphics.BitmapFactory.decodeStream(pixels, null, bounds);
+        }
+    }
+
+    private static boolean iconSample(android.graphics.BitmapFactory.Options bounds) {
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
+        bounds.inJustDecodeBounds = false;
+        bounds.inSampleSize = 1;
+        int edge = Math.max(bounds.outWidth, bounds.outHeight);
+        while (edge / bounds.inSampleSize > 256) bounds.inSampleSize *= 2;
+        return true;
+    }
+
     // Merge known titles, discovered sources, and installed experimental builds using title ID as the catalog key.
     private final ThreadLocal<Map<Uri, List<Child>>> scanFolders = new ThreadLocal<>();
 
     Catalog catalog() {
         scanFolders.set(new HashMap<>());
+        if (catalogIcons != null) catalogIcons.beginScan();
         try {
             return buildCatalog();
         } finally {
             scanFolders.remove();
+            if (catalogIcons != null) catalogIcons.finishScan();
         }
     }
 
@@ -617,21 +657,8 @@ final class LibraryFiles {
                                     version = readSfoString(sfo, "APP_VER");
                                 }
                             } else if (child.name().equalsIgnoreCase("icon0.png")) {
-                                try (InputStream input = input(child.uri())) {
-                                    android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
-                                    bounds.inJustDecodeBounds = true;
-                                    android.graphics.BitmapFactory.decodeStream(input, null, bounds);
-                                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                                        bounds.inJustDecodeBounds = false;
-                                        bounds.inSampleSize = 1;
-                                        while (bounds.outWidth / bounds.inSampleSize > 256
-                                                || bounds.outHeight / bounds.inSampleSize > 256) bounds.inSampleSize *= 2;
-                                        try (InputStream pixels = input(child.uri())) {
-                                            android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(pixels, null, bounds);
-                                            if (bitmap != null) artwork = new android.graphics.drawable.BitmapDrawable(bitmap);
-                                        }
-                                    }
-                                }
+                                var bitmap = embeddedIcon(child);
+                                if (bitmap != null) artwork = new android.graphics.drawable.BitmapDrawable(bitmap);
                             }
                         }
                     }

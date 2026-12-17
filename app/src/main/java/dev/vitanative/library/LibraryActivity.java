@@ -240,6 +240,9 @@ public final class LibraryActivity extends Activity {
         if (setupStep == null) handleLaunch(getIntent());
     }
 
+    private final CatalogIconCache<android.graphics.Bitmap> catalogIcons =
+            new CatalogIconCache<>(android.graphics.Bitmap::getAllocationByteCount);
+
     // Only the UI thread publishes a catalog. If a folder changes during a scan, run another pass after it completes.
     private void refreshLibrary() {
         if (scanning) {
@@ -248,7 +251,7 @@ public final class LibraryActivity extends Activity {
         }
         scanning = true;
         new Thread(() -> {
-            LibraryFiles.Catalog discovered = new LibraryFiles(this).catalog();
+            LibraryFiles.Catalog discovered = new LibraryFiles(this, catalogIcons).catalog();
             runOnUiThread(() -> {
                 scanning = false;
                 if (isDestroyed() || isFinishing()) return;
