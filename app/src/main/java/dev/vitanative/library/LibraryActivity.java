@@ -815,14 +815,11 @@ public final class LibraryActivity extends Activity {
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setPadding(sidePadding, dp(6), sidePadding, dp(6));
         root.addView(toolbar);
-        Button back = button("←", false);
-        back.setTextSize(27);
-        back.setPadding(0, 0, 0, 0);
-        back.setContentDescription(getString(R.string.back));
+        android.widget.ImageButton back = toolbarIcon(R.drawable.vn_back, R.string.back, false);
         back.setTag("back");
         back.setOnClickListener(view -> onBackPressed());
         LinearLayout.LayoutParams backSlot = new LinearLayout.LayoutParams(dp(48), dp(48));
-        backSlot.rightMargin = dp(12);
+        backSlot.setMarginEnd(dp(12));
         toolbar.addView(back, backSlot);
         String label = getString(switch (active) {
             case LIBRARY -> R.string.library;
@@ -837,14 +834,56 @@ public final class LibraryActivity extends Activity {
         TextView toolbarTitle = heading(toolbar, label, 22, TEXT);
         toolbarTitle.setAccessibilityHeading(true);
         toolbarTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        Button settings = button("⚙", active == Tab.SETTINGS);
-        settings.setTextSize(27);
-        settings.setPadding(0, 0, 0, 0);
-        settings.setContentDescription(getString(R.string.settings));
+        // Short handheld layouts use the same compact routes as portrait, with no bottom bar.
+        if (editingGame == null) {
+            android.widget.ImageButton navigation = toolbarIcon(R.drawable.vn_library,
+                    R.string.launcher_navigation, false);
+            navigation.setTag("library.navigation");
+            navigation.setOnClickListener(this::showLibraryNavigation);
+            toolbar.addView(navigation, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        }
+        android.widget.ImageButton settings = toolbarIcon(R.drawable.vn_settings, R.string.settings,
+                active == Tab.SETTINGS);
         settings.setTag("settings");
         settings.setOnClickListener(view -> switchTab(Tab.SETTINGS, false));
         toolbar.addView(settings, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
+    }
+
+    private android.widget.ImageButton toolbarIcon(int resource, int description, boolean activePage) {
+        var icon = new android.widget.ImageButton(this);
+        icon.setContentDescription(getString(description));
+        icon.setTooltipText(getString(description));
+        icon.setImageResource(resource);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(TEXT));
+        icon.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        icon.setPadding(0, 0, 0, 0);
+        icon.setFocusable(true);
+        icon.setStateListAnimator(null);
+        var states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, shape(ACCENT, true));
+        states.addState(new int[]{android.R.attr.state_pressed}, shape(ACCENT, true));
+        states.addState(new int[0], shape(activePage ? ACCENT : SURFACE, false));
+        icon.setBackground(states);
+        return icon;
+    }
+
+    private void showLibraryNavigation(View anchor) {
+        var menu = new android.widget.PopupMenu(this, anchor);
+        menu.getMenu().add(0, R.string.library, 0, R.string.library);
+        menu.getMenu().add(0, R.string.builds, 1, R.string.builds);
+        menu.getMenu().add(0, R.string.storage, 2, R.string.storage);
+        menu.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            Tab tab;
+            if (id == R.string.library) tab = Tab.LIBRARY;
+            else if (id == R.string.builds) tab = Tab.BUILDS;
+            else if (id == R.string.storage) tab = Tab.STORAGE;
+            else return false;
+            switchTab(tab, !anchor.isInTouchMode());
+            return true;
+        });
+        menu.show();
     }
 
     private void switchTab(Tab tab, boolean focusTab) {
