@@ -27,6 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [compiler cache reporting follow-up](../2026-12-17-compiler-cache-counts-followup.md) for aggregate miss counts and their limits.
+
 - See the [save export verification follow-up](../2026-12-17-verified-save-export-followup.md) for readback, retry, and transfer boundaries.
 
 - See the [profile comparison follow-up](../2026-12-17-profile-comparison-followup.md) for read-only comparison and value sources.

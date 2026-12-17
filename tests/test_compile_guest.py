@@ -316,14 +316,26 @@ class ObjectCacheTest(unittest.TestCase):
                     metrics = {}
                     repaired = GUEST.incremental(units, folder, command, 2, 6<<30, kit, source, metrics)
                     self.assertEqual((metrics["cache_hits"], metrics["compiled"]), (1, 1))
+                    self.assertEqual(metrics["cache_misses"], {"missing": 0, "invalid": 1, "unreadable": 0})
                     self.assertEqual([p.read_bytes() for p in original], [p.read_bytes() for p in repaired])
                 with patch.object(GUEST.os, "replace", side_effect=OSError(errno.ENOSPC, "work disk full")):
                     with self.assertRaises(GUEST.ObjectCacheWorkError):
                         GUEST.incremental(units, second, command, 2, 6<<30, kit, source, {})
             self.assertEqual((cold["cache_hits"], cold["compiled"]), (0, 2))
+            self.assertEqual(cold["cache_misses"], {"missing": 2, "invalid": 0, "unreadable": 0})
             self.assertEqual((warm["cache_hits"], warm["compiled"]), (2, 0))
+            self.assertEqual(warm["cache_misses"], {"missing": 0, "invalid": 0, "unreadable": 0})
             self.assertEqual([p.read_bytes() for p in original], [p.read_bytes() for p in repeated])
             self.assertFalse(list(cache.glob(".object-*.tmp")))
+
+    def test_cache_open_failure_is_not_misreported_as_a_missing_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            item = Path(tmp) / "entry.o"
+            dest = Path(tmp) / "work.o"
+            self.assertEqual(GUEST.read_cached_object(item, dest), GUEST.ObjectCacheRead.MISSING)
+            with patch.object(GUEST.os, "open", side_effect=PermissionError(errno.EACCES, "provider denied")):
+                self.assertEqual(GUEST.read_cached_object(item, dest), GUEST.ObjectCacheRead.UNREADABLE)
+            self.assertFalse(dest.exists())
 
     def test_cache_stage_flush_failure_is_not_a_miss_or_published(self):
         with tempfile.TemporaryDirectory() as tmp:

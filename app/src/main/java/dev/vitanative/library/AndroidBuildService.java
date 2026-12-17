@@ -1202,6 +1202,10 @@ public final class AndroidBuildService extends Service {
                     android.util.Log.i("VitaBuildTiming", line);
                     continue;  // A successful compiler timing is not an error or progress message.
                 }
+                if (script.equals("compile_guest.py") && line.startsWith("VN_OBJECT_CACHE ")) {
+                    if (primaryTiming != null) primaryTiming.objectCacheReport(line);
+                    continue;
+                }
                 if (command.environment().containsKey("VITA_QA_WORKER_CAP")
                         && line.matches("VN_WORKER_TIMING v1 cpu_slots=[0-9]+ cap=[23] effective=[0-9]+"
                             + " peak=[0-9]+ min_free_mib=[0-9]+ known_free=[01] missing=[0-9]+"

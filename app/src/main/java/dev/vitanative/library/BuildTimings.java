@@ -18,6 +18,12 @@ final class BuildTimings {
     private boolean readyNoOp;
     private Boolean generationCache;
     private CompilerSample compiler;
+    private CacheMisses cacheMisses;
+
+    private static final java.util.regex.Pattern CACHE_MISSES = java.util.regex.Pattern.compile(
+            "VN_OBJECT_CACHE v1 missing=([0-9]{1,7}) invalid=([0-9]{1,7}) unreadable=([0-9]{1,7})");
+    private record CacheMisses(int missing, int invalid, int unreadable) {}
+
 
     private static final java.util.regex.Pattern COMPILER_REPORT = java.util.regex.Pattern.compile(
             "VN_COMPILE_TIMING v1 mode=(standard|thin) input_ms=[0-9]{1,12}"
@@ -38,8 +44,19 @@ final class BuildTimings {
         int compiled = Integer.parseInt(match.group(7));
         String cache = match.group(5);
         if (hits + compiled != sources || (!"on".equals(cache) && hits != 0)) return;
+        cacheMisses = null;
         compiler = new CompilerSample(match.group(1), Long.parseLong(match.group(2)), Long.parseLong(match.group(3)),
                 sources, cache, hits, compiled, Integer.parseInt(match.group(8)));
+    }
+
+    void objectCacheReport(String line) {
+        if (compiler == null || !"on".equals(compiler.cache()) || line.length() > 96) return;
+        var match = CACHE_MISSES.matcher(line);
+        if (!match.matches()) return;
+        int missing = Integer.parseInt(match.group(1)), invalid = Integer.parseInt(match.group(2));
+        int unreadable = Integer.parseInt(match.group(3));
+        if (missing + invalid + unreadable == compiler.compiled())
+            cacheMisses = new CacheMisses(missing, invalid, unreadable);
     }
 
     String shareable(long now, BuildAttempt completed) {
@@ -60,12 +77,20 @@ final class BuildTimings {
         report.append("Generated-source cache: ").append(generationCache == null ? "not measured"
                 : generationCache ? "hit" : "miss").append('\n');
         if (compiler == null) return report.append("Compiler breakdown: not measured").toString();
-        return report.append("Primary compiler breakdown (within stock compile/link):\n")
+        report.append("Primary compiler breakdown (within stock compile/link):\n")
                 .append("Object phase: ").append(compiler.objectsMs()).append("\nLinker: ").append(compiler.linkMs())
                 .append("\nMode: ").append(compiler.mode()).append("\nObject cache: ").append(compiler.cache())
                 .append("\nReused objects: ").append(compiler.hits()).append('/').append(compiler.sources())
                 .append("\nObjects compiled: ").append(compiler.compiled())
-                .append("\nPeak compiler workers: ").append(compiler.workers()).toString();
+                .append("\nPeak compiler workers: ").append(compiler.workers());
+        if ("on".equals(compiler.cache())) {
+            report.append("\nObject misses: ");
+            if (cacheMisses == null) report.append("reasons not measured");
+            else report.append(cacheMisses.missing()).append(" no matching entry, ")
+                    .append(cacheMisses.invalid()).append(" failed validation, ")
+                    .append(cacheMisses.unreadable()).append(" unreadable");
+        }
+        return report.toString();
     }
 
     BuildTimings(long queuedAt, long startedAt) {

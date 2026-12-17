@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Compiler cache miss counts
+
+In a disposable build, compare cold and warm build timing reports. Missing, invalid and unreadable object counts should sum to the number compiled when the cache was available; cached objects should not count as misses. The copied report must omit paths, object names and cache keys. Older toolkits and early failures may not have these counts. See the [compiler cache reporting follow-up](docs/reviews/2026-12-17-compiler-cache-counts-followup.md).
+
 ## Verified save ZIP export
 
 On Android, export an existing disposable local backup to a new file using the picker. Verify the app only reports success after reopening it, and restore it into disposable storage to compare save files. Test a read-denied or disconnected provider and a failed write. The app must not claim success, change the local backup/live save, or delete the selected external document if verification fails. See the [save export verification follow-up](docs/reviews/2026-12-17-verified-save-export-followup.md).

@@ -54,7 +54,16 @@ public final class BuildTimingsTest {
             expects(timings.shareable(60, completed), "Compiler breakdown: not measured");
         }
         timings.compilerReport(valid);
+        expects(timings.shareable(60, completed), "Object misses: reasons not measured");
+        String misses = "VN_OBJECT_CACHE v1 missing=7 invalid=2 unreadable=1";
+        for (String rejected : new String[]{misses + " paths=/private/work",
+                misses.replace("missing=7", "missing=6"), misses.replace("v1", "v2")}) {
+            timings.objectCacheReport(rejected);
+            expects(timings.shareable(60, completed), "Object misses: reasons not measured");
+        }
+        timings.objectCacheReport(misses);
         String report = timings.shareable(60, completed);
+        expects(report, "Object misses: 7 no matching entry, 2 failed validation, 1 unreadable");
         for (String label : new String[]{"Result: failed", "Reason code: tool_exit", "Tool exit code: 42",
                 "Queued: 20", "Build: 30 (includes pauses)", "guest generation: 8", "stock compile link: 20",
                 "Generated-source cache: miss", "Object phase: 17", "Linker: 3", "Reused objects: 20/30",

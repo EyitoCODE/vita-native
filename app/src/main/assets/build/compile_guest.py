@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+from enum import Enum
 import hashlib
 import shutil
 import stat
@@ -497,6 +498,13 @@ OBJECT_MAX = 128 * MIB
 OBJECT_HEADER = 48
 
 
+class ObjectCacheRead(Enum):
+    HIT = "hit"
+    MISSING = "missing"
+    INVALID = "invalid"
+    UNREADABLE = "unreadable"
+
+
 class ObjectCacheWorkError(Exception):
     """A staging/output failure is a build failure, not a corrupt cache hit."""
 
@@ -510,21 +518,23 @@ def read_cached_object(item, dest):
     try:
         fd = os.open(item, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                      | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError:
+        return ObjectCacheRead.MISSING
     except OSError:
-        return False
+        return ObjectCacheRead.UNREADABLE
     with os.fdopen(fd, "rb") as cached:
         try:
             attrs = os.fstat(cached.fileno())
             if not stat.S_ISREG(attrs.st_mode):
-                return False
+                return ObjectCacheRead.INVALID
             header = cached.read(OBJECT_HEADER)
             if len(header) != OBJECT_HEADER or header[:8] != OBJECT_MAGIC:
-                return False
+                return ObjectCacheRead.INVALID
             size = int.from_bytes(header[8:16], "big")
             if not 0 < size <= OBJECT_MAX or attrs.st_size != OBJECT_HEADER + size:
-                return False
+                return ObjectCacheRead.INVALID
         except OSError:
-            return False
+            return ObjectCacheRead.UNREADABLE
         path = None
         try:
             digest = object_hash(item)
@@ -536,9 +546,9 @@ def read_cached_object(item, dest):
                     try:
                         chunk = cached.read(min(MIB, remaining))
                     except OSError:
-                        return False
+                        return ObjectCacheRead.UNREADABLE
                     if not chunk:
-                        return False
+                        return ObjectCacheRead.INVALID
                     digest.update(chunk)
                     stage.write(chunk)
                     remaining -= len(chunk)
@@ -547,11 +557,11 @@ def read_cached_object(item, dest):
             try:
                 trailing = cached.read(1)
             except OSError:
-                return False
+                return ObjectCacheRead.UNREADABLE
             if trailing or digest.digest() != header[16:]:
-                return False
+                return ObjectCacheRead.INVALID
             os.replace(path, dest)
-            return True
+            return ObjectCacheRead.HIT
         except OSError as error:
             raise ObjectCacheWorkError(f"Could not stage a compiled object: {error.strerror}") from error
         finally:
@@ -616,6 +626,7 @@ def incremental(sources, work, command, cpu_count, memory, kit, source, metrics=
 def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit, source, metrics):
     if metrics is not None:
         metrics.update(cache_hits=0, cache_state="off" if not root else "unavailable")
+        metrics.pop("cache_misses", None)
     if not root:
         return compile_objects(sources, work, command, cpu_count, memory, metrics)
     cache = Path(root)
@@ -642,6 +653,7 @@ def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit,
                     common.update(str(header.relative_to(base)).encode() + b"\0")
                     digest(header, common)
         pending, hits, keys = [], [], {}
+        misses = {status.value: 0 for status in ObjectCacheRead if status is not ObjectCacheRead.HIT}
         for path in sources:
             state = common.copy()
             state.update(path.name.encode() + b"\0")
@@ -649,7 +661,8 @@ def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit,
             item = cache / (state.hexdigest() + ".o")
             keys[path.stem] = item
             obj = work / item.name
-            if read_cached_object(item, obj):
+            status = read_cached_object(item, obj)
+            if status is ObjectCacheRead.HIT:
                 hits.append((path.stem, obj))
                 try:
                     os.utime(item, None)
@@ -657,10 +670,11 @@ def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit,
                     pass  # A stale access time is not a reason to discard a usable object.
             else:
                 pending.append(path)
+                misses[status.value] += 1
     except OSError:
         return compile_objects(sources, work, command, cpu_count, memory, metrics)
     if metrics is not None:
-        metrics.update(cache_hits=len(hits), cache_state="on")
+        metrics.update(cache_hits=len(hits), cache_state="on", cache_misses=misses)
     print(f"Reusing {len(hits)} of {len(sources)} compiled objects", flush=True)
     built = compile_objects(pending, work, command, cpu_count, memory, metrics)
     try:
@@ -790,6 +804,10 @@ def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memor
               f"sources={len(sources)} cache={metrics['cache_state']} hits={metrics['cache_hits']} "
               f"compiled={metrics['compiled']} peak_workers={metrics['peak_workers']} "
               f"link_workers={link_workers}", flush=True)
+        if "cache_misses" in metrics:
+            misses = metrics["cache_misses"]
+            print(f"VN_OBJECT_CACHE v1 missing={misses['missing']} invalid={misses['invalid']} "
+                  f"unreadable={misses['unreadable']}", flush=True)
         if "worker_audit" in metrics:
             print(f"VN_WORKER_TIMING v1 {metrics['worker_audit']}", flush=True)
         if "cold_profile" in metrics:
