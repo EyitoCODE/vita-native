@@ -116,6 +116,7 @@ public final class HostedSavesTest {
                     "automatic import preserves a supplied native slot");
             automaticRetention(root);
             automaticBackupStatus(root);
+            reviewedRestore(root);
             oversizedExistingSave(root);
             stagedTreeLimits(root);
             System.out.println("Hosted save tests passed.");
@@ -214,6 +215,72 @@ public final class HostedSavesTest {
         check(Files.readString(live).equals("unchanged"), "status leaves the live save unchanged");
         var other = new HostedSaves(files.toFile(), "PCSF00016").automaticBackupStatus();
         check(other.latest() == null && !other.pending(), "status is scoped to the selected title");
+    }
+
+    private static void reviewedRestore(Path fixtures) throws Exception {
+        Path files = fixtures.resolve("reviewed-restore");
+        var saves = new HostedSaves(files.toFile(), TITLE);
+        Path folder = Files.createDirectories(saves.location());
+        Path stable = Files.writeString(folder.resolve("same"), "stable");
+        Path altered = Files.writeString(folder.resolve("changed"), "old");
+        Path incoming = Files.writeString(folder.resolve("added"), "addition");
+        String original = saves.backup();
+        Files.delete(incoming);
+        Path removed = Files.writeString(folder.resolve("removed"), "keep before restore");
+        Files.writeString(altered, "new");
+        var before = saves.backups();
+        try (var lock = saves.openSession()) {
+            expectFailure(() -> saves.previewRestore(original));
+        }
+
+        var preview = saves.previewRestore(original);
+        check(preview.added() == 1 && preview.replaced() == 1 && preview.removed() == 1
+                && preview.unchanged() == 1, "restore preview distinguishes all four effects");
+        check(Files.readString(altered).equals("new") && Files.exists(removed)
+                && Files.notExists(incoming) && saves.backups().equals(before),
+                "dismissing a preview leaves saves and backups unchanged");
+        // A same-size change, even with unchanged filesystem mtime, invalidates approval.
+        var date = Files.getLastModifiedTime(altered);
+        Files.writeString(altered, "now");
+        Files.setLastModifiedTime(altered, date);
+        expectFailure(() -> saves.restoreReviewed(preview));
+        check(Files.readString(altered).equals("now") && saves.backups().equals(before),
+                "stale live save cannot be overwritten or trigger a safety copy");
+        var fresh = saves.previewRestore(original);
+        String different = saves.backup();
+        Path backup = saves.backupFile(original);
+        byte[] originalZip = Files.readAllBytes(backup);
+        Files.copy(saves.backupFile(different), backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        expectFailure(() -> saves.restoreReviewed(fresh));
+        check(Files.readString(altered).equals("now") && Files.exists(removed), "changed ZIP invalidates preview");
+        Files.write(backup, originalZip);
+        byte[] safetyValue = Files.readAllBytes(altered);
+        saves.restoreReviewed(saves.previewRestore(original));
+        check(Files.readString(stable).equals("stable") && Files.readString(altered).equals("old")
+                && Files.exists(incoming) && Files.notExists(removed), "reviewed restore installs exactly the previewed files");
+        String safety = saves.backups().stream().filter(n -> n.contains("_before-restore_")).findFirst().orElseThrow();
+        try (var zip = new java.util.zip.ZipFile(saves.backupFile(safety).toFile());
+             var stream = zip.getInputStream(zip.getEntry("savedata0/changed"))) {
+            check(java.util.Arrays.equals(stream.readAllBytes(), safetyValue), "safety archive kept previous live bytes");
+        }
+        Files.write(backup, new byte[]{1, 2, 3});
+        expectFailure(() -> saves.previewRestore(original));
+        check(Files.readString(altered).equals("old"), "damaged ZIP preview preserves the save");
+        try (var paths = Files.list(folder.getParent().getParent())) {
+            check(paths.noneMatch(path -> path.getFileName().toString().startsWith(".save-restore-preview-")),
+                    "completed and failed previews leave no staging folder");
+        }
+        // A local backup can be previewed even after the live save parent is absent.
+        var missing = new HostedSaves(fixtures.resolve("reviewed-restore-no-live").toFile(), TITLE);
+        Path target = missing.backupFile(different);
+        Files.createDirectories(target.getParent());
+        Files.copy(saves.backupFile(different), target);
+        var empty = missing.previewRestore(different);
+        check(empty.added() == 3 && empty.removed() == 0 && Files.notExists(missing.location().getParent()),
+                "previewing an absent save does not create a live save folder");
+        missing.restoreReviewed(empty);
+        check(Files.readString(missing.location().resolve("changed")).equals("now"),
+                "confirmed restore can create a missing live save");
     }
 
     private static void oversizedExistingSave(Path root) throws Exception {

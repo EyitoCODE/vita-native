@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [local save restore preview follow-up](../2026-12-17-restore-preview-followup.md) for the comparison, stale-preview guard and test evidence.
 - See the [save-backup status follow-up](../2026-12-17-backup-status-followup.md) for what the per-game Saves screen can verify and what still needs Android testing.
 - See the [packaged manifest follow-up](../2026-12-17-packaged-manifest-followup.md) for the PC packaging gate and remaining Android checks.
 - See the [German localization follow-up](../2026-12-17-localization-followup.md) for build controls, patch messages, and the resource-parity checks.

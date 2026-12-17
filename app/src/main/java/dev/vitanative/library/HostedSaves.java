@@ -80,8 +80,12 @@ public final class HostedSaves {
         return acquireSession(0, false);
     }
     private FileChannel acquireSession(long waitMillis, boolean recover) throws IOException {
+        return acquireSession(waitMillis, recover, false);
+    }
+
+    private FileChannel acquireSession(long waitMillis, boolean recover, boolean allowMissingSaveParent) throws IOException {
         if (recover) Files.createDirectories(saves.getParent());
-        else if (!Files.isDirectory(saves.getParent(), LinkOption.NOFOLLOW_LINKS))
+        else if (!localDirectory(saves.getParent()) && !allowMissingSaveParent)
             throw new IOException("The installed title folder is unavailable.");
         FileChannel channel = FileChannel.open(root.resolve("save.lock"),
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -227,6 +231,93 @@ public final class HostedSaves {
         try (FileChannel session = openSession()) {
             replaceFrom(backupFile(name), "before-restore");
         }
+    }
+
+    /** A summary and an immutable comparison of the exact two trees shown to the player. */
+    static final class RestorePreview {
+        private final String title, name;
+        private final java.util.Map<String, String> current, incoming;
+
+        private RestorePreview(String title, String name, java.util.Map<String, String> current,
+                               java.util.Map<String, String> incoming) {
+            this.title = title;
+            this.name = name;
+            this.current = current;
+            this.incoming = incoming;
+        }
+
+        int added() { return incoming.entrySet().stream().mapToInt(e ->
+                !e.getValue().isEmpty() && current.getOrDefault(e.getKey(), "").isEmpty() ? 1 : 0).sum(); }
+        int replaced() { return incoming.entrySet().stream().mapToInt(e -> {
+            String before = current.getOrDefault(e.getKey(), "");
+            return !e.getValue().isEmpty() && !before.isEmpty() && !before.equals(e.getValue()) ? 1 : 0;
+        }).sum(); }
+        int removed() { return current.entrySet().stream().mapToInt(e ->
+                !e.getValue().isEmpty() && incoming.getOrDefault(e.getKey(), "").isEmpty() ? 1 : 0).sum(); }
+        int unchanged() { return incoming.entrySet().stream().mapToInt(e ->
+                !e.getValue().isEmpty() && e.getValue().equals(current.get(e.getKey())) ? 1 : 0).sum(); }
+    }
+
+    RestorePreview previewRestore(String name) throws IOException {
+        return compareRestore(name, null);
+    }
+
+    void restoreReviewed(RestorePreview approved) throws IOException {
+        if (approved == null || !title.equals(approved.title)) throw new IOException("Choose a backup for this game.");
+        compareRestore(approved.name, approved);
+    }
+
+    private RestorePreview compareRestore(String name, RestorePreview approved) throws IOException {
+        if (!localBackupFolder()) throw new IOException("The local backup folder is unavailable.");
+        // Read-only preview must neither run recovery nor create an empty live save folder.
+        try (var session = acquireSession(0, false, true)) {
+            Path archive = backupFile(name);
+            if (!Files.isRegularFile(archive, LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("The selected backup is unavailable.");
+            Path stage = Files.createTempDirectory(root, ".save-restore-preview-");
+            try {
+                unpack(archive, stage);
+                var current = treeIdentity(saves, snapshotEntries());
+                var incoming = treeIdentity(stage, checkedSaveTree(stage));
+                if (incoming.isEmpty()) throw new IOException("The backup contains no save data.");
+                if (approved != null) {
+                    if (!current.equals(approved.current) || !incoming.equals(approved.incoming))
+                        throw new IOException("The save or backup changed. Open Restore saves and review it again.");
+                    Files.createDirectories(saves.getParent());
+                    // Still under the same lock. Keep the existing mandatory safety snapshot.
+                    install(stage, "before-restore");
+                }
+                return new RestorePreview(title, name, current, incoming);
+            } finally {
+                deleteTree(stage);
+            }
+        }
+    }
+
+    private static java.util.Map<String, String> treeIdentity(Path folder, List<Path> entries) throws IOException {
+        var hashes = new java.util.HashMap<String, String>();
+        java.security.MessageDigest digest;
+        try { digest = java.security.MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+        byte[] buffer = new byte[64 * 1024];
+        long read = 0;
+        for (Path path : entries) {
+            String key = folder.relativize(path).toString().replace(File.separatorChar, '/');
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                hashes.put(key, "");
+                continue;
+            }
+            digest.reset();
+            try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                for (int n; (n = input.read(buffer)) != -1; ) {
+                    read += n;
+                    if (read > MAX_BYTES) throw new IOException("The save data is too large.");
+                    digest.update(buffer, 0, n);
+                }
+            }
+            hashes.put(key, java.util.Base64.getEncoder().encodeToString(digest.digest()));
+        }
+        return java.util.Map.copyOf(hashes);
     }
 
     void importSaves(InputStream input) throws IOException {

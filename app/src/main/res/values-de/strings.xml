@@ -229,4 +229,10 @@
     <string name="save_auto_pending">Sicherung ausstehend. Beende das Spiel und kehre zur Bibliothek zurück, um die Sicherung abzuschließen oder erneut zu versuchen.</string>
     <string name="save_auto_not_pending">Es steht keine automatische Sicherung aus.</string>
     <string name="save_auto_local_detail">%1$s\n%2$s\nSpeicherort: auf diesem Gerät unter „Spielstände wiederherstellen“.</string>
+
+    <string name="save_restore_preview_title">Wiederherstellung prüfen</string>
+    <string name="save_restore_summary">Neue Dateien: %1$d\nErsetzte Dateien: %2$d\nEntfernte Dateien: %3$d\nUnveränderte Dateien: %4$d</string>
+    <string name="save_restore_preview_body">%1$s\n\n%2$s\n\nBeim Wiederherstellen wird der aktuelle Spielstand durch diese Sicherung ersetzt. Vita Native erstellt zuerst eine Sicherheitskopie vorhandener Spielstände.</string>
+    <string name="save_restore_apply">Wiederherstellen</string>
+    <string name="save_restore_complete">Spielstände wiederhergestellt.</string>
 </resources>

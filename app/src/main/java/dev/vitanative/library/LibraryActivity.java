@@ -2212,13 +2212,22 @@ public final class LibraryActivity extends Activity {
             String[] parts = name.split("_", 5);
             return parts.length == 5 ? parts[0] + "  " + parts[1].replace('-', ':')
                     + "   ·   " + parts[3].replace('-', ' ') : name;
-        }).toArray(String[]::new), (dialog, which) -> confirmSaveChange("Restore saves?", game, "Restore",
-                () -> runSaveTask(() -> {
-                    saves.restore(names.get(which));
-                    VitaNativeStorage.syncSaves(this, game.titleId(), 0);
-                    return "Saves restored.";
-                }, this::saveResult)));
+        }).toArray(String[]::new), (dialog, which) -> runSaveTask(
+                () -> saves.previewRestore(names.get(which)), preview -> confirmSaveRestore(game, saves, preview)));
         picker.show();
+    }
+
+    private void confirmSaveRestore(Game game, HostedSaves saves, HostedSaves.RestorePreview preview) {
+        String summary = getString(R.string.save_restore_summary, preview.added(), preview.replaced(),
+                preview.removed(), preview.unchanged());
+        new AlertDialog.Builder(this).setTitle(R.string.save_restore_preview_title)
+                .setMessage(getString(R.string.save_restore_preview_body, game.name(), summary))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.save_restore_apply, (dialog, which) -> runSaveTask(() -> {
+                    saves.restoreReviewed(preview);
+                    VitaNativeStorage.syncSaves(this, game.titleId(), 0);
+                    return getString(R.string.save_restore_complete);
+                }, this::saveResult)).show();
     }
 
     private void confirmSaveChange(String title, Game game, String action, Runnable change) {
