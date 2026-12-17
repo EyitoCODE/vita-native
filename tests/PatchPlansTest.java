@@ -177,6 +177,17 @@ public final class PatchPlansTest {
         var repairKeys = Set.of(key(repairChoices, "a"), key(repairChoices, "c"));
         repairStore.verifyAndSave(repairKeys, REV, REV, app);
         Path repairDir = repairRoot.resolve("patch-plans/default").resolve(TITLE);
+        var untouchedProfile = new PatchPlanStore(repairRoot, "second", TITLE);
+        add(untouchedProfile, a);
+        add(untouchedProfile, c);
+        untouchedProfile.verifyAndSave(repairKeys, REV, REV, app);
+        var otherBefore = untouchedProfile.load();
+        Path stockMarker = Files.createDirectories(repairRoot.resolve("games").resolve(TITLE)
+                .resolve("fs/savedata0")).resolve("keep");
+        Files.writeString(stockMarker, "stock-save-sentinel");
+        Path patchMarker = Files.createDirectories(repairRoot.resolve("patch-sessions/default").resolve(TITLE)
+                .resolve("synthetic/fs/savedata0")).resolve("keep");
+        Files.writeString(patchMarker, "patched-save-sentinel");
         Path damaged = repairDir.resolve(key(repairChoices, "a").split(":")[0] + ".pack");
         Path healthy = repairDir.resolve(key(repairChoices, "c").split(":")[0] + ".pack");
         byte[] healthyBefore = Files.readAllBytes(healthy);
@@ -186,6 +197,7 @@ public final class PatchPlansTest {
         Files.writeString(damaged, "{");
         var repair = repairStore.reviewRepair();
         check(repair != null && repair.damaged().size() == 1 && repair.selectionPresent(), "repair preview is scoped");
+        rejects(() -> untouchedProfile.repair(repair), "changed");
         check(Files.readString(damaged).equals("{") && Files.exists(savedSelection), "preview does not change files");
         Files.writeString(damaged, "{ ");
         rejects(() -> repairStore.repair(repair), "changed");
@@ -202,6 +214,13 @@ public final class PatchPlansTest {
         var stale = repairStore.reviewRepair();
         check(stale != null && stale.damaged().isEmpty(), "stale selection alone can be repaired");
         check(repairStore.repair(stale).selected().isEmpty() && Files.exists(healthy), "stale repair keeps healthy pack");
+        var otherAfter = untouchedProfile.load();
+        check(otherBefore.selected().equals(otherAfter.selected())
+                && otherBefore.packs().stream().map(PatchPlans.Pack::id).toList().equals(
+                        otherAfter.packs().stream().map(PatchPlans.Pack::id).toList()),
+                "repair does not affect another profile");
+        check(Files.readString(stockMarker).equals("stock-save-sentinel"), "repair leaves stock save unchanged");
+        check(Files.readString(patchMarker).equals("patched-save-sentinel"), "repair leaves patched save unchanged");
         byte[] expected = stock.clone();
         expected[60] = 1;
         expected[62] = 3;
