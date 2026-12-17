@@ -6,6 +6,18 @@ import java.util.List;
 public final class SettingsValuesTest {
     public static void main(String[] args) throws Exception {
         sourceLabels();
+        var app = SettingsValues.Source.APP_DEFAULT;
+        var saved = SettingsValues.Source.PROFILE_SETTING;
+        require(SettingsValues.compareProfileValues("100%", app, "100%", app) == SettingsValues.Difference.MATCH,
+                "same value and source");
+        require(SettingsValues.compareProfileValues("100%", app, "100%", saved) == SettingsValues.Difference.SOURCE,
+                "explicitly matching the default is still a source difference");
+        require(SettingsValues.compareProfileValues("100%", saved, "50%", saved) == SettingsValues.Difference.VALUE,
+                "different profile values");
+        require(SettingsValues.compareProfileValues(null, null, "50%", saved) == SettingsValues.Difference.UNAVAILABLE,
+                "unreadable profile value is not silently interpreted as the app default");
+        require(SettingsValues.profileChoice(0, 1, 5) == 1 && SettingsValues.profileChoice(4, 1, 5) == 4
+                && SettingsValues.profileChoice(8, 1, 5) == -1, "legacy unset scale and unsupported stored scale");
         var volume = SettingsValues.numeric("volume", "0", "1", "0.05", "1", "0.35");
         require(volume.get(0).label().equals("Mute (0%)"), "mute");
         require(volume.get(volume.size() - 1).label().equals("100%"), "max volume");

@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Read-only profile comparison
+
+In two disposable Vita Native profiles set different game volumes, the same render scale with one explicit choice, and different per-game overrides for a title. Compare profiles from Users. Confirm the value and source differences are distinguished and per-game settings do not appear. Verify the active profile, both preference files, and device-wide build preferences remain unchanged. See the [profile comparison follow-up](docs/reviews/2026-12-17-profile-comparison-followup.md).
+
 ## Frontend shortcut handoff
 
 Preview a shortcut and export both file types for a disposable installed title. Check the ID filename, profile explanation and unchanged payload. Try warm and cold launch, an unavailable drive, a renamed marker, and a failed first library scan. A failed first scan should explain how to retry without launching later from the stale request; an already-installed title should not wait on catalog discovery. Verify the launcher uses stock Play and the active profile for hosted games. See the [frontend shortcut follow-up](docs/reviews/2026-12-17-frontend-preview-followup.md).

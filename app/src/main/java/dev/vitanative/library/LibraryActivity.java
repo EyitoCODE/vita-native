@@ -3979,7 +3979,11 @@ public final class LibraryActivity extends Activity {
         heading(page, current.name(), 22, TEXT);
         heading(page, "Vita Native profiles are separate from Android users. Each profile has its own app settings "
                 + "and per-game overrides. Local game saves are shared by title within this Android user.", 15, SUBTLE);
-        if (profiles.all().size() > 1) action(page, "Switch profile", false, this::chooseProfile);
+        if (profiles.all().size() > 1) {
+            action(page, "Switch profile", false, this::chooseProfile);
+            settingRow(page, "Compare profile defaults", "Compare common settings without switching or editing a profile.",
+                    this::chooseProfileComparison);
+        }
         settingRow(page, "Add local profile", "Creating a profile switches to it right away.", () -> addProfile(null));
         if (current.vita3kFolder() != null) {
             Uri folder = Uri.parse(current.vita3kFolder());
@@ -4021,6 +4025,68 @@ public final class LibraryActivity extends Activity {
                     }
                     applyProfile();
                 }).show();
+    }
+
+    private void chooseProfileComparison() {
+        UserProfiles.Profile current = profiles.active();
+        var other = profiles.all().stream().filter(profile -> !profile.id().equals(current.id())).toList();
+        if (other.isEmpty()) return;
+        String[] names = other.stream().map(UserProfiles.Profile::name).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("Compare " + current.name() + " with")
+                .setItems(names, (dialog, index) -> showProfileComparison(current, other.get(index)))
+                .setNegativeButton(getString(R.string.cancel), null).show();
+    }
+
+    private void showProfileComparison(UserProfiles.Profile leftProfile, UserProfiles.Profile rightProfile) {
+        var left = profiles.settings(leftProfile);
+        var right = profiles.settings(rightProfile);
+        var options = runtimeSettings.profileComparisonOptions();
+        StringBuilder details = new StringBuilder();
+        var results = new java.util.ArrayList<SettingsValues.Difference>();
+        results.add(addProfileComparison(details, "Render scale", compareRenderScale(left), compareRenderScale(right)));
+        for (var option : options) {
+            results.add(addProfileComparison(details, option.optString("label"),
+                    readProfileOption(left, option), readProfileOption(right, option)));
+        }
+        long differences = results.stream().filter(result -> result == SettingsValues.Difference.VALUE
+                || result == SettingsValues.Difference.SOURCE).count();
+        long unavailable = results.stream().filter(result -> result == SettingsValues.Difference.UNAVAILABLE).count();
+        String summary = "A: " + leftProfile.name() + "\nB: " + rightProfile.name()
+                + "\n\nDifferences: " + differences + " of " + (results.size() - unavailable) + " comparable settings."
+                + (unavailable == 0 ? "" : " Unavailable: " + unavailable + ".")
+                + " A value can match but come from a different source."
+                + "\n\nRead-only. Per-game overrides, shared build settings, and device or file links are not compared."
+                + details;
+        new AlertDialog.Builder(this).setTitle("Profile defaults").setMessage(summary)
+                .setPositiveButton("Done", null).show();
+    }
+
+    private RuntimeSettings.Readout compareRenderScale(SharedPreferences prefs) {
+        String key = "render_scale";
+        try {
+            int fallback = defaultChoice(key);
+            int position = SettingsValues.profileChoice(prefs.getInt(key, fallback), fallback, RENDER_SCALES.length);
+            return position < 0 ? null : new RuntimeSettings.Readout(RENDER_SCALES[position],
+                    prefs.contains(key) ? SettingsValues.Source.PROFILE_SETTING : SettingsValues.Source.APP_DEFAULT);
+        } catch (ClassCastException invalid) { return null; }
+    }
+
+    private RuntimeSettings.Readout readProfileOption(SharedPreferences prefs, org.json.JSONObject option) {
+        try { return RuntimeSettings.readout(prefs, null, option); }
+        catch (ClassCastException invalid) { return null; }
+    }
+
+    private SettingsValues.Difference addProfileComparison(StringBuilder text, String label, RuntimeSettings.Readout a, RuntimeSettings.Readout b) {
+        var difference = SettingsValues.compareProfileValues(a == null ? null : a.value(), a == null ? null : a.source(),
+                b == null ? null : b.value(), b == null ? null : b.source());
+        text.append("\n\n").append(label).append(switch (difference) {
+            case MATCH -> "";
+            case VALUE -> " (different values)";
+            case SOURCE -> " (same value, different source)";
+            case UNAVAILABLE -> " (comparison unavailable)";
+        }).append("\nA: ").append(a == null ? "Unavailable" : settingReadout(a.value(), a.source()))
+                .append("\nB: ").append(b == null ? "Unavailable" : settingReadout(b.value(), b.source()));
+        return difference;
     }
 
     private void chooseProfile() {

@@ -55,6 +55,13 @@ final class RuntimeSettings {
         return result;
     }
 
+    List<JSONObject> profileComparisonOptions() {
+        // Only settings that have meaningful defaults across compatible titles.
+        var keys = java.util.Set.of("present_mode", "anisotropy", "volume", "audio_sync_trim_ms",
+                "input_mode", "stick_l_dead", "stick_r_dead");
+        return definitions.stream().filter(option -> keys.contains(option.optString("key"))).toList();
+    }
+
     List<String> keys(String section) {
         List<String> keys = new ArrayList<>();
         for (JSONObject option : definitions) {

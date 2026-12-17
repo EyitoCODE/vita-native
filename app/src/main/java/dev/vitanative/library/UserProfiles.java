@@ -75,8 +75,10 @@ final class UserProfiles {
         }
     }
 
-    SharedPreferences settings() {
-        return context.getSharedPreferences(settingsFile(active().id()), Context.MODE_PRIVATE);
+    SharedPreferences settings() { return settings(active()); }
+
+    SharedPreferences settings(Profile profile) {
+        return context.getSharedPreferences(settingsFile(profile.id()), Context.MODE_PRIVATE);
     }
 
     // The Default profile still uses the original preference file so existing installs retain their settings.

@@ -26,6 +26,19 @@ final class SettingsValues {
         return profileValues == 0 ? Source.APP_DEFAULT : Source.MIXED_PROFILE;
     }
 
+    enum Difference { MATCH, VALUE, SOURCE, UNAVAILABLE }
+
+    static Difference compareProfileValues(String left, Source leftSource, String right, Source rightSource) {
+        if (left == null || right == null) return Difference.UNAVAILABLE;
+        if (!left.equals(right)) return Difference.VALUE;
+        return leftSource == rightSource ? Difference.MATCH : Difference.SOURCE;
+    }
+
+    static int profileChoice(int saved, int fallback, int choices) {
+        int value = saved == 0 && fallback > 0 ? fallback : saved;
+        return value >= 0 && value < choices ? value : -1;
+    }
+
     enum AudioSlider {
         VOLUME("volume", 0, 100), SYNC("audio_sync_trim_ms", -100, 100);
 

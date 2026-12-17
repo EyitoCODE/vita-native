@@ -27,6 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [profile comparison follow-up](../2026-12-17-profile-comparison-followup.md) for read-only comparison and value sources.
+
 - See the [frontend shortcut follow-up](../2026-12-17-frontend-preview-followup.md) for exact-title previews and first-scan failure handling.
 
 - See the [Free Space scope follow-up](../2026-12-17-free-space-scope-followup.md) for a title-only preview and shared-cache boundaries.
