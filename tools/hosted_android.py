@@ -647,6 +647,8 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
                 if (patchedGame == null) throw new java.io.IOException("Patched launch expired");
                 for (var entry : patchedGame.environment().entrySet())
                     Os.setenv(entry.getKey(), entry.getValue(), true);
+                Os.setenv("RECOMP_OSD", "0", true);
+                getIntent().putExtra("vita_profile", patchedGame.profile());
                 args.addAll(patchedGame.arguments());
             } catch (Exception invalid) {
                 stopBeforeSDL = true;
@@ -762,7 +764,7 @@ def add_activities(manifest, features, *, title, label, builder=False, debuggabl
     app = manifest.find('application')
     app.set(NS + 'debuggable', 'true' if debuggable else 'false')
     app.set(NS + 'extractNativeLibs', 'true')  # AdrenoTools needs a filesystem path for its hooks.
-    ET.SubElement(app, 'activity', {NS + 'name': '.GameRestartActivity', NS + 'exported': 'false',
+    ET.SubElement(app, 'activity', {NS + 'name': 'dev.vitanative.library.GameRestartActivity', NS + 'exported': 'false',
                                    NS + 'excludeFromRecents': 'true'})
     common = {'exported': 'false', 'process': ':game', 'screenOrientation': 'sensorLandscape',
               'theme': '@style/VitaNativeFullscreen',

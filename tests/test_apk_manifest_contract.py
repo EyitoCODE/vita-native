@@ -34,12 +34,12 @@ class ApkManifestContractTest(unittest.TestCase):
         return next(node for node in root.find("application") if node.get(NS + "name") == name)
 
     def test_builder_legacy_and_plain_variants(self):
-        self.assertEqual(len(self.verified(self.fixture())), 9)
+        self.assertEqual(len(self.verified(self.fixture())), 10)
         base = APP[:-1]
         release = self.fixture(package=base, debug=False)
-        self.assertEqual(len(self.verified(release, package=base, debug=False)), 9)
+        self.assertEqual(len(self.verified(release, package=base, debug=False)), 10)
         legacy = self.fixture(builder=False)
-        self.assertEqual(len(self.verified(legacy, builder=False)), 5)
+        self.assertEqual(len(self.verified(legacy, builder=False)), 6)
         plain = self.fixture(builder=False, hosted=False)
         self.assertEqual(len(self.verified(plain, hosted=False, builder=False, debug=False)), 3)
 
@@ -52,6 +52,8 @@ class ApkManifestContractTest(unittest.TestCase):
             (APP + "QuickSettingsProvider", "authorities", "dev.vitanative.library.quick-settings", "quick-settings-provider"),
             (APP + "QuickSettingsProvider", "grantUriPermissions", "true", "quick-settings-provider"),
             (APP + "QuickSettingsProvider", "exported", "true", "exported=false"),
+            (APP + "GameRestartActivity", "exported", "true", "exported=false"),
+            (APP + "GameRestartActivity", "excludeFromRecents", "false", "out of Recents"),
             (APP + "AndroidBuildService", "foregroundServiceType", "mediaPlayback", "dataSync"),
         ]:
             with self.subTest(name=name, attribute=prop):

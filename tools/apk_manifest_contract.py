@@ -83,6 +83,7 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
     }
     if hosted_title:
         expected.update({
+            APP + "GameRestartActivity": ("activity", "false", None),
             GAME + "SetupActivity": ("activity", "false", ":game"),
             GAME + "NativActivity": ("activity", "false", ":game"),
         })
@@ -107,6 +108,9 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
                     f"{name} has an incorrect hosted task affinity")
     require(registered.keys() == expected.keys(),
             f"unexpected components: {', '.join(sorted(registered.keys() - expected.keys()))}")
+    if hosted_title:
+        restart = registered[APP + "GameRestartActivity"]
+        require(restart.get(NS + "excludeFromRecents") == "true", "restart activity must stay out of Recents")
     launcher = registered[APP + "LibraryActivity"]
     launcher_filters = [intent for intent in launcher.findall("intent-filter")
                         if any(node.get(NS + "name") == "android.intent.action.MAIN" for node in intent.findall("action"))
