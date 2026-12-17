@@ -317,6 +317,72 @@ static inline VitaF{n} vita_fz{n}(VitaF{n} input) {{
 ''' for n in (2, 4)) + '#endif\n'
 
 
+def harden_analyzer(code):
+    """Add defensive ELF module-table validation and reduce peak Capstone cache memory.
+
+    The analyzer is bundled from the pinned Project Nativ source. Keep these
+    transformations exact so a dependency update cannot silently skip them.
+    """
+    cache_old = "INSN_CACHE_MAX = 131072   # Analyser.insn's memo bound (~0.55 GB)"
+    cache_new = "INSN_CACHE_MAX = 32768    # Keep the instruction memo near 128 MiB"
+    if code.count(cache_old) != 1:
+        raise ValueError("Review the pinned analyzer before changing its instruction-cache limit")
+    code = code.replace(cache_old, cache_new)
+
+    old_tables = '''    def tables(self, at):
+        """the module info's export (at 0x24) or import (at 0x2c) table entries, as (size, file offset)"""
+        seg = self.loads[0]
+        top, end = struct.unpack_from("<II", self.b, self.mi + at)
+        o, out = seg[1] + top, []
+        while o < seg[1] + end:
+            size = struct.unpack_from("<H", self.b, o)[0]
+            if not size:
+                break
+            out.append((size, o))
+            o += size
+        return out
+'''
+    new_tables = '''    def tables(self, at):
+        """Return validated module export/import entries as (size, file offset)."""
+        label = getattr(self, "name", "<unknown module>")
+        if not self.loads:
+            raise ValueError(f"{label}: no loadable segment for module tables")
+        seg = self.loads[0]
+        meta = self.mi + at
+        if meta < 0 or meta + 8 > len(self.b):
+            raise ValueError(f"{label}: module table metadata at {meta:#x} is outside the ELF")
+        top, end = struct.unpack_from("<II", self.b, meta)
+        segment_start = seg[1]
+        segment_end = segment_start + seg[4]
+        start, stop = segment_start + top, segment_start + end
+        if (top > end or start < segment_start or stop > segment_end
+                or stop > len(self.b)):
+            raise ValueError(
+                f"{label}: invalid module table range at metadata {meta:#x} "
+                f"(relative {top:#x}..{end:#x}, file {start:#x}..{stop:#x}, "
+                f"segment {segment_start:#x}..{segment_end:#x}, file size {len(self.b):#x})"
+            )
+        o, out = start, []
+        while o < stop:
+            if o + 2 > stop:
+                raise ValueError(f"{label}: truncated module table size at file offset {o:#x}")
+            size = struct.unpack_from("<H", self.b, o)[0]
+            if not size:
+                break
+            if size < 0x24 or o + size > stop:
+                raise ValueError(
+                    f"{label}: invalid module table entry size {size:#x} at file offset {o:#x} "
+                    f"(table ends at {stop:#x})"
+                )
+            out.append((size, o))
+            o += size
+        return out
+'''
+    if code.count(old_tables) != 1:
+        raise ValueError("Review the pinned analyzer's Module.tables() before applying ELF bounds checks")
+    return code.replace(old_tables, new_tables)
+
+
 def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None, firmware_crypto=None,
             game_license=False):
     """Package tool inputs and write APK markers for the capabilities they provide."""
@@ -349,6 +415,8 @@ def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=Non
                     destination = target + '/' + relative.as_posix()
                     if destination == 'nativ/recompiler/recomp.py':
                         archive.writestr(destination, optimize_recompiler(item.read_text(encoding='utf-8')))
+                    elif destination == 'nativ/recompiler/analyze.py':
+                        archive.writestr(destination, harden_analyzer(item.read_text(encoding='utf-8')))
                     elif destination == 'nativ/recompiler/rt.h':
                         header = item.read_text(encoding='utf-8').replace('#define ENTER(c, a) ((void)0)', '''
 #ifdef VITA_TRAIN
