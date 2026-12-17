@@ -21,10 +21,10 @@ public final class LibraryVisibilityTest {
         if (LibraryVisibility.isMyGame(linked, prepared, standalone, pending, disconnected) != expected)
             throw new AssertionError(scenario);
     }
-}
 
     private static void checkCatalog(boolean builtIn, boolean source, boolean ready, boolean standalone,
                                      boolean expected, String scenario) {
         if (LibraryVisibility.keepBuiltIn(builtIn, source, ready, standalone) != expected)
             throw new AssertionError(scenario);
     }
+}
