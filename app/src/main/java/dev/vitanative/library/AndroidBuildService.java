@@ -761,7 +761,7 @@ public final class AndroidBuildService extends Service {
                 if (pauseRequested) Files.write(pauseMarker, new byte[0]);
             }
             waitForResume();
-            if (folderInput) inputs.checkBuildFolder(game, target.titleId, canPrepareSelf);
+            VitaExecutable folderExecutable = folderInput ? inputs.checkBuildFolder(game, target.titleId, canPrepareSelf) : null;
             Path tools = Files.createDirectory(work.resolve("tools"));
             Path firmwareDir = Files.createDirectory(work.resolve("firmware"));
             timing.mark(BuildTimings.Phase.FIRMWARE, SystemClock.elapsedRealtime());
@@ -868,6 +868,15 @@ public final class AndroidBuildService extends Service {
                 } else run(tools, work, log, "prepare_game.sh", bin.resolve("libvita_python.so"), tools,
                         app0, new java.io.File(target.titleId).toPath(), licenseFile);
                 Files.deleteIfExists(licenseFile);
+            }
+            if (folderExecutable == VitaExecutable.PLAIN_SELF) {
+                // Unwrap only into private work. Then add the validated sidecar
+                // to our own new game copy, never to the linked Vita3K source.
+                Path decoded = work.resolve("decoded-vita3k.elf");
+                PlainVitaSelf.extract(app0.resolve("eboot.bin"), decoded, this::checkCancelled);
+                checkCancelled();
+                Files.copy(decoded, app0.resolve("eboot.bin.elf"));
+                Files.delete(decoded);
             }
             Path eboot = VitaExecutable.requireElf(this, app0);
             String buildIdentity = BuildArchiveIdentity.current(app0, eboot, bin.resolve("libmain.so"), target.titleId);

@@ -506,6 +506,7 @@ public final class AndroidBuildActivity extends Activity {
                         ? "Could not inspect the ZIP here. Vita Native will check it during import."
                         : result == VitaExecutable.PFS ? getString(R.string.build_pfs_license) : result == VitaExecutable.SELF
                         ? getString(R.string.build_executable_self_supported)
+                        : result == VitaExecutable.PLAIN_SELF ? getString(R.string.build_executable_self_plain)
                         : getString(R.string.build_executable_ready, result.fileName);
                 renderState();
             });

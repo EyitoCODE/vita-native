@@ -9,7 +9,7 @@ import java.nio.file.Path;
 
 /** Checks only executable headers. The builder validates the full input again after copying. */
 enum VitaExecutable {
-    RAW_ELF("eboot.bin"), SIDECAR_ELF("eboot.bin.elf"), MISSING(null), SELF(null), PFS(null), INVALID(null);
+    RAW_ELF("eboot.bin"), SIDECAR_ELF("eboot.bin.elf"), MISSING(null), SELF(null), PLAIN_SELF(null), ENCRYPTED_SELF(null), UNSUPPORTED_SELF(null), PFS(null), INVALID(null);
 
     final String fileName;
 
@@ -46,6 +46,8 @@ enum VitaExecutable {
         int message = switch (this) {
             case MISSING -> R.string.build_executable_missing;
             case SELF -> R.string.build_executable_self;
+            case ENCRYPTED_SELF -> R.string.build_executable_self_encrypted;
+            case UNSUPPORTED_SELF -> R.string.build_executable_self_layout;
             default -> R.string.build_executable_invalid;
         };
         throw new IOException(context.getString(message));

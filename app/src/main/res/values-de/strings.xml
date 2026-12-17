@@ -111,6 +111,9 @@
     <string name="build_executable_invalid">Der Spielordner benötigt eine gültige entschlüsselte ARM-ELF-Datei namens eboot.bin oder eboot.bin.elf.</string>
     <string name="build_executable_ready">Entschlüsselte ausführbare Datei erkannt (%1$s).</string>
     <string name="build_executable_self_supported">Ausführbare Vita-Datei erkannt. Bei Bedarf versucht der Builder, sie mit der Spiellizenz vorzubereiten.</string>
+    <string name="build_executable_self_plain">Bereits entschlüsselte Vita3K-Programmdatei erkannt. Vita Native bereitet eine Kopie vor, ohne die Quelldateien zu verändern.</string>
+    <string name="build_executable_self_encrypted">Diese Vita-Programmdatei ist noch verschlüsselt. Diese Version kann Spiele nicht mit dem Lizenzordner entschlüsseln. Wähle einen Dump mit einer entschlüsselten ARM-ELF-Datei namens eboot.bin oder eboot.bin.elf.</string>
+    <string name="build_executable_self_layout">Vita Native kann dieses SELF-Format nicht entpacken. Wähle einen Dump mit einer entschlüsselten ARM-ELF-Datei namens eboot.bin oder eboot.bin.elf.</string>
     <string name="build_firmware_selected">Firmware ausgewählt</string>
     <string name="build_license_selected">Spiellizenz ausgewählt</string>
     <string name="build_return">Zurück zur Bibliothek</string>

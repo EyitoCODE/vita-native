@@ -1093,6 +1093,20 @@ final class LibraryFiles {
             }
             return null;
         });
+        if (executable == VitaExecutable.SELF && !canPrepareSelf) {
+            for (Child file : contents) {
+                if (file.directory() || !"eboot.bin".equals(file.name())) continue;
+                try (var stream = input(file.uri())) {
+                    executable = switch (PlainVitaSelf.inspect(stream, file.size())) {
+                        case CONTIGUOUS -> VitaExecutable.PLAIN_SELF;
+                        case ENCRYPTED -> VitaExecutable.ENCRYPTED_SELF;
+                        case UNSUPPORTED -> VitaExecutable.UNSUPPORTED_SELF;
+                    };
+                }
+                if (executable == VitaExecutable.PLAIN_SELF) return executable;
+                break;
+            }
+        }
         executable.requireUsable(context, canPrepareSelf);
         return executable;
     }
