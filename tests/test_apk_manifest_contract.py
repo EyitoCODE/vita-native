@@ -15,7 +15,8 @@ class ApkManifestContractTest(unittest.TestCase):
         root = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
         root.set("package", package)
         app = root.find("application")
-        app.find("provider").set(NS + "authorities", package + ".updates")
+        for provider in app.findall("provider"):
+            provider.set(NS + "authorities", provider.get(NS + "authorities").replace("${applicationId}", package))
         if hosted:
             add_activities(root, "builder", title="PCSE00240", label="Fixture",
                            builder=builder, debuggable=debug)
@@ -33,14 +34,14 @@ class ApkManifestContractTest(unittest.TestCase):
         return next(node for node in root.find("application") if node.get(NS + "name") == name)
 
     def test_builder_legacy_and_plain_variants(self):
-        self.assertEqual(len(self.verified(self.fixture())), 8)
+        self.assertEqual(len(self.verified(self.fixture())), 9)
         base = APP[:-1]
         release = self.fixture(package=base, debug=False)
-        self.assertEqual(len(self.verified(release, package=base, debug=False)), 8)
+        self.assertEqual(len(self.verified(release, package=base, debug=False)), 9)
         legacy = self.fixture(builder=False)
-        self.assertEqual(len(self.verified(legacy, builder=False)), 4)
+        self.assertEqual(len(self.verified(legacy, builder=False)), 5)
         plain = self.fixture(builder=False, hosted=False)
-        self.assertEqual(len(self.verified(plain, hosted=False, builder=False, debug=False)), 2)
+        self.assertEqual(len(self.verified(plain, hosted=False, builder=False, debug=False)), 3)
 
     def test_wrong_process_missing_component_and_exposed_activity_fail(self):
         for name, prop, value, error in [
@@ -48,6 +49,9 @@ class ApkManifestContractTest(unittest.TestCase):
             (GAME + "PatchedNativActivity", "exported", "true", "exported=false"),
             (GAME + "NativActivity", "process", ":patchgame", "expected process"),
             (APP + "UpdateApkProvider", "authorities", "dev.vitanative.library.updates", "update-provider"),
+            (APP + "QuickSettingsProvider", "authorities", "dev.vitanative.library.quick-settings", "quick-settings-provider"),
+            (APP + "QuickSettingsProvider", "grantUriPermissions", "true", "quick-settings-provider"),
+            (APP + "QuickSettingsProvider", "exported", "true", "exported=false"),
             (APP + "AndroidBuildService", "foregroundServiceType", "mediaPlayback", "dataSync"),
         ]:
             with self.subTest(name=name, attribute=prop):

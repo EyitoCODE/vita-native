@@ -79,6 +79,7 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
     expected = {
         APP + "LibraryActivity": ("activity", "true", None),
         APP + "UpdateApkProvider": ("provider", "false", None),
+        APP + "QuickSettingsProvider": ("provider", "false", None),
     }
     if hosted_title:
         expected.update({
@@ -115,6 +116,9 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
     provider = registered[APP + "UpdateApkProvider"]
     require(provider.get(NS + "authorities") == package + ".updates"
             and provider.get(NS + "grantUriPermissions") == "true", "incorrect update-provider declaration")
+    settings = registered[APP + "QuickSettingsProvider"]
+    require(settings.get(NS + "authorities") == package + ".quick-settings"
+            and settings.get(NS + "grantUriPermissions") == "false", "incorrect quick-settings-provider declaration")
     permissions = {node.get(NS + "name") for node in root.findall("uses-permission")}
     builder_perms = {"android.permission." + name for name in BUILDER_PERMISSIONS}
     require(permissions & builder_perms == (builder_perms if builder else set()),

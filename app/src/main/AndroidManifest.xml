@@ -27,6 +27,8 @@
         android:theme="@style/VitaNative">
         <provider android:name=".UpdateApkProvider" android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true" />
+        <provider android:name=".QuickSettingsProvider" android:authorities="${applicationId}.quick-settings"
+            android:exported="false" android:grantUriPermissions="false" />
         <activity android:name=".LibraryActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
