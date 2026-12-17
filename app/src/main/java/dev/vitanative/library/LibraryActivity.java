@@ -332,7 +332,7 @@ public final class LibraryActivity extends Activity {
             showPage(false);
         }
         else if (active == Tab.SETTINGS && section == Section.LIBRARY && editingGame == null
-                && librarySettings.showingPlaytime()) showPage(false);
+                && (librarySettings.showingPlaytime() || librarySettings.showingBuilds())) showPage(false);
         else refreshPage();
         refreshLibrary();
     }
@@ -4203,6 +4203,14 @@ public final class LibraryActivity extends Activity {
             startActivity(launch);
         } catch (ActivityNotFoundException | SecurityException error) {
             launchError("Could not open the installed native build.");
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == BuildResultNotifications.PERMISSION_REQUEST && active == Tab.SETTINGS
+                && section == Section.LIBRARY && editingGame == null && librarySettings.showingBuilds()) {
+            showPage(false);
         }
     }
 

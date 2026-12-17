@@ -207,6 +207,35 @@ final class LibrarySettings {
         }).setNegativeButton("Done", null).show();
     }
 
+    boolean showingBuilds() { return tab == 1; }
+
+    private void toggleBuildAlerts(boolean optedIn, boolean available) {
+        if (optedIn && !available) {
+            new AlertDialog.Builder(activity).setTitle(R.string.build_alerts_title)
+                    .setMessage(R.string.build_alerts_blocked_description)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNeutralButton(R.string.build_alerts_off, (dialog, which) -> saveBuildAlerts(false))
+                    .setPositiveButton(R.string.build_alerts_android_settings, (dialog, which) ->
+                            activity.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, activity.getPackageName())))
+                    .show();
+            return;
+        }
+        saveBuildAlerts(!optedIn);
+        if (!optedIn && android.os.Build.VERSION.SDK_INT >= 33
+                && activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                    BuildResultNotifications.PERMISSION_REQUEST);
+        }
+    }
+
+    private void saveBuildAlerts(boolean enabled) {
+        build.edit().putBoolean(BuildResultNotifications.PREFERENCE, enabled).apply();
+        if (!enabled) BuildResultNotifications.cancel(activity);
+        redraw.run();
+    }
+
     private void builds(LinearLayout parent) {
         LinearLayout schedule = group(parent);
         sectionHeading(schedule, "When builds start");
@@ -230,6 +259,15 @@ final class LibrarySettings {
             note.setPadding(dp(9), dp(4), dp(9), dp(8));
             schedule.addView(note);
         }
+
+        LinearLayout alerts = group(parent);
+        boolean optedIn = build.getBoolean(BuildResultNotifications.PREFERENCE, false);
+        boolean available = BuildResultNotifications.available(activity);
+        int alertState = !optedIn ? R.string.build_alerts_off
+                : available ? R.string.build_alerts_on : R.string.build_alerts_blocked;
+        row(alerts, "?", activity.getString(R.string.build_alerts_title),
+                activity.getString(R.string.build_alerts_description), activity.getString(alertState),
+                () -> toggleBuildAlerts(optedIn, available));
 
         LinearLayout queue = group(parent);
         TextView summary = row(queue, "ⓘ", "Build queue", AndroidBuildService.queueSummary(), "", null);

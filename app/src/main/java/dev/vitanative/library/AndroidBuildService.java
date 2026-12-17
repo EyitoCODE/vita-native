@@ -323,6 +323,7 @@ public final class AndroidBuildService extends Service {
             BuildAttempt.Outcome outcome = BuildAttempt.Outcome.INTERRUPTED;
             BuildFeedback.Cause cause = BuildFeedback.Cause.INTERRUPTED;
             int exit = 0;
+            boolean cached = false;
             attempt = job.patch() == null ? BuildAttemptStore.start(this, target.titleId)
                     : new BuildAttempt(java.util.UUID.randomUUID().toString(), android.os.Process.myPid(),
                             System.currentTimeMillis(), 0, BuildAttempt.Outcome.RUNNING, BuildFeedback.Cause.UNKNOWN, 0);
@@ -335,7 +336,7 @@ public final class AndroidBuildService extends Service {
                     build(target, job.game(), job.license(), job.updatePackage(), timing);
                     state = "Build complete.";
                 } else {
-                    boolean cached = buildPatch(target, job.patch(), timing);
+                    cached = buildPatch(target, job.patch(), timing);
                     state = cached ? "Exact patch build already verified; reused without compiling."
                             : "Separate patch build completed. Stock Play is unchanged.";
                 }
@@ -370,6 +371,7 @@ public final class AndroidBuildService extends Service {
                     android.util.Log.i("VitaBuildTiming",
                             timing.summary(SystemClock.elapsedRealtime(), outcome.name().toLowerCase(java.util.Locale.ROOT)));
                 }
+                boolean reused = cached || timing.readyNoOp();
                 main.post(() -> {
                     if (job.patch() != null) setPatchStatus(job.patch(), completedState);
                     else {
@@ -380,6 +382,7 @@ public final class AndroidBuildService extends Service {
                     activePatch = null;
                     activeTitle = "";
                     running = false;
+                    BuildResultNotifications.post(this, target.titleId, job.patch() != null, completed, reused);
                     startNext();
                 });
             }
