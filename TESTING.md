@@ -4,7 +4,7 @@
 
 ## Source checks
 
-The **Check Vita Native source** GitHub workflow runs Python and Java host suites on pull requests to `main` or `develop/v0.15.0` and pushes to the development branch. It compiles app sources and resources against API 35 and checks source version metadata. It uses synthetic fixtures; no APK, release key, game dump, firmware or device is needed.
+The **Check Vita Native source** and **Check community patches** GitHub workflows both run on pull requests to, and pushes on, `main`, `develop/v0.15.0`, and `develop/v0.15.0-pr-integration`. Neither workflow filters by changed paths. The catalog workflow only checks static catalog and Android asset consistency. The source workflow runs the Python and Java host suites, including synthetic patch fixtures. It compiles app sources and resources against API 35 and checks source version metadata. It uses synthetic fixtures; no APK, release key, game dump, firmware or device is needed.
 
 Run the same checks with Python 3.11+, JDK 17 on PATH, Android SDK platform 35 and build-tools 35.0.0:
 

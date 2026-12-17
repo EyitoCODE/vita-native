@@ -1,31 +1,21 @@
 name: Check community patches
 on:
   pull_request:
-    paths:
-      - 'patches/**'
-      - 'tools/game_patch.py'
-      - 'tools/patch_catalog.py'
-      - 'tools/patch_stack.py'
-      - 'tools/patch_bundle.py'
-      - 'tools/patch_wizard.py'
-      - 'tools/patch_pack.py'
-      - 'tools/patch_picker.py'
-      - 'tests/test_*patch*.py'
-      - 'app/src/main/assets/game-patches.json'
-      - '.github/workflows/patch-catalog.yml'
+    branches: [main, 'develop/v0.15.0', 'develop/v0.15.0-pr-integration']
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
-    branches: ['develop/v0.15.0']
+    branches: [main, 'develop/v0.15.0', 'develop/v0.15.0-pr-integration']
 permissions:
   contents: read
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Validate catalog and synthetic patch fixtures
+      - name: Validate catalog and Android asset
         run: |
           python3 -B tools/game_patch.py lint
           python3 -B tools/game_patch.py catalog --check
-          python3 -B -m unittest discover -s tests -p 'test_*patch*.py'

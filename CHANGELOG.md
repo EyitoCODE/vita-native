@@ -50,7 +50,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 - APK assembly checks the packaged version, manifest, and compiled components, including separate private processes for stock and patched play. Unsigned production builds require a code higher than every supplied upgrade baseline.
 
-- Added source CI for app compilation and host regression tests, expanded the release runner's isolated QA coverage, and added opt-in guest frame-time export separate from Android display presentation timing.
+- Added source CI for app compilation and host regression tests, aligned source and patch-catalog triggers across the release and integration branches, expanded the release runner's isolated QA coverage, and added opt-in guest frame-time export separate from Android display presentation timing.
 - The production-signed in-place upgrade is parked and remains unverified. See the [release checklist](TESTING.md) and [upgrade gate](docs/releasing.md#0150-upgrade-gate).
 
 ### Contributor credits
