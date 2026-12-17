@@ -135,6 +135,9 @@ public final class LibraryActivity extends Activity {
     private HorizontalScrollView libraryRail;
     private String pendingLibraryFocus;
     private LibraryRegion regionFilter = LibraryRegion.ALL;
+    private String librarySearch = "";
+    private static final String LIBRARY_LAYOUT = "library_layout", LIBRARY_SORT = "library_sort",
+            LIBRARY_ADDED = "library_added.", LIBRARY_PLAYED = "library_played.";
     private boolean scanning;
     private boolean scanAgain;
     private LibraryFolderHealth.Counts folderCounts = new LibraryFolderHealth.Counts(0, 0);
@@ -154,7 +157,6 @@ public final class LibraryActivity extends Activity {
     private String setupFirmwareSummary = "", setupTrophyRendered = "";
     private Uri pendingVita3kUser;
     private TextView title;
-    private TextView details;
     private Button playButton;
     private Button gameSettingsButton;
     private TextView status;
@@ -178,6 +180,7 @@ public final class LibraryActivity extends Activity {
             patchPickerTitle = state.getString("patch_picker_title");
             patchPickerProfile = state.getString("patch_picker_profile");
             pendingLibraryFocus = state.getString("library_focus");
+            librarySearch = state.getString("library_search", "");
         }
         appUpdates = new AppUpdates(this, () -> {
             if (active == Tab.SETTINGS && section == Section.ABOUT && settingsPage == 3) refreshSettings(false);
@@ -268,6 +271,7 @@ public final class LibraryActivity extends Activity {
                 libraryRefreshFailed = discovered == null;
                 if (discovered != null) {
                     libraryEntries = discovered.entries();
+                    rememberLibraryAdditions();
                     updateGameCover();
                     localUpdates = discovered.updates();
                     catalogLoaded = true;
@@ -382,6 +386,7 @@ public final class LibraryActivity extends Activity {
         state.putString("selected_name", selected.name());
         state.putString("selected_version", selected.version());
         state.putString("tab", active.name());
+        state.putString("library_search", librarySearch);
         state.putInt("filter", filter);
         state.putString("library_region_filter", regionFilter.name());
         state.putString("section", section.name());
@@ -769,7 +774,7 @@ public final class LibraryActivity extends Activity {
             showSetup();
             return;
         }
-        title = details = buildState = availableSpace = connectedDisplay = null;
+        title = buildState = availableSpace = connectedDisplay = null;
         playButton = buildPlay = gameSettingsButton = null;
         libraryViewport = null;
         libraryRail = null;
@@ -794,33 +799,6 @@ public final class LibraryActivity extends Activity {
         page.setPadding(sidePadding, 0, sidePadding, dp(24));
         viewport.addView(page);
 
-        Button selectedTab = null;
-        if (active == Tab.LIBRARY) {
-            LinearLayout tabs = new LinearLayout(this);
-            if (largeLibraryText) tabs.setOrientation(LinearLayout.VERTICAL);
-            tabs.setPadding(0, dp(compactLibrary ? 4 : 10), 0, dp(compactLibrary ? 8 : 18));
-            page.addView(tabs);
-            for (int i = 0; i < FILTERS.length; i++) {
-                int index = i;
-                Button item = button(getString(FILTERS[i]), i == filter);
-                item.setTag("filter." + i);
-                item.setSelected(i == filter);
-                if (i == filter) selectedTab = item;
-                item.setOnClickListener(view -> selectFilter(index, !view.isInTouchMode()));
-                item.setOnKeyListener((view, key, event) -> {
-                    if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
-                    if (event.getAction() == KeyEvent.ACTION_DOWN) adjacentFilter(key == KeyEvent.KEYCODE_DPAD_RIGHT);
-                    return true;
-                });
-                LinearLayout.LayoutParams slot = largeLibraryText ? new LinearLayout.LayoutParams(-1, -2)
-                        : new LinearLayout.LayoutParams(0, dp(48), 1);
-                if (largeLibraryText) slot.bottomMargin = dp(5);
-                else slot.rightMargin = dp(5);
-                item.setPadding(dp(3), 0, dp(3), 0);
-                tabs.addView(item, slot);
-                if (largeLibraryText) wrapLibraryAction(item, 48);
-            }
-        }
         switch (active) {
             case LIBRARY -> buildLibrary(page, root, sidePadding, compactLibrary, largeLibraryText);
             case BUILDS -> buildStatus(page);
@@ -832,10 +810,14 @@ public final class LibraryActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         refreshPage();
         setContentView(root);
-        if (focusTab && selectedTab != null) selectedTab.requestFocusFromTouch();
+        if (focusTab && active == Tab.LIBRARY) focusLibraryHeader("library.filter");
     }
 
     private void buildToolbar(LinearLayout root, int sidePadding) {
+        if (active == Tab.LIBRARY) {
+            buildLibraryToolbar(root, sidePadding);
+            return;
+        }
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setPadding(sidePadding, dp(6), sidePadding, dp(6));
@@ -876,9 +858,13 @@ public final class LibraryActivity extends Activity {
     }
 
     private android.widget.ImageButton toolbarIcon(int resource, int description, boolean activePage) {
+        return toolbarIcon(resource, getString(description), activePage);
+    }
+
+    private android.widget.ImageButton toolbarIcon(int resource, String description, boolean activePage) {
         var icon = new android.widget.ImageButton(this);
-        icon.setContentDescription(getString(description));
-        icon.setTooltipText(getString(description));
+        icon.setContentDescription(description);
+        icon.setTooltipText(description);
         icon.setImageResource(resource);
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(TEXT));
         icon.setScaleType(android.widget.ImageView.ScaleType.CENTER);
@@ -982,36 +968,10 @@ public final class LibraryActivity extends Activity {
 
     private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding, boolean compact, boolean largeText) {
         boolean myGamesOnly = preferences.getBoolean(MY_GAMES_ONLY, false);
-        Button regionPicker = action(page, getString(R.string.library_region_filter, regionName(regionFilter)),
-                regionFilter != LibraryRegion.ALL, this::chooseLibraryRegion);
-        regionPicker.setTag("library.region");
-        if (largeText) wrapLibraryAction(regionPicker, 54);
-        LinearLayout header = new LinearLayout(this);
-        boolean narrow = largeText || getResources().getConfiguration().screenWidthDp < 340;
-        header.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        header.setBaselineAligned(false);
-        page.addView(header);
-        Button add = action(header, "Add / Build a game", false, this::chooseGameInput);
-        add.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.vn_add, 0, 0, 0);
-        add.setCompoundDrawablePadding(dp(6));
-        add.setTag("library.addBuild");
-        Button scope = action(header, myGamesOnly ? "My games only" : "Full catalog", myGamesOnly,
-                () -> setMyGamesOnly(!myGamesOnly));
-        scope.setTag("library.catalogScope");
-        scope.setSelected(myGamesOnly);
-        scope.setContentDescription(myGamesOnly
-                ? "My games only. Switch to the full catalog."
-                : "Full catalog. Switch to my games only.");
-        if (largeText) {
-            wrapLibraryAction(add, 54);
-            wrapLibraryAction(scope, 54);
-        } else if (!narrow) {
-            for (Button button : List.of(add, scope)) {
-                LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, dp(48), 1);
-                slot.setMargins(0, dp(6), dp(6), 0);
-                button.setPadding(dp(6), dp(3), dp(6), dp(3));
-                button.setLayoutParams(slot);
-            }
+        if (!librarySearch.isBlank()) {
+            Button search = action(page, "Search: " + librarySearch, true, this::chooseLibrarySearch);
+            search.setTag("library.query");
+            if (largeText) wrapLibraryAction(search, 54);
         }
         if (folderCounts.unavailable() > 0) {
             heading(page, getResources().getQuantityString(R.plurals.library_unavailable_locations,
@@ -1036,8 +996,31 @@ public final class LibraryActivity extends Activity {
         }
         var catalogView = LibraryCatalogView.select(libraryEntries, AndroidBuildService.pendingLibraryGames(), regionFilter,
                 this::matchesFilter, myGamesOnly, this::isMyGame, id -> RegionalEditions.name(id, null));
-        var visible = catalogView.visible();
+        var entries = catalogView.visible().stream()
+                .filter(entry -> LibraryPresentation.matches(entry.game().name(), entry.game().titleId(), librarySearch))
+                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+        var sort = LibraryPresentation.Sort.restore(preferences.getString(LIBRARY_SORT, null));
+        boolean legacyHistory = legacyLibraryHistory();
+        java.util.Map<Game, Long> standaloneTime = sort == LibraryPresentation.Sort.PLAYTIME && legacyHistory
+                ? LibraryPlaytime.standaloneRecent(this, entries.stream().map(LibraryFiles.Entry::game)
+                        .collect(java.util.stream.Collectors.toList())) : java.util.Map.of();
+        var values = new java.util.HashMap<Game, LibraryPresentation.Item>();
+        for (var entry : entries) {
+            Game game = entry.game();
+            values.put(game, new LibraryPresentation.Item(game.titleId(), game.name(),
+                    sort == LibraryPresentation.Sort.LAST_PLAYED ? playedAt(game, legacyHistory) : 0,
+                    preferences.getLong(LIBRARY_ADDED + game.titleId(), 0),
+                    sort == LibraryPresentation.Sort.PLAYTIME
+                            ? trackedPlaytime(game, legacyHistory) + standaloneTime.getOrDefault(game, 0L) : 0));
+        }
+        entries.sort(java.util.Comparator.comparing(entry -> values.get(entry.game()), LibraryPresentation.order(sort)));
+        var visible = entries;
         if (visible.isEmpty()) {
+            if (!librarySearch.isBlank() && !catalogView.visible().isEmpty()) {
+                heading(page, "No games match your search.", 22, SUBTLE).setAccessibilityHeading(true);
+                action(page, "Clear search", false, () -> { librarySearch = ""; refreshLibraryFrom("library.search"); });
+                return;
+            }
             boolean regionFiltered = regionFilter != LibraryRegion.ALL;
             int emptyMessage = regionFiltered ? R.string.empty_filter : switch (filter) {
                 case 1 -> R.string.empty_built_games;
@@ -1068,68 +1051,107 @@ public final class LibraryActivity extends Activity {
             }
             return;
         }
-        List<String> visibleIds = catalogView.visibleIds();
+        List<String> visibleIds = visible.stream().map(entry -> entry.game().titleId())
+                .collect(java.util.stream.Collectors.toList());
         selected = visible.get(LibraryGrid.selection(visibleIds, selected.titleId())).game();
         var size = getResources().getConfiguration();
-        int columns = LibraryGrid.columns(size.screenWidthDp, size.screenHeightDp, size.fontScale);
+        var layout = LibraryPresentation.Layout.restore(preferences.getString(LIBRARY_LAYOUT, null));
+        int columns = layout.columns(size.screenWidthDp, size.fontScale);
         boolean grid = columns > 0;
+        boolean compactRows = layout == LibraryPresentation.Layout.COMPACT;
+        boolean covers = layout == LibraryPresentation.Layout.COVERS;
+        boolean carousel = layout == LibraryPresentation.Layout.CAROUSEL;
         Button settingsAction = buildLibraryFooter(largeText ? page : root, root,
-                largeText ? 0 : sidePadding, compact, grid, largeText);
+                largeText ? 0 : sidePadding, compact, grid && !compact, largeText);
         LinearLayout cards = new LinearLayout(this);
         cards.setOrientation(grid ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        cards.setPadding(0, dp(compact ? 4 : 10), grid ? 0 : dp(8), dp(compact ? 4 : 12));
+        int carouselWidth = Math.max(150, Math.min(310, size.screenWidthDp * 56 / 100));
+        int inset = carousel ? Math.max(0, (size.screenWidthDp - carouselWidth) / 2
+                - Math.round(sidePadding / getResources().getDisplayMetrics().density)) : 0;
+        cards.setPadding(dp(inset), dp(compact ? 4 : 10), dp(inset), dp(compact ? 4 : 12));
         if (grid) {
-            // With large text, the actions belong in the same scroller after the cards.
             if (largeText) page.addView(cards, page.getChildCount() - 1);
             else page.addView(cards);
         } else {
             libraryRail = new HorizontalScrollView(this);
             libraryRail.setHorizontalScrollBarEnabled(false);
+            libraryRail.setFocusable(false);
+            libraryRail.setFillViewport(true);
             libraryRail.addView(cards);
             page.addView(libraryRail);
         }
-        var badges = CommunityReports.badges(this);
-        var cardButtons = new java.util.ArrayList<Button>();
+        var cardButtons = new java.util.ArrayList<View>();
+        var carouselRail = carousel ? libraryRail : null;
         LinearLayout row = cards;
-        for (int i = 0; i < visible.size(); i++) {
-            LibraryFiles.Entry entry = visible.get(i);
-            int index = i;
+        for (int index = 0; index < visible.size(); index++) {
+            LibraryFiles.Entry entry = visible.get(index);
+            int position = index;
             if (grid && index % columns == 0) {
                 row = new LinearLayout(this);
                 row.setBaselineAligned(false);
                 cards.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
             Game game = entry.game();
+            String name = LibraryPresentation.visibleName(game.name());
+            String state = gameStatus(game);
             LinearLayout tile = new LinearLayout(this);
-            tile.setOrientation(LinearLayout.VERTICAL);
-            Button card = button(game.name(), true);
-            if (largeText) {
-                card.setSingleLine(false);
-                card.setMinHeight(dp(54));
-            } else {
-                card.setMaxLines(compact ? 1 : 2);
-                card.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            }
-            card.setTag("game." + game.titleId());
-            card.setTextSize(grid ? 16 : compact ? 15 : 20);
-            if (compact || grid) card.setPadding(dp(8), dp(4), dp(8), dp(4));
-            cardButtons.add(card);
-            if (entry.artwork() != null) {
-                Drawable artwork = entry.artwork();
-                int artSize = dp(largeText ? 48 : grid ? 76 : compact ? 36 : 100);
-                int w = Math.max(1, artwork.getIntrinsicWidth()), h = Math.max(1, artwork.getIntrinsicHeight());
-                int edge = Math.max(w, h);
-                artwork.setBounds(0, 0, Math.max(1, w * artSize / edge), Math.max(1, h * artSize / edge));
-                card.setCompoundDrawables(null, artwork, null, null);
-                card.setCompoundDrawablePadding(dp(compact ? 3 : 8));
-            } else addInstalledIcon(card, game, compact);
-            card.setOnFocusChangeListener((view, focused) -> {
-                if (focused) {
-                    updateSelection(game);
-                    if (status != null) status.setText("");
+            tile.setOrientation(compactRows ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            tile.setGravity(compactRows ? Gravity.CENTER_VERTICAL : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            tile.setTag("game." + game.titleId());
+            tile.setFocusable(true);
+            tile.setPadding(dp(6), dp(5), dp(6), dp(5));
+            StateListDrawable cardBackground = new StateListDrawable();
+            cardBackground.addState(new int[]{android.R.attr.state_focused}, shape(SURFACE, true));
+            cardBackground.addState(new int[]{android.R.attr.state_pressed}, shape(SURFACE, true));
+            cardBackground.addState(new int[0], shape(android.graphics.Color.TRANSPARENT, false));
+            tile.setBackground(cardBackground);
+            boolean regionalVariant = catalogView.relatedEditions().contains(game.titleId());
+            tile.setContentDescription(name + ", " + state + (regionalVariant
+                    ? ", " + regionName(LibraryRegion.forTitle(game.titleId())) + ", " + game.titleId() : ""));
+            tile.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View host,
+                        android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(Button.class.getName());
                 }
             });
-            card.setOnKeyListener((view, key, event) -> {
+            var art = new android.widget.ImageView(this);
+            art.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            art.setImageDrawable(libraryArt(entry));
+            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int artSize = compactRows ? 48 : carousel ? (compact ? 112 : 160)
+                    : covers ? (compact ? 82 : 115) : (compact ? 76 : 104);
+            tile.addView(art, new LinearLayout.LayoutParams(compactRows ? dp(48) : -1, dp(artSize)));
+            if (!covers) {
+                LinearLayout caption = new LinearLayout(this);
+                caption.setGravity(Gravity.CENTER_VERTICAL);
+                caption.setPadding(dp(6), dp(3), dp(6), 0);
+                caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                tile.addView(caption, compactRows ? new LinearLayout.LayoutParams(0, -2, 1)
+                        : new LinearLayout.LayoutParams(-1, -2));
+                TextView label = heading(caption, name, compact ? 15 : 16, TEXT);
+                label.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                if (!largeText) {
+                    label.setLines(compactRows ? 1 : 2);
+                    label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                }
+                var indicator = new android.widget.ImageView(this);
+                if (state.equals("Ready to play") || state.equals("Build needed")) {
+                    indicator.setImageResource(R.drawable.vn_check);
+                    indicator.setColorFilter(state.equals("Ready to play") ? 0xff70e6a3 : 0xffffcf68);
+                    indicator.setContentDescription(state);
+                } else {
+                    indicator.setVisibility(View.INVISIBLE);
+                }
+                caption.addView(indicator, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            }
+            tile.setOnFocusChangeListener((view, focused) -> {
+                if (!focused) return;
+                updateSelection(game);
+                if (status != null) status.setText("");
+                if (carouselRail != null) centerLibraryCarousel(carouselRail, view);
+            });
+            tile.setOnKeyListener((view, key, event) -> {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
                 LibraryGrid.Direction direction = switch (key) {
                     case KeyEvent.KEYCODE_DPAD_UP -> LibraryGrid.Direction.UP;
@@ -1139,16 +1161,15 @@ public final class LibraryActivity extends Activity {
                     default -> null;
                 };
                 if (direction == null) return false;
-                if (!grid && (direction == LibraryGrid.Direction.LEFT || direction == LibraryGrid.Direction.RIGHT))
-                    return false; // Preserve natural scrolling on the landscape rail.
-                int move = LibraryGrid.neighbor(index, visible.size(), grid ? columns : visible.size(), direction);
+                int move = LibraryGrid.neighbor(position, visible.size(), grid ? columns : visible.size(), direction);
                 if (move >= 0) cardButtons.get(move).requestFocus();
-                else if (move == LibraryGrid.ADD) add.requestFocus();
+                else if (move == LibraryGrid.ADD) focusLibraryHeader("library.continue", "library.addBuild");
                 else if (move == LibraryGrid.ACTIONS) focusGameAction(settingsAction);
                 return true;
             });
-            card.setOnClickListener(view -> {
+            tile.setOnClickListener(view -> {
                 updateSelection(game);
+                if (carouselRail != null) centerLibraryCarousel(carouselRail, view);
                 if (largeText && view.isInTouchMode()) {
                     Button target = playButton.isEnabled() ? playButton : settingsAction;
                     target.post(() -> {
@@ -1158,64 +1179,48 @@ public final class LibraryActivity extends Activity {
                     });
                 } else focusGameAction(settingsAction);
             });
-            card.setOnLongClickListener(view -> {
+            tile.setOnLongClickListener(view -> {
                 updateSelection(game);
+                if (!canOpenGameSettings(game)) return false;
                 openGameSettings();
                 return true;
             });
-            tile.setOnClickListener(view -> card.performClick());
-            tile.setOnLongClickListener(view -> card.performLongClick());
-            tile.setFocusable(false);
-            LinearLayout.LayoutParams position = largeText ? new LinearLayout.LayoutParams(-1, -2) : grid
-                    ? new LinearLayout.LayoutParams(0, dp(172), 1)
-                    : new LinearLayout.LayoutParams(dp(compact ? 152 : 210), dp(compact ? 106 : 234));
-            position.rightMargin = dp(grid ? 6 : 10);
-            if (grid) position.bottomMargin = dp(8);
-            tile.addView(card, largeText ? new LinearLayout.LayoutParams(-1, -2)
-                    : new LinearLayout.LayoutParams(-1, 0, 1));
-            String region = regionName(LibraryRegion.forTitle(game.titleId()));
-            if (catalogView.relatedEditions().contains(game.titleId())) {
-                TextView edition = heading(tile, getString(R.string.library_region_edition, region, game.titleId()),
-                        grid || compact ? 11 : 13, TEXT);
-                edition.setGravity(Gravity.CENTER);
-                edition.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                if (!largeText) {
-                    edition.setMaxLines(1);
-                    edition.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                }
-            }
-            String state = gameStatus(game);
-            TextView stateLabel = heading(tile, state, grid || compact ? 11 : 14, SUBTLE);
-            stateLabel.setGravity(Gravity.CENTER);
-            if (grid && !largeText) {
-                stateLabel.setMaxLines(1);
-                stateLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            }
-            String rating = game.verifiedPlayable() ? "Verified · Playable"
-                    : "Reports · " + badges.getOrDefault(game.titleId(), "Unknown");
-            var badge = heading(tile, rating, grid || compact ? 11 : 13, TEXT);
-            badge.setGravity(Gravity.CENTER);
-            badge.setOnClickListener(v -> new CommunityReports(this, game.titleId()));
-            if (grid && !largeText) {
-                badge.setMaxLines(1);
-                badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            }
-            if (grid) badge.setFocusable(false);
-            card.setContentDescription(game.name() + ", " + region + ", " + game.titleId() + ", "
-                    + state + ", " + rating);
-            row.addView(tile, position);
+            cardButtons.add(tile);
+            LinearLayout.LayoutParams slot;
+            if (grid && columns > 1) slot = new LinearLayout.LayoutParams(0, -2, 1);
+            else if (grid) slot = new LinearLayout.LayoutParams(-1, -2);
+            else slot = new LinearLayout.LayoutParams(dp(carousel ? carouselWidth : compact ? 144 : 194), -2);
+            slot.setMarginEnd(dp(grid ? 4 : 8));
+            if (grid) slot.bottomMargin = dp(6);
+            row.addView(tile, slot);
         }
         if (grid && visible.size() % columns != 0) {
             for (int i = visible.size() % columns; i < columns; i++) {
                 LinearLayout.LayoutParams blank = new LinearLayout.LayoutParams(0, 1, 1);
-                blank.rightMargin = dp(6);
+                blank.setMarginEnd(dp(4));
                 row.addView(new View(this), blank);
             }
         }
-        add.setOnKeyListener((view, key, event) -> {
-            if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            return cardButtons.get(LibraryGrid.selection(visibleIds, selected.titleId())).requestFocus();
-        });
+        if (carouselRail != null) {
+            View card = cardButtons.get(LibraryGrid.selection(visibleIds, selected.titleId()));
+            carouselRail.post(() -> centerLibraryCarousel(carouselRail, card));
+        }
+    }
+
+    private void centerLibraryCarousel(HorizontalScrollView rail, View tile) {
+        rail.smoothScrollTo(Math.max(0, tile.getLeft() + (tile.getWidth() - rail.getWidth()) / 2), 0);
+    }
+
+    private Drawable libraryArt(LibraryFiles.Entry entry) {
+        if (entry.artwork() != null) {
+            Drawable.ConstantState state = entry.artwork().getConstantState();
+            if (state != null) return state.newDrawable(getResources());
+            if (entry.artwork() instanceof android.graphics.drawable.BitmapDrawable image)
+                return new android.graphics.drawable.BitmapDrawable(getResources(), image.getBitmap());
+            return entry.artwork();
+        }
+        try { return getPackageManager().getApplicationIcon(entry.game().nativePackage()); }
+        catch (PackageManager.NameNotFoundException ignored) { return getDrawable(R.drawable.vn_library); }
     }
 
     private void openLibraryFolders() {
@@ -1239,36 +1244,233 @@ public final class LibraryActivity extends Activity {
         });
     }
 
-    private void chooseLibraryRegion() {
-        var regions = LibraryRegion.values();
-        String[] labels = java.util.Arrays.stream(regions).map(this::regionName).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle(R.string.library_region_title)
-                .setSingleChoiceItems(labels, regionFilter.ordinal(), (dialog, index) -> {
-                    dialog.dismiss();
-                    if (regionFilter == regions[index]) return;
-                    boolean controller = !getWindow().getDecorView().isInTouchMode();
-                    regionFilter = regions[index];
-                    showPage(false);
-                    View target = getWindow().getDecorView().findViewWithTag("library.region");
-                    if (controller && target != null) target.requestFocusFromTouch();
-                })
-                .setNegativeButton(R.string.cancel, null).show();
-    }
+    private void buildLibraryToolbar(LinearLayout root, int sidePadding) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(sidePadding, dp(4), sidePadding, dp(3));
+        root.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout headerRow = new LinearLayout(this);
+        boolean stacked = getResources().getConfiguration().screenWidthDp < 550
+                || LibraryGrid.stackForText(getResources().getConfiguration().fontScale);
+        headerRow.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        header.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout brand = new LinearLayout(this);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.addView(brand, stacked ? new LinearLayout.LayoutParams(-1, -2)
+                : new LinearLayout.LayoutParams(0, -2, 1));
+        var logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.mipmap.vita_native);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        brand.addView(logo, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout lettering = new LinearLayout(this);
+        lettering.setOrientation(LinearLayout.VERTICAL);
+        lettering.setPadding(dp(6), 0, dp(5), 0);
+        brand.addView(lettering, new LinearLayout.LayoutParams(0, -2, 1));
+        heading(lettering, "Vita Native", 19, TEXT).setAccessibilityHeading(true);
+        String installed = version();
+        if (installed != null && !installed.isBlank()) heading(lettering, "Version " + installed, 12, SUBTLE);
 
-    private void setMyGamesOnly(boolean value) {
-        boolean controller = !getWindow().getDecorView().isInTouchMode();
-        preferences.edit().putBoolean(MY_GAMES_ONLY, value).apply();
-        showPage(false);
-        if (controller) {
-            View target = getWindow().getDecorView().findViewWithTag("library.catalogScope");
-            if (target != null) target.requestFocusFromTouch();
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        headerRow.addView(toolbar, new LinearLayout.LayoutParams(stacked ? -1 : -2, -2));
+        var nav = toolbarIcon(R.drawable.vn_library, R.string.launcher_navigation, false);
+        nav.setTag("library.navigation");
+        nav.setOnClickListener(this::showLibraryNavigation);
+        (stacked ? brand : toolbar).addView(nav, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        linkHeaderToSelection(nav);
+        headerAction(stacked ? brand : toolbar, R.drawable.vn_settings, getString(R.string.settings), "settings", false,
+                () -> switchTab(Tab.SETTINGS, false));
+        headerAction(toolbar, R.drawable.vn_add, "Add / Build a game", "library.addBuild", false, this::chooseGameInput);
+        headerAction(toolbar, R.drawable.vn_search, "Search games", "library.search", !librarySearch.isBlank(),
+                this::chooseLibrarySearch);
+        headerAction(toolbar, R.drawable.vn_filter, "Filter and sort games", "library.filter",
+                filter != 0 || regionFilter != LibraryRegion.ALL || preferences.getBoolean(MY_GAMES_ONLY, false),
+                this::chooseLibraryFilter);
+        headerAction(toolbar, R.drawable.vn_view, "Change library view", "library.view", false, this::chooseLibraryLayout);
+
+        LibraryFiles.Entry next = latestPlayable();
+        if (next != null) {
+            Button resume = button("Continue", false);
+            resume.setTag("library.continue");
+            resume.setContentDescription("Continue " + LibraryPresentation.visibleName(next.game().name()));
+            Drawable art = libraryArt(next);
+            art.setBounds(0, 0, dp(30), dp(30));
+            resume.setCompoundDrawablesRelative(null, null, art, null);
+            resume.setCompoundDrawablePadding(dp(8));
+            resume.setPadding(dp(12), dp(4), dp(8), dp(4));
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, -2);
+            slot.gravity = Gravity.END;
+            slot.topMargin = dp(4);
+            header.addView(resume, slot);
+            resume.setMinHeight(dp(48));
+            linkHeaderToSelection(resume);
+            resume.setOnClickListener(view -> {
+                if (installed(next.game()) && !gameStorageUnavailable(next.game())) play(next.game());
+                else launchError("The last game is no longer ready to play.");
+            });
         }
     }
 
+    private void headerAction(LinearLayout toolbar, int resource, String label, String tag,
+                              boolean selected, Runnable action) {
+        var icon = toolbarIcon(resource, label, selected);
+        icon.setTag(tag);
+        icon.setOnClickListener(view -> action.run());
+        toolbar.addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        linkHeaderToSelection(icon);
+    }
+
+    private void linkHeaderToSelection(View item) {
+        item.setOnKeyListener((view, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            View content = getWindow().getDecorView();
+            View resume = content.findViewWithTag("library.continue");
+            if (resume != null && resume != view && resume.requestFocus()) return true;
+            View card = content.findViewWithTag("game." + selected.titleId());
+            return card != null && card.requestFocus();
+        });
+    }
+
+    private void focusLibraryHeader(String... tags) {
+        for (String tag : tags) {
+            View item = getWindow().getDecorView().findViewWithTag(tag);
+            if (item != null && item.requestFocusFromTouch()) return;
+        }
+    }
+
+    private void refreshLibraryFrom(String tag) {
+        boolean controller = !getWindow().getDecorView().isInTouchMode();
+        showPage(false);
+        if (controller) focusLibraryHeader(tag);
+    }
+
+    private void chooseLibrarySearch() {
+        var input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setContentDescription("Game name or title ID");
+        input.setHint("Game name or title ID");
+        input.setText(librarySearch);
+        input.setSelectAllOnFocus(true);
+        var dialog = new AlertDialog.Builder(this).setTitle("Search games").setView(input)
+                .setPositiveButton("Search", (d, which) -> {
+                    librarySearch = input.getText().toString().trim();
+                    refreshLibraryFrom("library.search");
+                }).setNeutralButton("Clear", (d, which) -> {
+                    librarySearch = "";
+                    refreshLibraryFrom("library.search");
+                }).setNegativeButton(R.string.cancel, null).create();
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        input.setOnEditorActionListener((v, id, event) -> {
+            if (id != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+        dialog.show();
+        input.requestFocus();
+    }
+
+    private void chooseLibraryLayout() {
+        var layouts = LibraryPresentation.Layout.values();
+        var activeLayout = LibraryPresentation.Layout.restore(preferences.getString(LIBRARY_LAYOUT, null));
+        String[] names = java.util.Arrays.stream(layouts).map(item -> item.label).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("Library view")
+                .setSingleChoiceItems(names, activeLayout.ordinal(), (dialog, index) -> {
+                    dialog.dismiss();
+                    preferences.edit().putString(LIBRARY_LAYOUT, layouts[index].name()).apply();
+                    refreshLibraryFrom("library.view");
+                }).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void chooseLibraryFilter() {
+        boolean local = preferences.getBoolean(MY_GAMES_ONLY, false);
+        var sort = LibraryPresentation.Sort.restore(preferences.getString(LIBRARY_SORT, null));
+        String[] options = {"Catalog: " + (local ? "My games only" : "Full catalog"),
+                "Region: " + regionName(regionFilter), "Build status: " + getString(FILTERS[filter]),
+                "Sort: " + sort.label};
+        new AlertDialog.Builder(this).setTitle("Filter and sort games").setItems(options, (dialog, choice) -> {
+            switch (choice) {
+                case 0 -> libraryFilterChoice("Catalog", new String[]{"Full catalog", "My games only"}, local ? 1 : 0,
+                        index -> preferences.edit().putBoolean(MY_GAMES_ONLY, index == 1).apply());
+                case 1 -> {
+                    var regions = LibraryRegion.values();
+                    String[] labels = java.util.Arrays.stream(regions).map(this::regionName).toArray(String[]::new);
+                    libraryFilterChoice("Region", labels, regionFilter.ordinal(), index -> regionFilter = regions[index]);
+                }
+                case 2 -> libraryFilterChoice("Build status", java.util.Arrays.stream(FILTERS)
+                        .mapToObj(this::getString).toArray(String[]::new), filter, index -> filter = index);
+                case 3 -> {
+                    var choices = LibraryPresentation.Sort.values();
+                    String[] labels = java.util.Arrays.stream(choices).map(item -> item.label).toArray(String[]::new);
+                    libraryFilterChoice("Sort games by", labels, sort.ordinal(),
+                            index -> preferences.edit().putString(LIBRARY_SORT, choices[index].name()).apply());
+                }
+            }
+        }).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void libraryFilterChoice(String title, String[] choices, int current, java.util.function.IntConsumer change) {
+        new AlertDialog.Builder(this).setTitle(title)
+                .setSingleChoiceItems(choices, current, (dialog, index) -> {
+                    dialog.dismiss();
+                    change.accept(index);
+                    refreshLibraryFrom("library.filter");
+                }).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void rememberLibraryAdditions() {
+        var editor = preferences.edit();
+        long now = System.currentTimeMillis();
+        boolean changed = false;
+        for (var entry : libraryEntries) {
+            String key = LIBRARY_ADDED + entry.game().titleId();
+            if (!preferences.contains(key) && isMyGame(entry)) {
+                editor.putLong(key, now);
+                changed = true;
+            }
+        }
+        if (changed) editor.apply();
+    }
+
+    private boolean legacyLibraryHistory() {
+        return "default".equals(profiles.active().id()) && profiles.all().size() == 1;
+    }
+
+    private long playedAt(Game game, boolean legacy) {
+        long known = preferences.getLong(LIBRARY_PLAYED + game.titleId(), 0);
+        return known == 0 && legacy && preferences.contains(LIBRARY_ADDED + game.titleId())
+                ? HostedPlaytime.lastRecorded(this, game.titleId()) : known;
+    }
+
+    private long trackedPlaytime(Game game, boolean legacy) {
+        long known = preferences.getLong("library_playtime." + game.titleId(), -1);
+        if (known >= 0) return known;
+        return legacy && preferences.contains(LIBRARY_ADDED + game.titleId())
+                ? HostedPlaytime.recent(this, game.titleId()) : 0;
+    }
+
+    private void recordLibraryPlay(Game game) {
+        preferences.edit().putLong(LIBRARY_PLAYED + game.titleId(), System.currentTimeMillis()).apply();
+    }
+
+    private LibraryFiles.Entry latestPlayable() {
+        long latest = 0;
+        LibraryFiles.Entry match = null;
+        boolean legacy = legacyLibraryHistory();
+        for (var entry : libraryEntries) {
+            long played = playedAt(entry.game(), legacy);
+            if (played > latest && installed(entry.game()) && !gameStorageUnavailable(entry.game())) {
+                match = entry;
+                latest = played;
+            }
+        }
+        return match;
+    }
+
     private boolean isMyGame(LibraryFiles.Entry entry) {
+        if (entry.localSource()) return true;
         Game game = entry.game();
         HostedBuild build = hostedBuildFor(game);
-        return LibraryVisibility.isMyGame(entry.localSource(), build.hasData(),
+        return LibraryVisibility.isMyGame(false, build.hasData(),
                 getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null,
                 AndroidBuildService.building(game.titleId()) || AndroidBuildService.queued(game.titleId()),
                 GameDataStorage.unavailable(build));
@@ -1378,12 +1580,9 @@ public final class LibraryActivity extends Activity {
         if (wide) selectionSlot.setMarginEnd(dp(16));
         footer.addView(selection, selectionSlot);
         title = heading(selection, "", compact ? 20 : 24, TEXT);
-        details = heading(selection, "", compact ? 13 : 15, SUBTLE);
         if (grid && !largeText) {
             title.setMaxLines(2);
-            details.setMaxLines(2);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            details.setEllipsize(android.text.TextUtils.TruncateAt.END);
         }
 
         LinearLayout actions = new LinearLayout(this);
@@ -4244,6 +4443,9 @@ public final class LibraryActivity extends Activity {
 
     private void applyProfile() {
         preferences = profiles.settings();
+        librarySearch = "";
+        filter = 0;
+        regionFilter = LibraryRegion.ALL;
         RuntimeSettings.migrate(preferences);
         rememberTab();
         refreshSettings(!getWindow().getDecorView().isInTouchMode());
@@ -4365,9 +4567,7 @@ public final class LibraryActivity extends Activity {
     private void updateSelection(Game game) {
         selected = game;
         boolean installed = installed(game);
-        title.setText(game.name());
-        details.setText(game.titleId() + " · " + game.region() + (game.version().isEmpty() ? "" : "  ·  " + game.version()) + "  ·  "
-                + gameStatus(game));
+        title.setText(LibraryPresentation.visibleName(game.name()));
         gameSettingsButton.setEnabled(canOpenGameSettings(game));
         playButton.setText(primaryLabel(game));
         playButton.setEnabled(gameStorageUnavailable(game) || installed || hasBuildPath(game));
@@ -4443,6 +4643,7 @@ public final class LibraryActivity extends Activity {
                     return true;
                 }
                 task.moveToFront();
+                recordLibraryPlay(requested);
                 return true;
             }
         }
@@ -4455,14 +4656,10 @@ public final class LibraryActivity extends Activity {
 
     private String gameStatus(Game game) {
         if (gameStorageUnavailable(game)) return getString(R.string.game_storage_unavailable);
-        if (installed(game)) {
-            if (hostedBuildFor(game).experimental()) return "Experimental build";
-            return hostedSetup(game) != null ? "Hosted by Vita Native" : "Ready to play";
-        }
+        if (installed(game)) return "Ready to play";
         if (AndroidBuildService.building(game.titleId())) return "Building";
         if (AndroidBuildService.queued(game.titleId())) return getString(R.string.build_queued);
-        if (hostedBuildFor(game).experimental()) return "Experimental · Needs a build";
-        return hasBuildPath(game) ? "Needs a build" : "Not supported yet";
+        return hasBuildPath(game) ? "Build needed" : "Not supported yet";
     }
 
     private String primaryLabel(Game game) {
@@ -4495,21 +4692,6 @@ public final class LibraryActivity extends Activity {
         else launchError(game.name() + " has no supported build in Vita Native.");
     }
 
-    private void addInstalledIcon(Button card, Game game, boolean compact) {
-        try {
-            Drawable icon = getPackageManager().getApplicationIcon(game.nativePackage());
-            icon.setBounds(0, 0, dp(42), dp(42));
-            card.setCompoundDrawablesRelative(icon, null, null, null);
-            card.setCompoundDrawablePadding(dp(10));
-        } catch (PackageManager.NameNotFoundException ignored) {
-            Drawable placeholder = getDrawable(android.R.drawable.ic_menu_gallery);
-            int size = dp(compact ? 36 : 80);
-            placeholder.setBounds(0, 0, size, size);
-            card.setCompoundDrawables(null, placeholder, null, null);
-        }
-    }
-
-    // Consume title intents after resolving them so a later catalog refresh cannot launch the same game again.
     private void handleLaunch(Intent intent) {
         if (intent == null) return;
         if (RETURN_TO_LIBRARY.equals(intent.getAction())) {
@@ -4676,6 +4858,7 @@ public final class LibraryActivity extends Activity {
                     if (!manager.isActivityStartAllowedOnDisplay(this, displayId, launch)) continue;
                     try {
                         startActivity(launch, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle());
+                        if (hosted == null) recordLibraryPlay(game);
                         return;
                     } catch (IllegalArgumentException | SecurityException ignored) {
                         // Android may disconnect or revoke access to the display between checks.
@@ -4683,6 +4866,7 @@ public final class LibraryActivity extends Activity {
                 }
             }
             startActivity(launch);
+            if (hosted == null) recordLibraryPlay(game);
         } catch (ActivityNotFoundException | SecurityException error) {
             launchError("Could not open the installed native build.");
         }
