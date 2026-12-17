@@ -542,6 +542,8 @@ def read_cached_object(item, dest):
                     digest.update(chunk)
                     stage.write(chunk)
                     remaining -= len(chunk)
+                stage.flush()
+            # The stage must be closed (including its final flush) before renaming.
             try:
                 trailing = cached.read(1)
             except OSError:
@@ -554,7 +556,10 @@ def read_cached_object(item, dest):
             raise ObjectCacheWorkError(f"Could not stage a compiled object: {error.strerror}") from error
         finally:
             if path is not None:
-                path.unlink(missing_ok=True)
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # Keep the primary staging result; a .tmp file is never linked.
 
 
 def store_cached_object(obj, item):

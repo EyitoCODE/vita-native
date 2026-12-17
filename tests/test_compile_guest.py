@@ -325,6 +325,33 @@ class ObjectCacheTest(unittest.TestCase):
             self.assertEqual([p.read_bytes() for p in original], [p.read_bytes() for p in repeated])
             self.assertFalse(list(cache.glob(".object-*.tmp")))
 
+    def test_cache_stage_flush_failure_is_not_a_miss_or_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, item, dest = [root / n for n in ("compiled.o", "cached.o", "linked.o")]
+            source.write_bytes(b"normal object data")
+            GUEST.store_cached_object(source, item)
+            open_temp = tempfile.NamedTemporaryFile
+
+            def fail_flush(**kwargs):
+                stage = open_temp(**kwargs)
+                stage.flush = lambda: (_ for _ in ()).throw(OSError(errno.ENOSPC, "fixture flush failure"))
+                return stage
+
+            old_unlink = Path.unlink
+
+            def fail_stage_cleanup(path, *args, **kwargs):
+                if path.suffix == ".tmp":
+                    raise OSError(errno.EACCES, "fixture cleanup failure")
+                return old_unlink(path, *args, **kwargs)
+
+            with patch.object(GUEST.tempfile, "NamedTemporaryFile", side_effect=fail_flush), \
+                    patch.object(Path, "unlink", fail_stage_cleanup):
+                with self.assertRaisesRegex(GUEST.ObjectCacheWorkError, "fixture flush failure"):
+                    GUEST.read_cached_object(item, dest)
+            self.assertFalse(dest.exists())
+            self.assertTrue(item.is_file())
+
     def test_failed_cache_publication_preserves_prior_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
