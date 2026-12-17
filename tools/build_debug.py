@@ -1,6 +1,8 @@
 """Build Vita Native APKs using Android SDK tools and JDK 17."""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -25,6 +27,19 @@ FIRMWARE_PREVIEW_ID = "dev.vitanative.firmwareqa"
 
 def run(*arguments):
     subprocess.run([str(argument) for argument in arguments], check=True, cwd=ROOT)
+
+
+def publish_apk(staged, output, runtime_audit):
+    if runtime_audit is None:
+        staged.replace(output)
+        return output
+    with staged.open("rb") as apk:
+        runtime_audit["apk_sha256"] = hashlib.file_digest(apk, "sha256").hexdigest()
+    report = staged.with_suffix(".runtime-sources.json")
+    report.write_text(json.dumps(runtime_audit, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    staged.replace(output)
+    report.replace(output.with_suffix(".runtime-sources.json"))
+    return output
 
 
 def normalize_asset_names(apk):
@@ -131,6 +146,7 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         assets = tmp / "app-assets"
         native = None
         title = None
+        runtime_audit = None
         # The plain launcher uses only app resources. Hosted builds add generated activities and native assets.
         if muramasa or profile:
             if profile:
@@ -140,8 +156,9 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
 
                 assets, native, features = muramasa_export.stage_export(muramasa, aapt, tmp, split, builder)
                 title, label, module = muramasa_export.TITLE, muramasa_export.LABEL, muramasa_export.GUEST_LIB
+            runtime_audit = {}
             hosted_sources, schema = hosted_android.stage_java(exporter, sdl, tmp, split=split is not None,
-                                                              title=title, module=module)
+                                                              title=title, module=module, audit=runtime_audit)
             sources.extend(hosted_sources)
             shutil.copyfile(schema, assets / "nativ/runtime-options.json")
             hosted_android.add_activities(manifest.getroot(), features, title=title, label=label,
@@ -205,8 +222,7 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         run(zipalign, "-P", "16", "4", unsigned, aligned)
         if release_unsigned:
             output = BUILD / "vita-native-release-unsigned.apk"
-            aligned.replace(output)
-            return output
+            return publish_apk(aligned, output, runtime_audit)
         signed = tmp / "launcher.apk"
         run(java, "-jar", signer, "sign", "--ks", key, "--ks-pass", "pass:android",
             "--key-pass", "pass:android", "--out", signed, aligned)
@@ -215,8 +231,7 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
                        "vita-native-builder-debug.apk" if profile else
                        "vita-native-muramasa-debug.apk" if muramasa else "vita-native-debug.apk")
         output = BUILD / output_name
-        signed.replace(output)
-        return output
+        return publish_apk(signed, output, runtime_audit)
 
 
 if __name__ == "__main__":

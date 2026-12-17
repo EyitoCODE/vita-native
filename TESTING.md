@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Generated runtime source report
+
+Hosted APK assembly writes a sibling runtime-sources JSON file. Check its APK SHA-256 against the actual artifact and compare its reported exporter revision and SDL archive hash to the pinned build inputs. If a rewrite fails, read the named step, file and expected versus actual anchor count before editing the generator. The report records generated Java and schema inputs; it does not attest to the origin of a prebuilt native runtime. See the [runtime template follow-up](docs/reviews/2026-12-17-runtime-template-followup.md).
+
 ## Packaged APK manifest
 
 The PC packager reads the generated binary AndroidManifest.xml and stops before signing if the app ID, version, launcher/provider, private gameplay components, or build service do not match the chosen variant. Production unsigned assembly also requires an explicit list of upgrade baseline codes. See the [APK version follow-up](docs/reviews/2026-12-17-version-metadata-followup.md). It also checks that each declared class compiled. The manifest tests cover launcher-only, hosted, builder, and release-shaped configurations, including wrong process and exported-state fixtures. See the [generated manifest review](docs/reviews/2026-12-17-packaged-manifest-followup.md). This is not an Android launch or upgrade test.

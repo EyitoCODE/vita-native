@@ -44,6 +44,8 @@ python tools/build_debug.py --jdk "/path/to/jdk" --platform "/path/to/android-35
 adb install -r build/vita-native-builder-debug.apk
 ```
 
+Hosted assembly also writes a local `*.runtime-sources.json` beside the APK. It records the exporter Git revision when available, the SDL archive hash, input/output source hashes, named rewrite checks, and the finished APK digest. A mismatch in an Android rewrite reports its file and expected match count. The report does not prove the origin of the prebuilt native libraries; keep their separate provenance.
+
 For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-rp6-dev.apk`. For existing installations, Android needs a matching signing key for in-place updates. [Android app signing](https://developer.android.com/studio/publish/app-signing#considerations)
 
 ### Inputs and output

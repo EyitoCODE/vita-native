@@ -17,10 +17,16 @@ def verify(exporter, sdl):
         assert activities[name][NS + "exported"] == "false"
         assert activities[name][NS + "process"] == ":patchgame"
     assert activities["org.projectnativ.app.NativActivity"][NS + "process"] == ":game"
+    audit = {}
     with TemporaryDirectory() as tmp:
         sources, _ = stage_java(exporter, sdl, Path(tmp), title="PCSF00024",
-                                module="libvitanative_pcsf00024.so", split=True)
+                                module="libvitanative_pcsf00024.so", split=True, audit=audit)
         source = {p.name: p.read_text(encoding="utf-8") for p in sources}
+    assert audit["split_runtime"]
+    assert audit["android_rewrites"]["patch-ticket-before-native"] == {"file": "NativActivity.java", "matches": 1}
+    assert audit["android_rewrites"]["sdl-stop-before-native"] == {"file": "SDLActivity.java", "matches": 1}
+    assert audit["input_sha256"]["runtime/platform/android/NativActivity.java"] != audit["generated_sha256"]["exporter/NativActivity.java"]
+    assert audit["sdl_version"] == "3.4.16"
     nativ = source["NativActivity.java"]
     patched_create = nativ[nativ.index("if (this instanceof PatchedNativActivity)") : nativ.index("try { prepare(); }")]
     assert "PatchPlayActivity.take" in patched_create and "stopBeforeSDL = true" in patched_create

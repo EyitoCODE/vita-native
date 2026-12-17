@@ -1,6 +1,7 @@
 """Stage the shared Android runtime, title metadata, and hosted activities."""
 
 from pathlib import Path, PurePosixPath
+import hashlib
 import mmap
 import re
 import shutil
@@ -19,10 +20,50 @@ LIBS = ('libSDL3.so', 'libmain.so', 'libnativ_vulkan.so', 'libmain_hook.so', 'li
 BUILDER_MARKERS = ('firmware-pup.txt', 'game-license.txt', 'experimental-builder.txt')
 
 
-def replace(source, old, new):
-    if source.count(old) != 1:
-        raise ValueError(f'Unsupported Android exporter source: {old.strip()}')
-    return source.replace(old, new)
+REFERENCE_EXPORTER = "93bf3631a779ec239e2b83d6b92bc3b54a9053b6"
+SDL_VERSION = "3.4.16"
+SDL_JAVA_PREFIX = f"SDL3-{SDL_VERSION}/android-project/app/src/main/java/org/libsdl/app/"
+
+
+class RewriteTrace:
+    def __init__(self):
+        self.steps = {}
+        self.source_file = ""
+
+    def expect(self, name, matches, count=1):
+        if matches != count:
+            wanted = "one anchor" if count == 1 else f"{count} anchors"
+            raise ValueError(f"Android runtime rewrite '{name}' in {self.source_file}: "
+                             f"expected {wanted}, found {matches}. Compare with the documented exporter/SDL sources.")
+        if name in self.steps:
+            raise ValueError(f"Duplicate Android runtime rewrite name: {name}")
+        self.steps[name] = {"file": self.source_file, "matches": matches}
+
+    def replace(self, name, source, old, new, count=1):
+        self.expect(name, source.count(old), count)
+        return source.replace(old, new, count)
+
+    def position(self, name, source, anchor, start=0, end=None):
+        limit = len(source) if end is None else end
+        self.expect(name, source.count(anchor, start, limit))
+        return source.index(anchor, start, limit)
+
+
+def text_fingerprint(path):
+    # Normalize line endings so the same source has the same identity on Windows and Linux.
+    return hashlib.sha256(path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+
+
+def exporter_revision(exporter):
+    try:
+        git = subprocess.run(["git", "-C", str(exporter), "rev-parse", "--show-toplevel", "HEAD"],
+                             check=True, capture_output=True, text=True, encoding="utf-8", timeout=10)
+        top, revision = git.stdout.splitlines()
+        if Path(top).resolve() == exporter.resolve() and re.fullmatch("[0-9a-f]{40}", revision):
+            return revision
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
 
 
 def stage_builder(staging, runtime, toolkit, profile):
@@ -78,45 +119,56 @@ def stage_builder(staging, runtime, toolkit, profile):
     return assets, native, features, title, label, module
 
 
-def stage_java(exporter, sdl, staging, *, title, module, split=False):
+def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None):
     # Integrate a temporary copy. The source checkout and the standalone export stay usable.
     source = staging / 'exporter'
     android = source / 'runtime/platform/android'
     android.mkdir(parents=True)
-    for name in JAVA:
-        shutil.copyfile(exporter / 'runtime/platform/android' / name, android / name)
-    for relative in ('pipeline/apk.py', 'runtime/core/settings.c', 'runtime/ui/ui_theme.h'):
+    trace = RewriteTrace()
+    inputs = {}
+    relative_files = [f"runtime/platform/android/{name}" for name in JAVA]
+    relative_files += ["pipeline/apk.py", "runtime/core/settings.c", "runtime/ui/ui_theme.h"]
+    for relative in relative_files:
         target = source / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(exporter / relative, target)
-    subprocess.run([sys.executable, str(Path(__file__).with_name('integrate_runtime.py')), str(source),
-                    '--prebuilt-runtime'], check=True)
+        try:
+            shutil.copyfile(exporter / relative, target)
+            if audit is not None:
+                inputs[relative] = text_fingerprint(target)
+        except (OSError, UnicodeError) as missing:
+            raise ValueError(f"Android runtime input '{relative}' could not be staged.") from missing
+    try:
+        subprocess.run([sys.executable, str(Path(__file__).with_name("integrate_runtime.py")), str(source),
+                        "--prebuilt-runtime"], check=True)
+    except subprocess.CalledProcessError as rejected:
+        raise ValueError("Android runtime exporter integration failed (integrate_runtime.py); see the preceding step.") from rejected
 
+    trace.source_file = "SetupActivity.java"
     setup = android / 'SetupActivity.java'
-    java = replace(setup.read_text(encoding='utf-8'),
+    java = trace.replace("setup-private-data", setup.read_text(encoding='utf-8'),
                    '        File ext = getExternalFilesDir(null);\n        fs = new File(ext != null ? ext : getFilesDir(), "fs");',
                    f'        fs = new File(getFilesDir(), "games/{title}/fs");')
     if split:
-        java = replace(java, f'        fs = new File(getFilesDir(), "games/{title}/fs");', f'''        String titleId = getIntent().getStringExtra("experimental_title");
+        java = trace.replace("setup-experimental-data", java, f'        fs = new File(getFilesDir(), "games/{title}/fs");', f'''        String titleId = getIntent().getStringExtra("experimental_title");
         if (dev.vitanative.library.HostedBuild.canLaunchExperimental(this, titleId)) {{
             fs = new File(getFilesDir(), "games/" + titleId + "/fs");
             setTitle(getIntent().getStringExtra("game_name"));
         }} else {{
             fs = new File(getFilesDir(), "games/{title}/fs");
         }}''')
-        java = replace(java, '    private boolean installed() {', '''    private boolean installed() {
+        java = trace.replace("setup-installed-check", java, '    private boolean installed() {', '''    private boolean installed() {
         if (dev.vitanative.library.HostedBuild.canLaunchExperimental(this,
                 getIntent().getStringExtra("experimental_title"))) return true;''')
-        java = replace(java, '        Intent game = new Intent(this, NativActivity.class);', f'''        Intent game = new Intent(this, NativActivity.class);
+        java = trace.replace("setup-launch-extras", java, '        Intent game = new Intent(this, NativActivity.class);', f'''        Intent game = new Intent(this, NativActivity.class);
         game.putExtra("experimental_title", getIntent().getStringExtra("experimental_title"));
         game.putExtra("game_name", getIntent().getStringExtra("game_name"));
         game.putExtra("hosted_title", getIntent().getStringExtra("experimental_title") == null
                 ? "{title}" : getIntent().getStringExtra("experimental_title"));''')
-    java = replace(java, '        playButton.setOnClickListener(v -> play());', '''        playButton.setOnClickListener(v -> {
+    java = trace.replace("setup-play-entry", java, '        playButton.setOnClickListener(v -> play());', '''        playButton.setOnClickListener(v -> {
             if (getIntent().hasExtra("dev.vitanative.graphics.v1")) vitaNativeStart();
             else play();
         });''')
-    java = replace(java, '        startActivity(game);', '''        game.putExtra("vita_profile", getIntent().getStringExtra("vita_profile"));
+    java = trace.replace("setup-forward-preferences", java, '        startActivity(game);', '''        game.putExtra("vita_profile", getIntent().getStringExtra("vita_profile"));
         game.putExtra("vita_backup", getIntent().getBooleanExtra("vita_backup", false));
         game.putExtra("vita_lsfg", getIntent().getBooleanExtra("vita_lsfg", false));
         game.putExtra("vita_zerofg", getIntent().getBooleanExtra("vita_zerofg", false));
@@ -147,16 +199,17 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
         }
         startActivity(game);
         finish();''')
-    java = java.replace('getApplicationInfo().loadLabel(getPackageManager())', 'getTitle()')
-    java = replace(java, 'pick.setText("Choose the game\'s data file");', 'pick.setText("Choose game ZIP");')
-    java = replace(java, r'''            text.setText(title + "\n\nThe game's files are not here yet. Copy " + info.get("file")
+    java = trace.replace("setup-hosted-title-label", java,
+                         "getApplicationInfo().loadLabel(getPackageManager())", "getTitle()", count=2)
+    java = trace.replace("setup-picker-label", java, 'pick.setText("Choose the game\'s data file");', 'pick.setText("Choose game ZIP");')
+    java = trace.replace("setup-missing-data-copy", java, r'''            text.setText(title + "\n\nThe game's files are not here yet. Copy " + info.get("file")
                     + " (made with this APK) to this device, then choose it here -- or open it with this app from your file manager.");''',
                    r'''            text.setText(title + "\n\nChoose the matching decrypted game data ZIP.");''')
-    java = replace(java, '            unpack(null, parseLong(info.get("bytes")));', '            unpack(null);')
-    start = java.index('    private void fromUri(Uri u) {')
-    end = java.index('    private static void delete(File f) {', start)
-    fail_start = java.index('    private void fail(String why) {', start, end)
-    fail_end = java.index('    /* the zip', fail_start, end)
+    java = trace.replace("setup-import-entry", java, '            unpack(null, parseLong(info.get("bytes")));', '            unpack(null);')
+    start = trace.position('setup-import-body', java, '    private void fromUri(Uri u) {')
+    end = trace.position('setup-import-tail', java, '    private static void delete(File f) {', start)
+    fail_start = trace.position('setup-retain-import-error', java, '    private void fail(String why) {', start, end)
+    fail_end = trace.position('setup-replace-legacy-zip-import', java, '    /* the zip', fail_start, end)
     fail_method = java[fail_start:fail_end]
     java = java[:start] + '''    private void fromUri(Uri u) {
         if (busy) return;
@@ -213,14 +266,15 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
 ''' + java[end:]
     setup.write_text(java, encoding='utf-8')
 
+    trace.source_file = 'NativActivity.java'
     activity = android / 'NativActivity.java'
-    java = replace(activity.read_text(encoding='utf-8'),
+    java = trace.replace("game-private-data", activity.read_text(encoding='utf-8'),
                    '        File files = new File(getFilesDir(), "nativ");\n        File ext = getExternalFilesDir(null);\n'
                    '        File data = ext != null ? ext : getFilesDir();',
                    f'        File data = new File(getFilesDir(), "games/{title}");\n'
                    '        File files = new File(data, "nativ");')
     if split:
-        java = replace(java, f'        File data = new File(getFilesDir(), "games/{title}");', '''        if (dev.vitanative.library.HostedBuild.canLaunchExperimental(this,
+        java = trace.replace("game-experimental-load", java, f'        File data = new File(getFilesDir(), "games/{title}");', '''        if (dev.vitanative.library.HostedBuild.canLaunchExperimental(this,
                 getIntent().getStringExtra("experimental_title"))) {
             File data = new File(getFilesDir(), "games/" + hostedTitle());
             File images = new File(data, "modules");
@@ -238,7 +292,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
             return;
         }
 ''' + f'        File data = new File(getFilesDir(), "games/{title}");')
-        java = replace(java, '        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);',
+        java = trace.replace("game-split-module", java, '        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);',
                        f'''        Os.setenv("NATIV_DATA", data.getAbsolutePath(), true);
         File moduleDir = new File(data, "modules");
         File module = new File(moduleDir, "{module}");
@@ -249,15 +303,15 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
         if (built) Os.setenv("VITANATIVE_GAME_MODULE", module.getAbsolutePath(), true);
         else Os.unsetenv("VITANATIVE_GAME_MODULE");
         File imageDir = built ? moduleDir : files;''')
-        java = replace(java, '.replace("$FILES", files.getAbsolutePath())',
+        java = trace.replace("game-image-root", java, '.replace("$FILES", files.getAbsolutePath())',
                        '.replace("$FILES", imageDir.getAbsolutePath())')
-        java = replace(java, '        for (String l : read(am.open("nativ/launch.txt")).split("\\n")) {', '''
+        java = trace.replace("game-launch-reader", java, '        for (String l : read(am.open("nativ/launch.txt")).split("\\n")) {', '''
         readLaunch(am.open("nativ/launch.txt"), imageDir, data);
     }
 
     private void readLaunch(InputStream launch, File imageDir, File data) throws Exception {
         for (String l : read(launch).split("\\n")) {''')
-    java = replace(java, '    @Override\n    protected void onDestroy() {', f'''    private java.nio.channels.FileChannel saveSession;
+    java = trace.replace("game-session-lifecycle", java, '    @Override\n    protected void onDestroy() {', f'''    private java.nio.channels.FileChannel saveSession;
     private dev.vitanative.library.HostedPlaytime playtime;
 
     private String hostedTitle() {{
@@ -309,18 +363,18 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
 
     @Override
     protected void onDestroy() {{''')
-    java = replace(java, '        super.onDestroy();', '''        super.onDestroy();
+    java = trace.replace("game-session-destroy", java, '        super.onDestroy();', '''        super.onDestroy();
         if (vitaCapture != null) vitaCapture.close();
         if (saveSession != null) {
             try { saveSession.close(); }
             catch (java.io.IOException error) { Log.w(TAG, "Could not close the save session", error); }
         }''')
-    java = replace(java, 'import android.content.res.AssetManager;',
+    java = trace.replace("game-intent-import", java, 'import android.content.res.AssetManager;',
                    'import android.content.Intent;\nimport android.content.res.AssetManager;')
     # Standalone and hosted builds both generate NativActivity, not a subclass.
-    java = replace(java, 'protected boolean vitaHostedPauseEnabled() { return false; }',
+    java = trace.replace("game-pause-support", java, 'protected boolean vitaHostedPauseEnabled() { return false; }',
                    'protected boolean vitaHostedPauseEnabled() { return saveSession != null; }')
-    java = replace(java, 'protected void vitaPauseChanged(boolean held) {}', """protected void vitaPauseChanged(boolean held) {
+    java = trace.replace("game-pause-callback", java, 'protected void vitaPauseChanged(boolean held) {}', """protected void vitaPauseChanged(boolean held) {
         if (gameHud != null) gameHud.setSessionHeld(held);
         if (held && vitaCapture != null) vitaCapture.pause();
         if (playtime != null) {
@@ -328,12 +382,12 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
             else playtime.resume();
         }
     }""")
-    java = replace(java, '"Pause game"};',
+    java = trace.replace("game-sidebar-actions", java, '"Pause game"};',
                    '"Pause game", "Export session logs", "Export performance CSV", '
                    '"Screenshot to gallery", "Start / stop silent clip (5 min)", "Export guest frame times"};')
-    java = replace(java, 'new int[]{0, 5, 1, 2, 3, 4}', 'new int[]{0, 5, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
-    java = replace(java, 'new int[]{0, 1, 2, 3, 4}', 'new int[]{0, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
-    java = replace(java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
+    java = trace.replace("game-sidebar-with-pause", java, 'new int[]{0, 5, 1, 2, 3, 4}', 'new int[]{0, 5, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
+    java = trace.replace("game-sidebar-without-pause", java, 'new int[]{0, 1, 2, 3, 4}', 'new int[]{0, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
+    java = trace.replace("game-export-actions", java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
                    '                else if (action == 6) exportSessionLogs();\n'
                    '                else if (action == 7 && gameHud != null) gameHud.export(EXPORT_HUD);\n'
                    '                else if (action == 10 && gameHud != null) gameHud.exportGuestFrames(EXPORT_GUEST_FRAMES);\n'
@@ -396,7 +450,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
 }
 '''
     # A restored game task may have no library task underneath it.
-    java = replace(java, '''                            android.content.Intent library = getPackageManager()
+    java = trace.replace("game-exit-to-library", java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");
                             if (library != null) startActivity(library);
                             finish();
@@ -438,7 +492,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     }
 }
 '''
-    java = replace(java, '        prepareDriver();', '''        try { dev.vitanative.library.GameFrameRates.apply(this, rateVariant); }
+    java = trace.replace("game-rendering-setup", java, '        prepareDriver();', '''        try { dev.vitanative.library.GameFrameRates.apply(this, rateVariant); }
         catch (Exception error) { Log.w(TAG, "Could not apply the game frame rate", error); }
         prepareDriver();
         if (Log.isLoggable("VitaPace", Log.DEBUG)) {
@@ -446,16 +500,16 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
             catch (android.system.ErrnoException error) { Log.w(TAG, "Timing log unavailable", error); }
         }
         dev.vitanative.library.ShaderCache.configure(this, hostedTitle());''')
-    java = replace(java, '    private void prepareDriver() {', '''    private dev.vitanative.library.GameFrameRates.Variant rateVariant;
+    java = trace.replace("game-frame-rate-field", java, '    private void prepareDriver() {', '''    private dev.vitanative.library.GameFrameRates.Variant rateVariant;
 
     private void prepareDriver() {''')
-    java = replace(java, '        super.onCreate(state);', '''        super.onCreate(state);
+    java = trace.replace("game-hud-create", java, '        super.onCreate(state);', '''        super.onCreate(state);
         if (!isFinishing()) gameHud = new dev.vitanative.library.GameHud(this);''')
-    java = replace(java, '    private void prepareDriver() {', '''    private dev.vitanative.library.GameHud gameHud;
+    java = trace.replace("game-hud-field", java, '    private void prepareDriver() {', '''    private dev.vitanative.library.GameHud gameHud;
     private void prepareDriver() {''')
-    java = replace(java, 'else if (action == 2) vitaKey(android.view.KeyEvent.KEYCODE_F1);',
+    java = trace.replace("game-hud-toggle", java, 'else if (action == 2) vitaKey(android.view.KeyEvent.KEYCODE_F1);',
                    'else if (action == 2 && gameHud != null) gameHud.cycle();')
-    java = replace(java, 'applyChoice(options, "fps_overlay", "RECOMP_OSD", "0", "1", "2");',
+    java = trace.replace("game-disable-native-overlay", java, 'applyChoice(options, "fps_overlay", "RECOMP_OSD", "0", "1", "2");',
                    'Os.setenv("RECOMP_OSD", "0", true);')
     import re as capture_re
     dispatch = capture_re.search(r'public\s+boolean\s+dispatchKeyEvent\(\s*(?:android\.view\.)?KeyEvent\s+(\w+)\s*\)\s*\{', java)
@@ -475,7 +529,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     }
 }'''
     if split:
-        java = replace(java, '        try { prepare(); } catch (Exception e)', '''        if (this instanceof PatchedNativActivity) {
+        java = trace.replace("patch-ticket-before-native", java, '        try { prepare(); } catch (Exception e)', '''        if (this instanceof PatchedNativActivity) {
             patchedGame = dev.vitanative.library.PatchPlayActivity.take(getIntent().getStringExtra(
                     dev.vitanative.library.PatchPlayActivity.TICKET));
             try {
@@ -495,28 +549,28 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
             return;
         }
         try { prepare(); } catch (Exception e)''')
-        java = replace(java, '    private java.nio.channels.FileChannel saveSession;', '''    private dev.vitanative.library.PatchPlayActivity.Prepared patchedGame;
+        java = trace.replace("patch-fields", java, '    private java.nio.channels.FileChannel saveSession;', '''    private dev.vitanative.library.PatchPlayActivity.Prepared patchedGame;
     private boolean stopBeforeSDL;
     @Override protected boolean vitaStopBeforeSDL() { return stopBeforeSDL; }
 
     private java.nio.channels.FileChannel saveSession;''')
-        java = replace(java, '    private String hostedTitle() {', '''    private String hostedTitle() {
+        java = trace.replace("patch-hosted-title", java, '    private String hostedTitle() {', '''    private String hostedTitle() {
         if (patchedGame != null) return patchedGame.title();''')
-        java = replace(java, '    public void loadLibraries() {', '''    public void loadLibraries() {
+        java = trace.replace("patch-library-loader", java, '    public void loadLibraries() {', '''    public void loadLibraries() {
         if (this instanceof PatchedNativActivity) {
             if (patchedGame == null || stopBeforeSDL) throw new IllegalStateException("No isolated patch session.");
             super.loadLibraries();
             vitaPrimePauseBridge();
             return;
         }''')
-        java = replace(java, '        if (vitaCapture != null) vitaCapture.close();', '''        if (vitaCapture != null) vitaCapture.close();
+        java = trace.replace("patch-route-close", java, '        if (vitaCapture != null) vitaCapture.close();', '''        if (vitaCapture != null) vitaCapture.close();
         if (patchedGame != null) {
             try { patchedGame.close(); }
             catch (java.io.IOException error) { Log.w(TAG, "Could not close patched session", error); }
         }''')
-        java = replace(java, '    private void exportSessionLogs() {', '''    private void exportSessionLogs() {
+        java = trace.replace("patch-log-export-guard", java, '    private void exportSessionLogs() {', '''    private void exportSessionLogs() {
         if (this instanceof PatchedNativActivity) return;''')
-        java = replace(java, '        if (request == EXPORT_HUD &&', '''        if (this instanceof PatchedNativActivity) return;
+        java = trace.replace("patch-result-guard", java, '        if (request == EXPORT_HUD &&', '''        if (this instanceof PatchedNativActivity) return;
         if (request == EXPORT_HUD &&''')
         (android / 'PatchedNativActivity.java').write_text(
             'package org.projectnativ.app;\npublic final class PatchedNativActivity extends NativActivity {}\n',
@@ -525,34 +579,48 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
 
     sdl_java = staging / 'sdl-java'
     sdl_java.mkdir()
-    with tarfile.open(sdl) as archive:
-        prefix = 'SDL3-3.4.16/android-project/app/src/main/java/org/libsdl/app/'
-        for member in archive:
-            if member.isfile() and member.name.startswith(prefix) and member.name.endswith('.java'):
-                target = sdl_java / PurePosixPath(member.name).name
-                with archive.extractfile(member) as contents, target.open('wb') as output:
+    try:
+        with tarfile.open(sdl) as archive:
+            for member in archive:
+                if not member.isfile() or not member.name.startswith(SDL_JAVA_PREFIX) or not member.name.endswith(".java"):
+                    continue
+                name = PurePosixPath(member.name).name
+                if member.name != SDL_JAVA_PREFIX + name or not 0 < member.size <= 2 * 1024 * 1024:
+                    raise ValueError(f"Unexpected SDL Android source entry: {name}")
+                target = sdl_java / name
+                if target.exists():
+                    raise ValueError(f"Duplicate SDL Android source entry: {name}")
+                with archive.extractfile(member) as contents, target.open("xb") as output:
                     shutil.copyfileobj(contents, output)
-    if not (sdl_java / 'SDLActivity.java').is_file():
-        raise ValueError('Expected the SDL3-3.4.16 source archive used by nativ-SP')
+                if audit is not None:
+                    inputs[f"sdl/{name}"] = text_fingerprint(target)
+    except (OSError, tarfile.TarError, UnicodeError) as unavailable:
+        raise ValueError(f"Could not stage SDL {SDL_VERSION} Android Java sources.") from unavailable
+    for required in ("SDLActivity.java", "SDLSurface.java"):
+        if not (sdl_java / required).is_file():
+            raise ValueError(f"SDL {SDL_VERSION} archive does not contain {required} in its Android source tree.")
     if split:
+        trace.source_file = 'SDLActivity.java'
         sdl_activity = sdl_java / 'SDLActivity.java'
-        code = replace(sdl_activity.read_text(encoding='utf-8'),
+        code = trace.replace("sdl-hold-hook", sdl_activity.read_text(encoding='utf-8'),
                        '    @Override\n    protected void onCreate(Bundle savedInstanceState) {', '''    protected boolean vitaStopBeforeSDL() { return false; }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {''')
-        code = replace(code, '        super.onCreate(savedInstanceState);', '''        super.onCreate(savedInstanceState);
+        code = trace.replace("sdl-stop-before-native", code, '        super.onCreate(savedInstanceState);', '''        super.onCreate(savedInstanceState);
         if (vitaStopBeforeSDL()) {
             mBrokenLibraries = true;
             return;
         }''')
         sdl_activity.write_text(code, encoding='utf-8')
+    trace.source_file = 'SDLSurface.java'
     surface = sdl_java / 'SDLSurface.java'
-    code = replace(surface.read_text(encoding='utf-8'), 'return getHolder().getSurface();',
+    code = trace.replace("sdl-frame-surface", surface.read_text(encoding='utf-8'), 'return getHolder().getSurface();',
                    'return dev.vitanative.library.FrameGeneration.input(this, getHolder().getSurface());')
-    code = replace(code, 'SDLActivity.onNativeSurfaceDestroyed();',
+    code = trace.replace("sdl-surface-release", code, 'SDLActivity.onNativeSurfaceDestroyed();',
                    'SDLActivity.onNativeSurfaceDestroyed(); dev.vitanative.library.FrameGeneration.stop(this);')
-    at = code.rindex('}')
+    trace.expect('sdl-surface-class-end', 1 if code.rstrip().endswith('}') else 0)
+    at = len(code.rstrip()) - 1
     code = code[:at] + '''
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
@@ -560,7 +628,19 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     }
 ''' + code[at:]
     surface.write_text(code, encoding='utf-8')
-    return sorted(android.glob('*.java')) + sorted(sdl_java.glob('*.java')), android / 'runtime-options.json'
+    java_sources = sorted(android.glob("*.java")) + sorted(sdl_java.glob("*.java"))
+    schema = android / "runtime-options.json"
+    if audit is not None:
+        with sdl.open("rb") as archive:
+            archive_hash = hashlib.file_digest(archive, "sha256").hexdigest()
+        generated = {("sdl/" if file.parent == sdl_java else "exporter/") + file.name:
+                     text_fingerprint(file) for file in java_sources + [schema]}
+        audit.update({"schema": 1, "reference_exporter_revision": REFERENCE_EXPORTER,
+                      "exporter_git_head": exporter_revision(exporter), "sdl_version": SDL_VERSION,
+                      "sdl_archive_sha256": archive_hash, "split_runtime": split,
+                      "input_sha256": inputs, "generated_sha256": generated,
+                      "android_rewrites": trace.steps})
+    return java_sources, schema
 
 
 def add_activities(manifest, features, *, title, label, builder=False, debuggable=True):

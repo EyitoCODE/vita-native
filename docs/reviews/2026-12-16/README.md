@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [runtime template follow-up](../2026-12-17-runtime-template-followup.md) for named source rewrites and the local build provenance report.
 - See the [patch plan revision follow-up](../2026-12-17-patch-plan-ux-followup.md) for target revisions, draft conflicts, and the separate runnable-artifact check.
 - See the [build storage follow-up](../2026-12-17-build-storage-followup.md) for staging location, estimates, and unknown sizes.
 - See the [game update preview follow-up](../2026-12-17-game-update-preview-followup.md) for installed and candidate revisions, rebuild messaging, and recovery limits.
