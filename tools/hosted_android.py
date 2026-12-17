@@ -404,8 +404,6 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
     java = trace.replace("game-sidebar-diagnostics", java, 'int[] actions = vitaHostedPauseEnabled()',
                          'int[] actions = diagnostics ? (saveSession == null ? new int[]{12, 3, 8, 9} : new int[]{12, 3, 8, 9, 6, 7, 10}) : vitaHostedPauseEnabled()')
     java = trace.replace("game-export-actions", java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
-                   '                else if (action == 11) showVitaPanel(true);\n'
-                   '                else if (action == 12) showVitaPanel();\n'
                    '                else if (action == 6) exportSessionLogs();\n'
                    '                else if (action == 7 && gameHud != null) gameHud.export(EXPORT_HUD);\n'
                    '                else if (action == 10 && gameHud != null) gameHud.exportGuestFrames(EXPORT_GUEST_FRAMES);\n'

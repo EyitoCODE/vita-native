@@ -160,6 +160,9 @@ SIDEBAR = r'''
         if (vitaPanel || isFinishing()) return;
         vitaPanel = true;
         android.app.Dialog panel = new android.app.Dialog(this);
+        // Android dispatches onDismiss after the click. Open a sibling panel only
+        // after that notification clears vitaPanel, or it will reject the request.
+        int[] nextPanel = {0};
         android.widget.LinearLayout box = new android.widget.LinearLayout(this);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = Math.round(18 * getResources().getDisplayMetrics().density);
@@ -215,6 +218,11 @@ SIDEBAR = r'''
             slot.topMargin = pad / 2;
             button.setLayoutParams(slot);
             button.setOnClickListener(view -> {
+                if (action == 11 || action == 12) {
+                    nextPanel[0] = action;
+                    panel.dismiss();
+                    return;
+                }
                 panel.dismiss();
                 if (action == 0 && vitaSessionHeld) vitaHoldGame(false);
                 else if (action == 5) vitaHoldGame(true);
@@ -237,13 +245,16 @@ SIDEBAR = r'''
         scroll.setFillViewport(true);
         scroll.addView(box);
         panel.setContentView(scroll);
-        panel.setOnDismissListener(dialog -> vitaPanel = false);
-        if (diagnostics) panel.setOnCancelListener(dialog -> getWindow().getDecorView().post(this::showVitaPanel));
+        panel.setOnDismissListener(dialog -> {
+            vitaPanel = false;
+            if (nextPanel[0] != 0) showVitaPanel(nextPanel[0] == 11);
+        });
+        if (diagnostics) panel.setOnCancelListener(dialog -> nextPanel[0] = 12);
         panel.setOnKeyListener((dialog, key, event) -> {
             if (key == android.view.KeyEvent.KEYCODE_BUTTON_B || key == android.view.KeyEvent.KEYCODE_BUTTON_MODE) {
                 if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                    if (diagnostics) nextPanel[0] = 12;
                     panel.dismiss();
-                    if (diagnostics) showVitaPanel();
                 }
                 return true;
             }
