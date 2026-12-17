@@ -47,7 +47,16 @@ public final class GameHud extends View {
     private final int[] rows = new int[12];
     private final int fullHeight;
     private final boolean showSensors;
-    private final long[] times = new long[128];
+    private static final int SUMMARY_SCHEMA = 2;
+    private static final String SUMMARY_HEADER =
+            "elapsed_ms,game_fps,generated_fps,posted_fps,frame_ms,low_1pct,low_0_1pct,hitches_50ms,engine,"
+            + "spirv_hits_total,runtime_translations_total,pipelines_prepared_total,pipelines_live_total,"
+            + "session_elapsed_ms,long_stalls_over_500ms,overwritten_intervals,schema_version";
+    private final long sessionStart = SystemClock.elapsedRealtime();
+    private final long[] times = new long[HudFrameSamples.RING_SIZE];
+    private final HudFrameSamples frameSamples = new HudFrameSamples();
+    private final java.util.function.LongConsumer acceptFrame = this::acceptFrame;
+    private boolean foreground, sessionHeld, newTraceSegment;
     private final GuestFrameTrace guestTrace = new GuestFrameTrace();
     private long[] pendingGuestTrace;
     private final float[] history = new float[4096], sorted = new float[4096];
@@ -61,7 +70,7 @@ public final class GameHud extends View {
     private final int background;
     private final Runnable tick = this::sample;
     private int cursor, count, level;
-    private long previousFlip, hitches, last, generated, posted, nextResources;
+    private long last, generated, posted, nextResources;
     private String fps = "— → —", low = "—", frame = "—";
     private boolean slow;
     private final Activity activity;
@@ -127,18 +136,32 @@ public final class GameHud extends View {
                 | (position % 2 == 0 ? Gravity.RIGHT : Gravity.LEFT)));
     }
 
-    public void cycle() { level = (level + 1) % 3; restart(); }
+    public void cycle() {
+        boolean wasOff = level == 0;
+        level = (level + 1) % 3;
+        restart(wasOff || level == 0);
+    }
+    public void setForeground(boolean value) {
+        if (foreground == value) return;
+        foreground = value;
+        restart(true);
+    }
+    public void setSessionHeld(boolean value) {
+        if (sessionHeld == value) return;
+        sessionHeld = value;
+        restart(true);
+    }
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (tick != null) restart();
+        if (tick != null) restart(true);
     }
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); restart(); }
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); restart(true); }
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(tick);
         removeCallbacks(guard);
         super.onDetachedFromWindow();
     }
-    private void restart() {
+    private void restart(boolean discontinuity) {
         removeCallbacks(tick);
         removeCallbacks(guard);
         if (activity != null && activity.getIntent().getIntExtra("vita_power_guard", 0) == 2
@@ -150,11 +173,21 @@ public final class GameHud extends View {
                 requestLayout();
             }
         }
-        previousFlip = last = 0;
-        guestTrace.reset();
-        generated = -1;
+        if (discontinuity) {
+            frameSamples.discontinuity();
+            newTraceSegment = true;
+            last = 0;
+            generated = -1;
+        }
         invalidate();
-        if (level > 0 && isAttachedToWindow() && getWindowVisibility() == VISIBLE) post(tick);
+        if (foreground && !sessionHeld && level > 0 && isAttachedToWindow()
+                && getWindowVisibility() == VISIBLE) post(tick);
+    }
+
+    private void acceptFrame(long ns) {
+        history[cursor] = ns / 1e6f;
+        cursor = (cursor + 1) % history.length;
+        count = Math.min(count + 1, history.length);
     }
 
     private void sample() {
@@ -165,28 +198,14 @@ public final class GameHud extends View {
             invalidate();
             return;
         }
+        if (newTraceSegment) {
+            guestTrace.reset();
+            newTraceSegment = false;
+        }
         guestTrace.sample(flips, times);
         long now = SystemClock.elapsedRealtime();
-        if (previousFlip == 0 || previousFlip > flips) previousFlip = Math.max(1, flips);
-        for (long i = Math.max(previousFlip + 1, flips - 126); i <= flips; i++) {
-            long ns = times[(int)((i-1)&127)] - times[(int)((i-2)&127)];
-            if (ns <= 0 || ns > 500_000_000L) continue;
-            if (ns >= 50_000_000L) hitches++;
-            history[cursor] = ns / 1e6f;
-            cursor = (cursor + 1) % history.length;
-            count = Math.min(count + 1, history.length);
-        }
-        previousFlip = flips;
-        long newest = times[(int)((flips-1)&127)];
-        double sum = 0;
-        int samples = 0;
-        for (int i = 1; i < Math.min(flips,128); i++) {
-            long b = times[(int)((flips-i)&127)], a = times[(int)((flips-i-1)&127)];
-            if (b <= a || b-a > 500_000_000L || newest-b >= 1_000_000_000L) break;
-            sum += (b-a)/1e6;
-            samples++;
-        }
-        double rate = samples == 0 || System.nanoTime()-newest > 500_000_000L ? 0 : samples*1000/sum;
+        frameSamples.sample(flips, times, acceptFrame);
+        double rate = frameSamples.recentRate(times, System.nanoTime());
         if (last == 0 || now-last >= 950) {
             long[] fg = FrameGeneration.counters();
             boolean valid = fg != null && generated >= 0 && fg[0] >= generated && fg[1] >= posted && now > last;
@@ -203,11 +222,13 @@ public final class GameHud extends View {
             low = Double.isFinite(one) ? Long.toString(Math.round(one)) : "—";
             slow = one > 0 && one < rate * 0.85;
             if (recording.size() == 1800) recording.removeFirst();
-            recording.addLast(String.format(Locale.US, "%d,%.2f,%s,%s,%.2f,%s,%s,%d,%s,%s\n",
+            recording.addLast(String.format(Locale.US, "%d,%.2f,%s,%s,%s,%s,%s,%d,%s,%s,%d,%d,%d,%d\n",
                     now, rate, valid ? Math.round(extra) : "", valid ? Math.round(output) : "",
-                    ms, HudPercentiles.csvValue(one),
-                    HudPercentiles.csvValue(HudPercentiles.lowRate(sorted, count, 1000)), hitches, fg == null ? "Off" : FrameGeneration.engineName(),
-                    shaderColumns() + "," + pipelineColumns()));
+                    rate == 0 ? "" : String.format(Locale.US, "%.2f", ms), HudPercentiles.csvValue(one),
+                    HudPercentiles.csvValue(HudPercentiles.lowRate(sorted, count, 1000)),
+                    frameSamples.hitches(), fg == null ? "Off" : FrameGeneration.engineName(),
+                    shaderColumns() + "," + pipelineColumns(), now - sessionStart,
+                    frameSamples.longStalls(), frameSamples.overwritten(), SUMMARY_SCHEMA));
             last = now;
         }
         if (level == 2 && showSensors && now >= nextResources && sampling.compareAndSet(false, true)) {
@@ -278,8 +299,7 @@ public final class GameHud extends View {
         new Thread(() -> {
             try (var out = activity.getContentResolver().openOutputStream(uri, "wt")) {
                 if (out == null) throw new java.io.IOException("No output stream");
-                out.write("elapsed_ms,game_fps,generated_fps,posted_fps,frame_ms,low_1pct,low_0_1pct,hitches_50ms,engine,spirv_hits_total,runtime_translations_total,pipelines_prepared_total,pipelines_live_total\n"
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.write((SUMMARY_HEADER + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 for (String row : rows) out.write(row.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception failure) {
                 post(() -> message("Could not export performance data."));

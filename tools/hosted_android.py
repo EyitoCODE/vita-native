@@ -268,6 +268,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     @Override
     public void onResume() {{
         super.onResume();
+        if (gameHud != null) gameHud.setForeground(true);
         if (saveSession != null) {{
             if (playtime == null) playtime = new dev.vitanative.library.HostedPlaytime(this, hostedTitle());
             if (!vitaSessionHolding()) playtime.resume();
@@ -276,6 +277,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
 
     @Override
     public void onPause() {{
+        if (gameHud != null) gameHud.setForeground(false);
         vitaHoldGame(true);
         if (vitaCapture != null) vitaCapture.pause();
         if (playtime != null) playtime.pause();
@@ -319,6 +321,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False):
     java = replace(java, 'protected boolean vitaHostedPauseEnabled() { return false; }',
                    'protected boolean vitaHostedPauseEnabled() { return saveSession != null; }')
     java = replace(java, 'protected void vitaPauseChanged(boolean held) {}', """protected void vitaPauseChanged(boolean held) {
+        if (gameHud != null) gameHud.setSessionHeld(held);
         if (held && vitaCapture != null) vitaCapture.pause();
         if (playtime != null) {
             if (held) playtime.pause();

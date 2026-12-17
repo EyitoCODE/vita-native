@@ -20,7 +20,7 @@ static void vita_record_flip(void) {
         if (!start) start = now - delta;
         ++total;
         slow += delta > 20000000;
-        late += delta > 50000000;
+        late += delta >= 50000000;
         if (delta > longest) longest = delta;
         if (now - start >= 2000000000LL) {
             __android_log_print(ANDROID_LOG_DEBUG, "VitaPace",
