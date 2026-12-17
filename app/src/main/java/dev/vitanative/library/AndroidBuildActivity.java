@@ -773,14 +773,14 @@ public final class AndroidBuildActivity extends Activity {
         checklistText(checklistResult, busy ? "" : ready ? "Existing build ready"
                 : blocker == BuildPreflight.Blocker.NONE ? "Ready to start" : blocker.hint);
         checklistResult.setVisibility(busy ? View.GONE : View.VISIBLE);
-        storageCheck.setText((enoughSpace ? "Internal build space · " : "⚠ Internal build space · ")
+        storageCheck.setText((enoughSpace ? "Internal build space · " : "Low on build space · ")
                 + Formatter.formatShortFileSize(this, freeBytes) + " free (needs 2.0 GB)");
         storageCheck.setTextColor(enoughSpace ? MUTED : WARN);
 
         BatteryStatus battery = batteryStatus();
         if (battery.percent >= 0) {
             boolean lowUnplugged = !battery.charging && battery.percent < LOW_BATTERY_PERCENT;
-            batteryCheck.setText((lowUnplugged ? "⚠ Battery: " : "✓ Battery: ")
+            batteryCheck.setText((lowUnplugged ? "Low battery: " : "Battery: ")
                     + battery.percent + "% (" + (battery.charging ? "Charging" : "Not charging") + ")");
             batteryCheck.setTextColor(lowUnplugged ? WARN : MUTED);
             batteryCheck.setVisibility(View.VISIBLE);
