@@ -164,8 +164,13 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
             "--java", generated, "--custom-package", PRODUCTION_ID, "-o", unsigned, compiled)
         run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
             "-d", classes, *sources, *sorted(generated.rglob("*.java")))
+        # Pass a single archive so Windows' CreateProcess length limit cannot truncate a large build.
+        class_archive = tmp / "classes.jar"
+        with zipfile.ZipFile(class_archive, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for item in sorted(classes.rglob("*.class")):
+                archive.write(item, item.relative_to(classes).as_posix())
         run(java, "-cp", d8, "com.android.tools.r8.D8", "--lib", android,
-            "--min-api", min_sdk, "--output", dex, *sorted(classes.rglob("*.class")))
+            "--min-api", min_sdk, "--output", dex, class_archive)
         normalize_asset_names(unsigned)
         with zipfile.ZipFile(unsigned, "a") as archive:
             for item in sorted(dex.glob("classes*.dex")):
