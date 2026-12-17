@@ -1868,33 +1868,7 @@ public final class LibraryActivity extends Activity {
         if (installed(game)) {
             gameToolsHeading(areas, R.string.game_tools_shortcuts);
             action(areas, "Add to home screen", false, () -> pinGame(game));
-            action(areas, "ES-DE · Daijishō · Beacon", false, () -> {
-                String id = game.titleId();
-                String link = "vitanative://play/" + id;
-                String component = getComponentName().flattenToString();
-                String args = "-n " + component + " -a " + PLAY + " --es title_id ";
-                String[] values = {link, component, args + id,
-                        "%ACTION%=" + PLAY + " %EXTRA_title_id%=%BASENAME%",
-                        args + "{tags.vita_game_id}",
-                        "am start -n " + component + " -a android.intent.action.VIEW -d {file_uri} --es vita_path {file_path}"};
-                new AlertDialog.Builder(this).setTitle("Frontend shortcuts")
-                        .setItems(new String[]{"Copy VIEW link · " + link, "Copy activity component",
-                                "Copy intent arguments", "ES-DE · copy command suffix", "Daijishō · copy player arguments",
-                                "Beacon · copy custom launch", "Export ES-DE / Beacon marker (.psvita)",
-                                "Export Daijishō template (.dpt)"}, (d,i) -> {
-                            if (i < values.length) {
-                                getSystemService(android.content.ClipboardManager.class)
-                                        .setPrimaryClip(ClipData.newPlainText(game.name(), values[i]));
-                                Toast.makeText(this,"Copied launcher setting",Toast.LENGTH_SHORT).show();
-                            } else {
-                                frontendText = i == 7 ? "# Daijishou Player Template\n[vita_game_id] " + id + "\n" : link + "\n";
-                                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
-                                        .putExtra(Intent.EXTRA_TITLE,id + (i == 7 ? ".dpt" : ".psvita")),EXPORT_FRONTEND);
-                            }
-                        })
-                        .setNegativeButton(android.R.string.cancel,null).show();
-            });
+            action(areas, "ES-DE · Daijisho · Beacon", false, () -> previewFrontendShortcut(game));
             action(areas, "Copy launcher intent", false, () -> {
                 getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
                         ClipData.newPlainText(game.name(), gameLink(game).toUri(Intent.URI_INTENT_SCHEME)));
@@ -1914,6 +1888,58 @@ public final class LibraryActivity extends Activity {
         action(areas, getString(R.string.report_compatibility), false,
                 () -> CompatibilityReport.open(this, game.titleId(), game.name(), game.version(),
                         hostedSetup(game) == null ? null : hostedBuildFor(game)));
+    }
+
+    private void previewFrontendShortcut(Game game) {
+        final FrontendLaunch.Shortcut shortcut;
+        try {
+            shortcut = new FrontendLaunch.Shortcut(game.titleId());
+        } catch (IllegalArgumentException invalid) {
+            launchError("This game does not have a valid Vita title ID for a shortcut.");
+            return;
+        }
+        String readiness = gameStorageUnavailable(game) ? "Reconnect this game's storage before opening it."
+                : !installed(game) ? "This title has no installed build on this device."
+                : "A local build is installed on this device.";
+        String message = game.name() + " (" + shortcut.id() + ")\n" + game.region()
+                + (game.version().isEmpty() ? "" : " · " + game.version()) + "\n\n" + readiness
+                + "\n\nUses normal Play. Hosted games use the Vita Native profile active at launch. Current profile: " + profiles.active().name()
+                + ". The file contains no profile name, save, or game data. Keep its title ID filename.";
+        new AlertDialog.Builder(this).setTitle("Preview launcher shortcut").setMessage(message)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Copy or export", (dialog, which) -> showFrontendOptions(game, shortcut)).show();
+    }
+
+    private void showFrontendOptions(Game game, FrontendLaunch.Shortcut shortcut) {
+        String component = getComponentName().flattenToString();
+        String args = "-n " + component + " -a " + PLAY + " --es title_id ";
+        String[] values = {shortcut.link(), component, args + shortcut.id(),
+                "%ACTION%=" + PLAY + " %EXTRA_title_id%=%BASENAME%",
+                args + "{tags.vita_game_id}",
+                "am start -n " + component + " -a android.intent.action.VIEW -d {file_uri} --es vita_path {file_path}"};
+        new AlertDialog.Builder(this).setTitle("Frontend shortcuts")
+                .setItems(new String[]{"Copy VIEW link · " + shortcut.link(), "Copy activity component",
+                        "Copy intent arguments", "ES-DE · copy command suffix", "Daijisho · copy player arguments",
+                        "Beacon · copy custom launch", "Export ES-DE / Beacon marker (.psvita)",
+                        "Export Daijisho template (.dpt)"}, (dialog, index) -> {
+                    if (index < values.length) {
+                        getSystemService(android.content.ClipboardManager.class)
+                                .setPrimaryClip(ClipData.newPlainText(game.name(), values[index]));
+                        Toast.makeText(this, "Copied launcher setting", Toast.LENGTH_SHORT).show();
+                    } else {
+                        boolean daijisho = index == 7;
+                        frontendText = shortcut.contents(daijisho);
+                        try {
+                            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+                                    .putExtra(Intent.EXTRA_TITLE, shortcut.fileName(daijisho)), EXPORT_FRONTEND);
+                        } catch (ActivityNotFoundException unavailable) {
+                            frontendText = null;
+                            launchError("Android's file picker is unavailable.");
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private Intent gameLink(Game game) {
@@ -4371,30 +4397,32 @@ public final class LibraryActivity extends Activity {
         if (Intent.ACTION_VIEW.equals(intent.getAction())) {
             Uri data = intent.getData();
             if (data == null || !data.isHierarchical()) return;
-            if ("vitanative".equals(data.getScheme()) && "play".equals(data.getHost())
-                    && data.getPathSegments().size() == 1) id = data.getLastPathSegment();
-            else if ("content".equals(data.getScheme()) || "file".equals(data.getScheme())) {
+            if ("vitanative".equals(data.getScheme()) && "play".equals(data.getHost())) {
+                id = data.getPathSegments().size() == 1 ? FrontendLaunch.titleId(data.getLastPathSegment()) : null;
+            } else if ("content".equals(data.getScheme()) || "file".equals(data.getScheme())) {
                 String path = intent.getStringExtra("vita_path");
                 if (path == null || !path.toLowerCase(java.util.Locale.ROOT).endsWith(".psvita"))
                     path = data.getLastPathSegment();
-                if (path == null) return;
-                id = path.substring(path.lastIndexOf('/')+1).replaceFirst("(?i)\\.(psvita|vita|vitanative)$","");
+                id = FrontendLaunch.markerTitle(path);
             } else return;
-        } else if (PLAY.equals(intent.getAction())) id = intent.getStringExtra(TITLE_ID);
+        } else if (PLAY.equals(intent.getAction())) id = FrontendLaunch.titleId(intent.getStringExtra(TITLE_ID));
         else return;
-        if (id != null && id.matches("(?i)PCS[A-I]-?[0-9]{5}"))
-            id = id.replace("-","").toUpperCase(java.util.Locale.ROOT);
-        if (id == null || !HostedBuild.validTitle(id)) {
+        if (id == null) {
             setIntent(new Intent(Intent.ACTION_MAIN));
             launchError("Pass a Vita title ID or vitanative://play/TITLE_ID.");
             return;
         }
         Game requested = libraryGame(id);
         boolean alreadyInstalled = requested != null && installed(requested);
-        // An external launch for an unbuilt title needs the catalog's linked game folder.
-        if (!catalogLoaded && !alreadyInstalled) return;
+        boolean buildPath = catalogLoaded && requested != null && !alreadyInstalled && hasBuildPath(requested);
+        var route = FrontendLaunch.route(alreadyInstalled, catalogLoaded, libraryRefreshFailed && !scanning, buildPath);
+        if (route == FrontendLaunch.Route.WAIT_FOR_CATALOG) return;
         setIntent(new Intent(Intent.ACTION_MAIN));
-        if (requested == null || !alreadyInstalled && !hasBuildPath(requested)) {
+        if (route == FrontendLaunch.Route.CATALOG_UNAVAILABLE) {
+            launchError("The library scan couldn't finish. Refresh the library, then open the shortcut again.");
+            return;
+        }
+        if (route == FrontendLaunch.Route.UNSUPPORTED) {
             launchError("This game has no supported native build.");
             return;
         }

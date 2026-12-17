@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Frontend shortcut handoff
+
+Preview a shortcut and export both file types for a disposable installed title. Check the ID filename, profile explanation and unchanged payload. Try warm and cold launch, an unavailable drive, a renamed marker, and a failed first library scan. A failed first scan should explain how to retry without launching later from the stale request; an already-installed title should not wait on catalog discovery. Verify the launcher uses stock Play and the active profile for hosted games. See the [frontend shortcut follow-up](docs/reviews/2026-12-17-frontend-preview-followup.md).
+
 ## Per-game Free Space preview
 
 With two disposable titles, create eligible graphics cache for both and keep a current-boot scratch workspace for only one. Check that opening the other game's cleanup does not report the first title's held workspace or show the shared compiler cache. Confirm app-wide Free Space still lists eligible items across games. Exercise per-game delete-all only after checking the title and size; compare hashes for both games' saves, DLC, playable outputs, and the unrelated cache. See the [Free Space scope follow-up](docs/reviews/2026-12-17-free-space-scope-followup.md).

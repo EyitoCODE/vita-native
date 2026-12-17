@@ -2,7 +2,7 @@
 
 ## External launchers
 
-Open an installed game's settings and select **ES-DE · Daijishō · Beacon**. Copy the component from the installed build so development and release packages stay distinct. The launcher files contain a title ID or link only. Keep the game installed in Vita Native.
+Open an installed game's settings and select **ES-DE · Daijishō · Beacon**. Copy the component from the installed build so development and release packages stay distinct. The preview shows the title ID and explains that hosted games use whichever Vita Native profile is active when opened. The launcher files contain a title ID or link only. Keep the game installed in Vita Native. If library scanning fails, refresh the library and open the shortcut again.
 
 - **ES-DE** — Export the title ID marker into the frontend's game directory. Include the .psvita extension in the custom system. Point its Android emulator rule at the copied activity component and append the copied command suffix to the emulator variable. Keep the filename equal to the title ID. See [ES-DE intent configuration](https://docs.es-de.org/install/).
 - **Daijishō** — Export the .dpt file into the scanned directory and paste the player arguments into a custom player. The vita_game_id tag supplies the title ID. See [Daijishō player templates](https://github.com/TapiocaFox/Daijishou/blob/main/docs/daijishou_player_template.md).
