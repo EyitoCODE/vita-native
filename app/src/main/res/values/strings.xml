@@ -284,4 +284,19 @@
     <string name="build_update_not_newer">Selected update %1$s is not newer than the installed revision.</string>
     <string name="build_update_candidate">Selected update revision: %1$s. The builder still verifies the package.</string>
     <string name="build_update_rebuild">An update rebuilds the native module. Allow space for staging and an extra game copy. Saves and DLC stay separate. If an update to an installed game is interrupted before it finishes, Vita Native tries to recover the previous revision. There is no rollback button after a successful update.</string>
+
+    <string name="build_space_sampling">Checking where game files and temporary data will be stored…</string>
+    <string name="build_space_internal_work">Internal storage: %1$s free. The compiler and native build need at least 2 GiB free to start.</string>
+    <string name="build_space_game_internal">Game data: internal storage</string>
+    <string name="build_space_game_unavailable">Game-data location unavailable. Reconnect the drive or check folder access.</string>
+    <string name="build_space_game_linked">Game data: linked storage</string>
+    <string name="build_space_game_volume">Game data: %1$s</string>
+    <string name="build_space_game_available">%1$s (%2$s free when checked)</string>
+    <string name="build_space_reuse_existing">Reuses the existing game files; no new game copy is planned.</string>
+    <string name="build_space_new_copy">Creates a game copy on the game-data drive. The unpacked size is not known yet.</string>
+    <string name="build_space_update_unknown">An update stages an extra copy on the installed game-data drive. Copy size unavailable.</string>
+    <string name="build_space_update_copy">Existing game files to stage: about %1$s on the installed game-data drive, before adding update files.</string>
+    <string name="build_space_update_pkg_unknown">Temporary update PKG: internal storage. Package size unavailable.</string>
+    <string name="build_space_update_pkg">Temporary update PKG: %1$s on internal storage.</string>
+    <string name="build_space_final_unknown">Final game size and additional compiler space are not known yet. The startup minimum is not a total estimate.</string>
 </resources>

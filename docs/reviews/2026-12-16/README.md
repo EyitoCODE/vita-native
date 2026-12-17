@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [build storage follow-up](../2026-12-17-build-storage-followup.md) for staging location, estimates, and unknown sizes.
 - See the [game update preview follow-up](../2026-12-17-game-update-preview-followup.md) for installed and candidate revisions, rebuild messaging, and recovery limits.
 - See the [scoped settings reset follow-up](../2026-12-17-settings-reset-followup.md) for preview, scope boundaries, and immediate undo.
 - See the [settings-source follow-up](../2026-12-17-settings-source-followup.md) for per-game overrides, inheritance, and fixed-rate defaults.

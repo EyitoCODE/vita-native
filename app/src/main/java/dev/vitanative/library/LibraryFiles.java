@@ -808,6 +808,11 @@ final class LibraryFiles {
         }
     }
 
+    long inputLength(Uri uri) throws IOException {
+        long size = metadata(uri).size();
+        return size > 0 ? size : BuildStorageReview.UNKNOWN;
+    }
+
     InputStream input(Uri uri) throws IOException {
         InputStream input = resolver.openInputStream(uri);
         if (input == null) throw new IOException("File is unavailable.");

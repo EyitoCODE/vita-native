@@ -284,4 +284,19 @@
     <string name="build_update_not_newer">Das ausgewählte Update %1$s ist nicht neuer als die installierte Version.</string>
     <string name="build_update_candidate">Ausgewählte Update-Version: %1$s. Der Builder prüft das Paket beim Erstellen.</string>
     <string name="build_update_rebuild">Ein Update erstellt das native Modul neu. Plane Speicherplatz für temporäre Dateien und eine zusätzliche Spielkopie ein. Spielstände und DLC bleiben getrennt. Wird die Aktualisierung eines installierten Spiels vor dem Abschluss unterbrochen, versucht Vita Native, die vorherige Version wiederherzustellen. Nach einem erfolgreichen Update kann es nicht manuell zurückgesetzt werden.</string>
+
+    <string name="build_space_sampling">Speicherorte für Spiel- und temporäre Dateien werden geprüft…</string>
+    <string name="build_space_internal_work">Interner Speicher: %1$s frei. Compiler und nativer Build benötigen zum Start mindestens 2 GiB freien Speicher.</string>
+    <string name="build_space_game_internal">Spieldaten: interner Speicher</string>
+    <string name="build_space_game_unavailable">Speicherort der Spieldaten nicht verfügbar. Verbinde das Laufwerk erneut oder prüfe den Ordnerzugriff.</string>
+    <string name="build_space_game_linked">Spieldaten: verknüpfter Speicher</string>
+    <string name="build_space_game_volume">Spieldaten: %1$s</string>
+    <string name="build_space_game_available">%1$s (%2$s bei der Prüfung frei)</string>
+    <string name="build_space_reuse_existing">Verwendet die vorhandenen Spieldateien; es ist keine neue Spielkopie vorgesehen.</string>
+    <string name="build_space_new_copy">Erstellt eine Kopie auf dem Laufwerk für Spieldaten. Die entpackte Größe ist noch nicht bekannt.</string>
+    <string name="build_space_update_unknown">Das Update erstellt eine zusätzliche Kopie auf dem vorhandenen Spieldatenlaufwerk. Kopiergröße nicht verfügbar.</string>
+    <string name="build_space_update_copy">Vorhandene Spieldateien zum Kopieren: etwa %1$s auf dem vorhandenen Spieldatenlaufwerk, ohne neue Update-Dateien.</string>
+    <string name="build_space_update_pkg_unknown">Temporäre Update-PKG: interner Speicher. Paketgröße nicht verfügbar.</string>
+    <string name="build_space_update_pkg">Temporäre Update-PKG: %1$s im internen Speicher.</string>
+    <string name="build_space_final_unknown">Endgültige Spielgröße und zusätzlicher Compilerbedarf sind noch nicht bekannt. Der Mindestwert zum Start ist keine Gesamtschätzung.</string>
 </resources>

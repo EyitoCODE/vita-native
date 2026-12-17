@@ -46,6 +46,8 @@ public final class AndroidBuildActivity extends Activity {
     private GameUpdateReview.Installed reviewedInstalled;
     private GameUpdateReview.Revision reviewedUpdate;
     private boolean checkingUpdate, wasUpdating;
+    private BuildStorageReview.Estimate buildSpaceEstimate;
+    private TextView gameDataSpace;
     private int updateReviewSequence;
     private static final int PROGRESS_MAX = 1000;
     private static final int LOW_BATTERY_PERCENT = 20;
@@ -193,6 +195,8 @@ public final class AndroidBuildActivity extends Activity {
         storageCheck.setPadding(0, dp(6), 0, 0);
         buildFolderSpace = text(checksCard, "", 14, MUTED, false);
         buildFolderSpace.setPadding(0, dp(4), 0, 0);
+        gameDataSpace = text(checksCard, "", 14, MUTED, false);
+        gameDataSpace.setPadding(0, dp(4), 0, 0);
         batteryCheck = text(checksCard, "", 14, MUTED, false);
         batteryCheck.setPadding(0, dp(4), 0, 0);
         cpuCheck = text(checksCard, getString(R.string.build_cpu_unavailable), 14, MUTED, false);
@@ -510,6 +514,7 @@ public final class AndroidBuildActivity extends Activity {
         HostedBuild build = target;
         checkingUpdate = true;
         reviewedUpdate = null;
+        buildSpaceEstimate = null;
         new Thread(() -> {
             var installed = GameUpdateReview.installed(build.root, build.titleId, build.hasData());
             GameUpdateReview.Revision candidate = null;
@@ -518,11 +523,13 @@ public final class AndroidBuildActivity extends Activity {
                 catch (IOException | RuntimeException unavailable) { /* Streaming providers may lack preview metadata. */ }
             }
             var selected = candidate;
+            var estimate = BuildStorageReview.inspect(this, build, uri);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || generation != updateReviewSequence
                         || target != build || !java.util.Objects.equals(uri, updatePackage)) return;
                 reviewedInstalled = installed;
                 reviewedUpdate = selected;
+                buildSpaceEstimate = estimate;
                 checkingUpdate = false;
                 renderState();
             });
@@ -562,6 +569,35 @@ public final class AndroidBuildActivity extends Activity {
         return installed + "\n" + detail;
     }
 
+    private String buildStorageReview(boolean details) {
+        var estimate = buildSpaceEstimate;
+        if (estimate == null) return getString(R.string.build_space_sampling)
+                + (details ? "\n" + getString(R.string.build_space_final_unknown) : "");
+        String route = switch (estimate.destination()) {
+            case INTERNAL -> getString(R.string.build_space_game_internal);
+            case UNAVAILABLE -> getString(R.string.build_space_game_unavailable);
+            case LINKED -> estimate.volume().isEmpty() ? getString(R.string.build_space_game_linked)
+                    : getString(R.string.build_space_game_volume, estimate.volume());
+        };
+        if (estimate.volumeFree() >= 0)
+            route = getString(R.string.build_space_game_available, route,
+                    Formatter.formatShortFileSize(this, estimate.volumeFree()));
+        String copy = switch (estimate.work()) {
+            case REUSE -> getString(R.string.build_space_reuse_existing);
+            case NEW_COPY -> getString(R.string.build_space_new_copy);
+            case UPDATE_COPY -> estimate.gameCopyBytes() < 0 ? getString(R.string.build_space_update_unknown)
+                    : getString(R.string.build_space_update_copy,
+                            Formatter.formatShortFileSize(this, estimate.gameCopyBytes()));
+        };
+        String text = route + "\n" + copy;
+        if (estimate.hasUpdate()) text += "\n" + (estimate.updateArchiveBytes() < 0
+                ? getString(R.string.build_space_update_pkg_unknown)
+                : getString(R.string.build_space_update_pkg,
+                        Formatter.formatShortFileSize(this, estimate.updateArchiveBytes())));
+        if (details) text += "\n" + getString(R.string.build_space_final_unknown);
+        return text;
+    }
+
     private boolean hasGameInput() {
         return target.hasData() || game != null && !checkingGame && !gameRejected;
     }
@@ -578,10 +614,11 @@ public final class AndroidBuildActivity extends Activity {
         StringBuilder message = new StringBuilder()
                 .append("Building ").append(target.gameName).append(" (").append(target.titleId)
                 .append(") compiles the native game module on this device.\n\n")
-                .append("• Free space: ").append(Formatter.formatShortFileSize(this, freeBytes))
-                .append(" available (2.0 GB minimum).\n")
+                .append("• ").append(getString(R.string.build_space_internal_work,
+                        Formatter.formatShortFileSize(this, freeBytes))).append("\n")
                 .append("• Time & background: runs in the background and can take several minutes. Do not force-close the app.\n")
                 .append("• Power: keep your device charged while building.");
+        message.append("\n\n").append(buildStorageReview(true));
         if (updatePackage != null) message.append("\n\n").append(updateReview(false)).append("\n\n")
                 .append(getString(R.string.build_update_rebuild));
         if (battery.percent >= 0 && !battery.charging && battery.percent < LOW_BATTERY_PERCENT) {
@@ -864,9 +901,11 @@ public final class AndroidBuildActivity extends Activity {
         checklistText(checklistResult, busy ? "" : ready ? "Existing build ready"
                 : blocker == BuildPreflight.Blocker.NONE ? "Ready to start" : blocker.hint);
         checklistResult.setVisibility(busy ? View.GONE : View.VISIBLE);
-        storageCheck.setText((enoughSpace ? "Internal build space · " : "Low on build space · ")
-                + Formatter.formatShortFileSize(this, freeBytes) + " free (needs 2.0 GB)");
+        checklistText(storageCheck, getString(R.string.build_space_internal_work,
+                Formatter.formatShortFileSize(this, freeBytes)));
         storageCheck.setTextColor(enoughSpace ? MUTED : WARN);
+        checklistText(gameDataSpace, buildStorageReview(false));
+        gameDataSpace.setVisibility(busy ? View.GONE : View.VISIBLE);
 
         BatteryStatus battery = batteryStatus();
         if (battery.percent >= 0) {
