@@ -678,10 +678,11 @@ final class LibraryFiles {
         Set<String> found = new HashSet<>();
         for (Item item : scan.items()) found.add(item.titleId());
         games.keySet().removeIf(id -> {
-            if (Game.find(id) == null || found.contains(id)) return false;
-            if (new HostedBuild(context, id).ready()) return false;
             Game game = Game.find(id);
-            return context.getPackageManager().getLaunchIntentForPackage(game.nativePackage()) == null;
+            boolean readyBuild = new HostedBuild(context, id).ready();
+            boolean standalone = game != null
+                    && context.getPackageManager().getLaunchIntentForPackage(game.nativePackage()) != null;
+            return !LibraryVisibility.keepBuiltIn(game != null, found.contains(id), readyBuild, standalone);
         });
         patches.entrySet().removeIf(pair -> {
             Entry base = games.get(pair.getKey());
