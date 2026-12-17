@@ -58,6 +58,77 @@ final class PatchPlanStore {
         }
     }
 
+    record Repair(String scope, java.util.Map<String, String> fingerprints, List<String> damaged,
+                  boolean selectionPresent) {}
+
+    /** Preview only; ordinary load/build/launch continue rejecting invalid patch state. */
+    Repair reviewRepair() throws IOException {
+        synchronized (LOCK) {
+            for (Path path : List.of(directory.getParent().getParent(), directory.getParent(), directory)) {
+                if (!Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("The local patch folder cannot be repaired safely.");
+            }
+            var fingerprints = new java.util.TreeMap<String, String>();
+            var damaged = new ArrayList<String>();
+            var healthy = new ArrayList<PatchPlans.Pack>();
+            try (var files = Files.newDirectoryStream(directory, "*.pack")) {
+                for (Path file : files) {
+                    String name = file.getFileName().toString();
+                    if (!name.matches(DIGEST + "[.]pack") || fingerprints.size() >= PatchPlans.MAX_PACKS
+                            || !Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        throw new IOException("The local patch folder cannot be repaired safely.");
+                    }
+                    byte[] bytes = repairBytes(file, PatchPlans.MAX_PACK);
+                    fingerprints.put(name, PatchPlans.digest(bytes));
+                    try {
+                        var pack = PatchPlans.decode(bytes);
+                        requireTitle(pack);
+                        if (!name.equals(pack.id() + ".pack")) throw new IOException("Stored patch changed.");
+                        healthy.add(pack);
+                    } catch (IOException invalid) {
+                        damaged.add(name);
+                    }
+                }
+            }
+            Path selection = directory.resolve("selected.txt");
+            boolean exists = !Files.notExists(selection, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (exists) {
+                if (!Files.isRegularFile(selection, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("The local patch selection cannot be repaired safely.");
+                fingerprints.put("selected.txt", PatchPlans.digest(repairBytes(selection, MAX_SELECTION_BYTES)));
+            }
+            boolean stale = false;
+            try { PatchPlans.selected(healthy, readSelection()); }
+            catch (IOException invalid) { stale = true; }
+            if (damaged.isEmpty() && !stale) return null;
+            damaged.sort(String::compareTo);
+            return new Repair(directory.toAbsolutePath().normalize().toString(),
+                    java.util.Map.copyOf(fingerprints), List.copyOf(damaged), exists);
+        }
+    }
+
+    private static byte[] repairBytes(Path file, int limit) throws IOException {
+        try (var input = Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return read(input, limit);
+        }
+    }
+
+    Snapshot repair(Repair approved) throws IOException {
+        synchronized (LOCK) {
+            if (approved == null || !approved.equals(reviewRepair()))
+                throw new IOException("The patch files or selection changed. Review the repair again.");
+            Path backup = Files.createTempDirectory(directory, ".patch-recovery-");
+            // Clear the saved mix first. Even a partial repair cannot launch a reduced old mix.
+            if (approved.selectionPresent()) quarantine("selected.txt", backup);
+            for (String name : approved.damaged()) quarantine(name, backup);
+            return load();
+        }
+    }
+
+    private void quarantine(String name, Path backup) throws IOException {
+        Files.move(directory.resolve(name), backup.resolve(name), StandardCopyOption.ATOMIC_MOVE);
+    }
+
     private Set<String> readSelection() throws IOException {
         Path selection = directory.resolve("selected.txt");
         if (!Files.exists(selection)) return Set.of();

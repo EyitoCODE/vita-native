@@ -1569,8 +1569,35 @@ public final class LibraryActivity extends Activity {
     private void showPatchPlan(String title) {
         String profile = profiles.active().id();
         var store = new PatchPlanStore(getFilesDir().toPath(), profile, title);
-        runFileTask("Could not open patch build plan", store::load,
-                snapshot -> patchPlanDialog(title, profile, store, snapshot));
+        runFileTask("Could not open patch build plan", () -> {
+            try { return new PatchMenuState(store.load(), null); }
+            catch (IOException invalid) {
+                PatchPlanStore.Repair repair = store.reviewRepair();
+                if (repair == null) throw invalid;
+                return new PatchMenuState(null, repair);
+            }
+        }, result -> {
+            if (!profile.equals(profiles.active().id())) return;
+            if (result.repair() == null) patchPlanDialog(title, profile, store, result.snapshot());
+            else confirmPatchRepair(title, profile, store, result.repair());
+        });
+    }
+
+    private record PatchMenuState(PatchPlanStore.Snapshot snapshot, PatchPlanStore.Repair repair) {}
+
+    private void confirmPatchRepair(String title, String profile, PatchPlanStore store, PatchPlanStore.Repair repair) {
+        String details = repair.damaged().isEmpty() ? "The saved selection no longer matches the local patch files."
+                : repair.damaged().size() + " unreadable or changed patch file(s) are blocking this plan.";
+        new AlertDialog.Builder(this).setTitle("Repair local patch plan")
+                .setMessage(details + "\n\nRepair keeps a private recovery copy of the old selection and any damaged files. "
+                        + "Healthy patch files, saves, and builds stay in place. After repair, choose which patches "
+                        + "to enable again and verify them. Nothing will launch automatically.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Back up and clear selection", (dialog, which) -> {
+                    if (!profile.equals(profiles.active().id())) return;
+                    runFileTask("Could not repair patch plan", () -> store.repair(repair),
+                            snapshot -> patchPlanDialog(title, profile, store, snapshot));
+                }).show();
     }
 
     private void choosePatchPlanFile(String title, String profile) {
