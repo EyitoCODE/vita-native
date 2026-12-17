@@ -63,6 +63,10 @@ The library and settings screenshots above show a signed v0.13.0 test build on a
 
 RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rush, and Super Meat Boy. The library recognizes regional Vita title IDs. Build success, controls, graphics, and gameplay vary by title, region, version, and device.
 
+## Development reviews
+
+[December 16 engineering reviews](docs/reviews/2026-12-16/README.md) collects the 18 v0.15 and older main-branch reviews, along with the follow-up status.
+
 ## Community
 
 Join the [Vita Native Discord](https://discord.gg/zcxVEgkZR) for setup help, release announcements, and compatibility reports. Please use [GitHub Issues](https://github.com/EyitoCODE/vita-native/issues) for reproducible bugs.
