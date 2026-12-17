@@ -105,6 +105,7 @@ public final class AndroidBuildActivity extends Activity {
     private Button logButton;
     private Button exportLogButton;
     private Button reportButton;
+    private Button timingReportButton;
     private TextView buildFolderSpace;
     private TextView status;
     private TextView buildTelemetry;
@@ -276,6 +277,8 @@ public final class AndroidBuildActivity extends Activity {
         logButton.setVisibility(View.GONE);
         exportLogButton = button(buildCard, getString(R.string.build_export_log), false, this::pickLogDestination);
         exportLogButton.setVisibility(View.GONE);
+        timingReportButton = button(buildCard, getString(R.string.build_timing_preview), false, this::previewTimings);
+        timingReportButton.setVisibility(View.GONE);
         reportButton = button(buildCard, getString(R.string.report_compatibility), false,
                 () -> CompatibilityReport.open(this, target.titleId, target.gameName, target.gameVersion));
         reportButton.setVisibility(View.GONE);
@@ -563,6 +566,20 @@ public final class AndroidBuildActivity extends Activity {
                         android.widget.Toast.makeText(this, R.string.build_error_copied,
                                 android.widget.Toast.LENGTH_SHORT).show();
                 }).show();
+    }
+
+    private void previewTimings() {
+        if (hasPendingBuild()) return;
+        String summary = AndroidBuildService.timingReport(target.titleId);
+        if (summary.isEmpty()) return;
+        var clipboard = getSystemService(android.content.ClipboardManager.class);
+        if (clipboard == null) return;
+        new AlertDialog.Builder(this).setTitle(R.string.build_timing_preview)
+                .setMessage(getString(R.string.build_timing_preview_body, summary))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.build_timing_copy, (dialog, which) ->
+                        clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.build_timing_preview), summary)))
+                .show();
     }
 
     private void showBuildLog() {
@@ -883,6 +900,8 @@ public final class AndroidBuildActivity extends Activity {
         reportButton.setVisibility((!busy && hasLog) || ready ? View.VISIBLE : View.GONE);
         logButton.setVisibility(hasLog && !queuedBuild ? View.VISIBLE : View.GONE);
         exportLogButton.setVisibility(!busy && hasLog ? View.VISIBLE : View.GONE);
+        timingReportButton.setVisibility(!busy && !AndroidBuildService.timingReport(target.titleId).isEmpty()
+                ? View.VISIBLE : View.GONE);
         if (!failed) {
             revealedFailure = "";
         } else {

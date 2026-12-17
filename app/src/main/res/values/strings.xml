@@ -235,4 +235,8 @@
     <string name="save_restore_preview_body">%1$s\n\n%2$s\n\nRestore replaces the current save with this backup. Vita Native makes a safety copy of existing save data first.</string>
     <string name="save_restore_apply">Restore</string>
     <string name="save_restore_complete">Saves restored.</string>
+
+    <string name="build_timing_preview">Review build timings</string>
+    <string name="build_timing_preview_body">Copy this report to share build timings. It leaves out raw logs, file paths, and game or device identifiers.\\n\\n%1$s</string>
+    <string name="build_timing_copy">Copy timing report</string>
 </resources>

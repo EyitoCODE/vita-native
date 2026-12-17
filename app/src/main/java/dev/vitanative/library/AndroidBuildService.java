@@ -54,6 +54,8 @@ public final class AndroidBuildService extends Service {
     private static final Map<String, String> patchResults = new LinkedHashMap<>();
     private static volatile PatchJob activePatch;
     private static final Map<String, BuildAttempt> diagnostics = new LinkedHashMap<>();
+    // Main-thread only, bounded and never written to logs, preferences or shared storage.
+    private static final Map<String, String> timingReports = new LinkedHashMap<>();
     private static volatile boolean userCancelled;
     private BuildAttempt attempt;
     private static AndroidBuildService instance;
@@ -148,9 +150,11 @@ public final class AndroidBuildService extends Service {
         }
     }
     static BuildAttempt diagnostic(String id) { return diagnostics.get(id); }
+    static String timingReport(String id) { return timingReports.getOrDefault(id, ""); }
     static void clearResult(String id) {
         results.remove(id);
         diagnostics.remove(id);
+        timingReports.remove(id);
     }
     static int pendingCount() { return queue.size() + (running ? 1 : 0); }
 
@@ -385,7 +389,10 @@ public final class AndroidBuildService extends Service {
         running = true;
         cancelled = false;
         userCancelled = false;
-        if (job.patch() == null) diagnostics.remove(target.titleId);
+        if (job.patch() == null) {
+            diagnostics.remove(target.titleId);
+            timingReports.remove(target.titleId);
+        }
         progress = -1;
         startedAt = SystemClock.elapsedRealtime();
         stageStartedAt = startedAt;
@@ -445,15 +452,22 @@ public final class AndroidBuildService extends Service {
                 if (job.patch() == null) BuildAttemptStore.write(this, target.titleId, completed);
                 attempt = null;
                 String completedState = outcome == BuildAttempt.Outcome.INTERRUPTED ? "Build interrupted." : state;
+                long finishedAt = SystemClock.elapsedRealtime();
                 if (!timing.readyNoOp()) {
                     android.util.Log.i("VitaBuildTiming",
-                            timing.summary(SystemClock.elapsedRealtime(), outcome.name().toLowerCase(java.util.Locale.ROOT)));
+                            timing.summary(finishedAt, outcome.name().toLowerCase(java.util.Locale.ROOT)));
                 }
+                String timingReport = job.patch() == null ? timing.shareable(finishedAt, completed) : "";
                 boolean reused = cached || timing.readyNoOp();
                 main.post(() -> {
                     if (job.patch() != null) setPatchStatus(job.patch(), completedState);
                     else {
                         results.put(target.titleId, completedState);
+                        if (!timingReport.isEmpty()) {
+                            timingReports.put(target.titleId, timingReport);
+                            while (timingReports.size() > 24)
+                                timingReports.remove(timingReports.keySet().iterator().next());
+                        }
                         if (completed.failed()) diagnostics.put(target.titleId, completed);
                         else diagnostics.remove(target.titleId);
                     }
@@ -895,7 +909,7 @@ public final class AndroidBuildService extends Service {
             prepareLayout(sources, target.titleId);
             timing.mark(BuildTimings.Phase.STOCK_COMPILE_LINK, SystemClock.elapsedRealtime());
             update(Stage.COMPILE, "Preparing the native compiler", -1);
-            run(tools, work, log, "compile_guest.py", bin.resolve("libvita_python.so"), compiler,
+            run(tools, work, log, "compile_guest.py", timing, bin.resolve("libvita_python.so"), compiler,
                     bin.resolve("libvita_zig.so"), tools.resolve("kit"), sources, bin.resolve("libmain.so"),
                     Paths.get(target.moduleName), module, Paths.get(Integer.toString(cpus)),
                     Paths.get(Long.toString(memory.availMem)), optimization);
@@ -1063,6 +1077,11 @@ public final class AndroidBuildService extends Service {
 
     private void run(Path tools, Path work, Path log, String script, Path... arguments)
             throws IOException, InterruptedException {
+        run(tools, work, log, script, null, arguments);
+    }
+
+    private void run(Path tools, Path work, Path log, String script, BuildTimings primaryTiming, Path... arguments)
+            throws IOException, InterruptedException {
         var words = new java.util.ArrayList<String>();
         // Register the isolated process group before letting it spawn workers,
         // so Cancel build stops the compiler and every child it started.
@@ -1164,6 +1183,7 @@ public final class AndroidBuildService extends Service {
                 output.flush();
                 if (script.equals("compile_guest.py") && line.startsWith("VN_COMPILE_TIMING ") && line.matches(
                         "VN_COMPILE_TIMING v1 mode=(standard|thin)( [a-z_]+=[a-z0-9]+)+")) {
+                    if (primaryTiming != null) primaryTiming.compilerReport(line);
                     android.util.Log.i("VitaBuildTiming", line);
                     continue;  // A successful compiler timing is not an error or progress message.
                 }

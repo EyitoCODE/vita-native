@@ -17,6 +17,56 @@ final class BuildTimings {
     private Phase active, lastWork;
     private boolean readyNoOp;
     private Boolean generationCache;
+    private CompilerSample compiler;
+
+    private static final java.util.regex.Pattern COMPILER_REPORT = java.util.regex.Pattern.compile(
+            "VN_COMPILE_TIMING v1 mode=(standard|thin) input_ms=[0-9]{1,12}"
+            + " objects_ms=([0-9]{1,12}) link_setup_ms=[0-9]{1,12} link_ms=([0-9]{1,12})"
+            + " sources=([0-9]{1,7}) cache=(off|unavailable|on) hits=([0-9]{1,7})"
+            + " compiled=([0-9]{1,7}) peak_workers=([0-9]{1,5}) link_workers=[0-9]{1,5}");
+
+    private record CompilerSample(String mode, long objectsMs, long linkMs, int sources,
+                                  String cache, int hits, int compiled, int workers) {}
+
+    void compilerReport(String line) {
+        // Accept only the exact numeric event from the primary compiler invocation.
+        // Do not copy any tool line verbatim into the shareable report.
+        if (line.length() > 300) return;
+        var match = COMPILER_REPORT.matcher(line);
+        if (!match.matches()) return;
+        int sources = Integer.parseInt(match.group(4)), hits = Integer.parseInt(match.group(6));
+        int compiled = Integer.parseInt(match.group(7));
+        String cache = match.group(5);
+        if (hits + compiled != sources || (!"on".equals(cache) && hits != 0)) return;
+        compiler = new CompilerSample(match.group(1), Long.parseLong(match.group(2)), Long.parseLong(match.group(3)),
+                sources, cache, hits, compiled, Integer.parseInt(match.group(8)));
+    }
+
+    String shareable(long now, BuildAttempt completed) {
+        if (readyNoOp || completed.outcome() == BuildAttempt.Outcome.RUNNING) return "";
+        mark(null, now);
+        var report = new StringBuilder("Vita Native build timings (ms)\n")
+                .append("Result: ").append(completed.outcome().name().toLowerCase(Locale.ROOT)).append('\n');
+        if (completed.failed()) {
+            report.append("Reason code: ").append(completed.cause().name().toLowerCase(Locale.ROOT)).append('\n');
+            if (completed.exitCode() > 0 && completed.exitCode() <= 255)
+                report.append("Tool exit code: ").append(completed.exitCode()).append('\n');
+        }
+        report.append("Queued: ").append(queueMs).append("\nBuild: ").append(now - startedAt)
+                .append(" (includes pauses)\n");
+        for (Phase phase : Phase.values()) if (visited[phase.ordinal()]) {
+            report.append(key(phase).replace('_', ' ')).append(": ").append(elapsed[phase.ordinal()]).append('\n');
+        }
+        report.append("Generated-source cache: ").append(generationCache == null ? "not measured"
+                : generationCache ? "hit" : "miss").append('\n');
+        if (compiler == null) return report.append("Compiler breakdown: not measured").toString();
+        return report.append("Primary compiler breakdown (within stock compile/link):\n")
+                .append("Object phase: ").append(compiler.objectsMs()).append("\nLinker: ").append(compiler.linkMs())
+                .append("\nMode: ").append(compiler.mode()).append("\nObject cache: ").append(compiler.cache())
+                .append("\nReused objects: ").append(compiler.hits()).append('/').append(compiler.sources())
+                .append("\nObjects compiled: ").append(compiler.compiled())
+                .append("\nPeak compiler workers: ").append(compiler.workers()).toString();
+    }
 
     BuildTimings(long queuedAt, long startedAt) {
         this.startedAt = startedAt;

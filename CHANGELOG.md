@@ -40,6 +40,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Diagnostics and updates
 
+- Added a preview and copy action for build-stage timings and cache counts, without including raw logs, file paths, or game and device identifiers.
+
 - Added German text for build pause and CPU temperature, plus patched launch and local patch-plan repair messages.
 
 - Failed automatic update checks can retry after 30 minutes on the next foreground visit. A successful check keeps the daily interval.

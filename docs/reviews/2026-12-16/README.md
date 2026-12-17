@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [build diagnostics follow-up](../2026-12-17-build-diagnostics-followup.md) for the copyable timing report, its privacy boundaries, and remaining device checks.
 - See the [patch CI follow-up](../2026-12-17-patch-ci-followup.md) for workflow coverage and the split between static and synthetic checks.
 - See the [APK version metadata follow-up](../2026-12-17-version-metadata-followup.md) for the packaging check and explicit upgrade baselines.
 - See the [local save restore preview follow-up](../2026-12-17-restore-preview-followup.md) for the comparison, stale-preview guard and test evidence.

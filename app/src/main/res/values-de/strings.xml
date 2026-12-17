@@ -235,4 +235,8 @@
     <string name="save_restore_preview_body">%1$s\n\n%2$s\n\nBeim Wiederherstellen wird der aktuelle Spielstand durch diese Sicherung ersetzt. Vita Native erstellt zuerst eine Sicherheitskopie vorhandener Spielstände.</string>
     <string name="save_restore_apply">Wiederherstellen</string>
     <string name="save_restore_complete">Spielstände wiederhergestellt.</string>
+
+    <string name="build_timing_preview">Build-Zeiten prüfen</string>
+    <string name="build_timing_preview_body">Kopiere diesen Bericht, um Build-Zeiten zu teilen. Rohprotokolle, Dateipfade sowie Spiel- und Gerätekennungen sind nicht enthalten.\\n\\n%1$s</string>
+    <string name="build_timing_copy">Zeitbericht kopieren</string>
 </resources>

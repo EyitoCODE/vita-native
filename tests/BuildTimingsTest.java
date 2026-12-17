@@ -28,5 +28,43 @@ public final class BuildTimingsTest {
         var noOp = new BuildTimings(0, 0);
         noOp.skipReady();
         if (!noOp.readyNoOp()) throw new AssertionError("Ready no-op is not a build");
+        reports();
+    }
+
+    private static void reports() {
+        var completed = new BuildAttempt("private-build-token", 173, 317471, 7,
+                BuildAttempt.Outcome.FAILED, BuildFeedback.Cause.TOOL_EXIT, 42);
+        var timings = new BuildTimings(10, 30);
+        timings.mark(BuildTimings.Phase.GUEST_GENERATION, 32);
+        timings.generationCache(false);
+        timings.mark(BuildTimings.Phase.STOCK_COMPILE_LINK, 40);
+        String valid = "VN_COMPILE_TIMING v1 mode=thin input_ms=1 objects_ms=17 link_setup_ms=2 link_ms=3"
+                + " sources=30 cache=on hits=20 compiled=10 peak_workers=4 link_workers=2";
+        // Raw log lines, free-form fields, invalid counters and unexpected versions are ignored.
+        for (String rejected : new String[]{
+                "/storage/emulated/0/secret-game/source.c",
+                valid + " log=/data/user/0/private",
+                valid.replace("mode=thin", "mode=custom"),
+                valid.replace("hits=20", "hits=21"),
+                valid.replace("cache=on", "cache=off"),
+                valid.replace("objects_ms=17", "objects_ms=9999999999999"),
+                valid.replace("v1 ", "v2 "),
+        }) {
+            timings.compilerReport(rejected);
+            expects(timings.shareable(60, completed), "Compiler breakdown: not measured");
+        }
+        timings.compilerReport(valid);
+        String report = timings.shareable(60, completed);
+        for (String label : new String[]{"Result: failed", "Reason code: tool_exit", "Tool exit code: 42",
+                "Queued: 20", "Build: 30 (includes pauses)", "guest generation: 8", "stock compile link: 20",
+                "Generated-source cache: miss", "Object phase: 17", "Linker: 3", "Reused objects: 20/30",
+                "Objects compiled: 10", "Peak compiler workers: 4"}) expects(report, label);
+        for (String privateText : new String[]{"private-build-token", "317471", "/storage/", "/data/", "secret-game"})
+            if (report.contains(privateText)) throw new AssertionError(report);
+        var cold = new BuildTimings(0, 0);
+        cold.compilerReport(valid.replace("cache=on hits=20 compiled=10", "cache=unavailable hits=0 compiled=30"));
+        expects(cold.shareable(40, completed), "Object cache: unavailable");
+        cold.skipReady();
+        if (!cold.shareable(40, completed).isEmpty()) throw new AssertionError("No report for reused build");
     }
 }
