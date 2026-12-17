@@ -143,6 +143,8 @@ def prepare(app0, title, license_file, addon=False, update=None):
 
     from vitadecrypt.sfo import read_sfo_file
     metadata = read_sfo_file(str(app0 / 'sce_sys/param.sfo'))
+    if metadata.get('TITLE_ID') != title:
+        raise ValueError('The copied game files belong to a different title.')
     content = metadata.get('CONTENT_ID')
     if addon and (metadata.get('CATEGORY') != 'ac' or not content):
         raise ValueError('Missing add-on identity.')

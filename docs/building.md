@@ -53,7 +53,7 @@ For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-
 From the Library, use **Add / Build a game** and select a decrypted game folder or ZIP. Confirm the detected title and choose **Continue to build**. This opens firmware and build setup without starting compilation or replacing a ready build. The build checklist shows game input, firmware, build folder access, and the 2.0 GB internal space minimum. A source that can only stream is checked during import before the compiler starts. If a cloud provider cannot open a ZIP for inspection, copy it to your device and select the local file.
 
 - Supply a matching base-game PKG, game ZIP or extracted folder. Builders without license support require decrypted game data and an ARM ELF named `eboot.bin` or `eboot.bin.elf`.
-- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). Packaging with `--firmware-crypto` enables firmware preparation and local game license support by default. Use `--no-game-license` for a firmware-only toolkit.
+- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). Packaging with `--firmware-crypto` enables firmware preparation. Only separately configured local builds opt in to game-package, PFS, and game-license support with `--game-license`; the default and public firmware-only workflow use `--no-game-license`.
 - Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.
 - For PKG and PFS support, repackage the toolkit with the upstream `pkg.py`, `pfs.py` and `rif.py` modules. Leave space internally for a temporary package copy and on the game drive for both encrypted and decrypted files. The original input stays untouched.
 - Choose **Build → Choose PKG or ZIP** or **Choose game folder**. Use **Choose game license** to supply a matching base-game `.rif` or `work.bin` if automatic lookup fails. Update and DLC packages cannot be used as the base game.
@@ -159,7 +159,9 @@ A compatible game's session menu can export the current and previous logs via **
 
 Open the existing **Vita Native** or **Vita Native (1)** directory in the Android picker and select **Reuse folder**. For a separate destination, choose a parent and select **Create subfolder**. Sync writes local archives over matching names. Restore any older saves you need before syncing.
 
-Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Game data, DLC, and saves are copied when needed. Vita Native writes its changes to its own storage.
+Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Choose the storage folder containing `ux0` (such as a Vita folder on an SD card), then open a supported title and choose Build. The app can reuse the linked game folder without selecting its files again. Game data, DLC, and saves are copied when needed. Vita Native writes its changes to its own storage.
+
+Vita3K can run games whose executable is still encrypted inside a SELF container. A separately configured local build with game-license support can look up the matching base-game license in the linked library and prepare the executable in Vita Native's staged copy. Firmware-only builds cannot decrypt those executables. Neither path edits the original Vita3K folder or guarantees every title can be recompiled and played.
 
 During setup, choose a separate location for **Vita Native storage**. To change it later, go to **Settings → Library → Folders → Vita Native storage**. Choose a device folder on internal storage, an SD card, or a supported USB drive, then select **Allow access to play from this folder** and enable Android’s **All files access** for Vita Native. New game data and DLC are installed under **Vita Native/Game data**. The runtime reads them there during gameplay. Keep the drive connected while building or playing.
 
