@@ -65,6 +65,11 @@ public final class BuildSourceInfoTest {
             Files.write(meta, sfo(id, "Fixture", "01.09", "gd", content));
             var installed = GameUpdateReview.installed(root, id, true);
             require(installed.revision().version().equals("01.09"), "read installed app revision from prepared metadata");
+            var stock = PatchPlanPresentation.readStock(root.resolve("fs/app0"), id);
+            require(stock != null && stock.version().equals("01.00") && stock.appVersion().equals("01.09"),
+                    "patch preview distinguishes SFO version and app revision");
+            require(PatchPlanPresentation.readStock(root.resolve("fs/app0"), "PCSF00016") == null,
+                    "unknown patch source when prepared metadata is for another title");
             var next = GameUpdateReview.read(sfo(id, "Fixture", "01.10", "gp", content));
             require(GameUpdateReview.compare(id, installed, next) == GameUpdateReview.Candidate.REVIEWED,
                     "newer matching title metadata");
@@ -99,8 +104,8 @@ public final class BuildSourceInfoTest {
     }
 
     private static byte[] sfo(String id, String name, String version, String category, String contentId) {
-        String[] names = {"TITLE_ID", "TITLE", "APP_VER", "CATEGORY", "CONTENT_ID"};
-        String[] values = {id, name, version, category, contentId};
+        String[] names = {"TITLE_ID", "TITLE", "VERSION", "APP_VER", "CATEGORY", "CONTENT_ID"};
+        String[] values = {id, name, "01.00", version, category, contentId};
         int keyStart = 20 + 16 * names.length;
         int valueStart = keyStart;
         for (String key : names) valueStart += key.length() + 1;

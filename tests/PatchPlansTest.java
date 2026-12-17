@@ -133,6 +133,37 @@ public final class PatchPlansTest {
         System.out.println("Patched app0 process-death recovery passed; symlink cases " + (links ? "passed." : "unavailable."));
     }
 
+    private static void presentation() throws IOException {
+        byte[] base = elf();
+        var red = PatchPlans.decode(ascii(envelope("red", TITLE, REV, base, 91, 1, false, false)));
+        var blue = PatchPlans.decode(ascii(envelope("blue", TITLE, REV, base, 92, 2, false, false)));
+        var overlap = PatchPlans.decode(ascii(envelope("overlap", TITLE, REV, base, 91, 3, false, false)));
+        String r = new PatchPlans.Choice(red, red.entries().get(0)).key();
+        String b = new PatchPlans.Choice(blue, blue.entries().get(0)).key();
+        String o = new PatchPlans.Choice(overlap, overlap.entries().get(0)).key();
+        var packs = List.of(red, blue, overlap);
+        var saved = Set.of(r);
+        var stock = new PatchPlanPresentation.Stock(TITLE, REV, REV);
+        var match = PatchPlanPresentation.assess(packs, saved, saved, false, stock);
+        check(match.state() == PatchPlanPresentation.State.REVISION_MATCHES && !match.changed(),
+                "same saved selection and matching metadata");
+        check(match.target().source().equals(PatchPlans.digest(base)), "retain exact declared source target");
+        var edit = PatchPlanPresentation.assess(packs, saved, Set.of(r,b), false, stock);
+        check(edit.changed() && edit.count() == 2, "a compatible draft is still unsaved");
+        var conflict = PatchPlanPresentation.assess(packs, saved, Set.of(r,o), false, stock);
+        check(conflict.state() == PatchPlanPresentation.State.CONFLICT && conflict.conflict().contains("overlap"),
+                "draft detects conflicts with the real selection rules");
+        check(PatchPlanPresentation.assess(packs, saved, saved, false,
+                new PatchPlanPresentation.Stock(TITLE, REV, "01.10")).state()
+                == PatchPlanPresentation.State.REVISION_MISMATCH, "stock game updated to a different revision");
+        check(PatchPlanPresentation.assess(packs, saved, saved, true, null).state()
+                == PatchPlanPresentation.State.AWAITING_METADATA, "loading isn't a version mismatch");
+        check(PatchPlanPresentation.assess(packs, saved, saved, false, null).state()
+                == PatchPlanPresentation.State.REVISION_UNKNOWN, "missing revision is unknown");
+        check(PatchPlanPresentation.assess(packs, saved, Set.of(), false, stock).changed(),
+                "clearing selections is also unsaved until verified");
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 6 && "--crash-copy".equals(args[0])) {
             crashDuringPatchedCopy(Path.of(args[1]), args[2], args[3], args[4], args[5]);
@@ -143,6 +174,7 @@ public final class PatchPlansTest {
             check(restarted.load().selected().equals(Set.of(args[1], args[2])), "persisted across JVM restart");
             return;
         }
+        presentation();
         Path root = Files.createTempDirectory("vn-patch-plans-fixture-");
         var profile = new PatchPlanStore(root, "default", TITLE);
         var secondProfile = new PatchPlanStore(root, "second", TITLE);

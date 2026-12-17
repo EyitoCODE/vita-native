@@ -37,6 +37,10 @@ First use the host fixtures. In a future authorized Android QA pass, check failu
 
 Use an isolated update-capable Android build to check a first import to internal storage, a first import with a directly linked drive, a rebuild of prepared data, and an update when the installed game lives on a different drive from the selected folder. Confirm the build screen distinguishes internal compiler storage, the actual game-data location, and the temporary update PKG. A disconnected mount or incomplete scan must not look like zero bytes or a successful internal fallback. Confirm that canceling the build prompt does not write to either drive, and compare any displayed copy estimate with the prepared game's logical file sizes. See the [build storage follow-up](docs/reviews/2026-12-17-build-storage-followup.md).
 
+## Patch plan revisions and draft status
+
+In an isolated Android profile with a disposable hosted build and synthetic packs, verify the plan shows both revision fields and the target checksum prefix. Toggle an overlapping patch and a compatible patch to check conflict and unsaved labels. A previously built mix must not be shown as current while the checkboxes describe a different draft. After **Verify and save**, use **Check and play patched** with an exact, missing, stale, and corrupted cached build; only the exact build should launch. Confirm stock Play and saves are unchanged.
+
 ## Game update metadata preview
 
 On an isolated update-capable build, select a same-region update, an older or equal update, a different edition, and a package from a streaming document provider. Verify that the prepared title revision comes from local metadata, the selected update remains advisory, and an unreadable candidate is marked unknown. Queue a disposable update, cancel or interrupt it, and confirm the preview does not report staged files as installed. On a successful test update the installed revision should refresh. Verify saves and DLC separately; do not run a production upgrade for this source check.

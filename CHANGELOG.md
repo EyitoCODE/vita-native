@@ -17,6 +17,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Game patches
 
+- The patch plan shows stock and target revisions, conflicts and unsaved changes. **Check and play patched** makes the separate cached-build check explicit.
+
 - Added a [regional patch catalog](patches/SUPPORT.md) with exact game-build targets, contributors, and evidence levels. The offline desktop wizard and CLI can author, verify, export, and independently select patches from multiple packs.
 - Added an [Android patch-plan preview](docs/android-patch-plan-preview.md) for eligible hosted builds. Preview and verify the selected mix before compiling or launching it. Patched builds and saves stay separate from stock **Play**. Catalog entries are not automatically enabled; compatibility still depends on the exact game version and device.
 

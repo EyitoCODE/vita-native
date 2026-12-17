@@ -1629,16 +1629,34 @@ public final class LibraryActivity extends Activity {
         scroll.addView(list);
         heading(list, "Select entries from your imported files. A verified mix can build separately "
                 + "without replacing stock. Play patched uses a separate save and runs offline.", 14, TEXT);
-        try {
-            var stored = PatchPlans.selected(view.packs(), view.selected());
-            if (!stored.isEmpty()) {
-                String key = PatchPlans.selectionKey(stored);
-                String status = AndroidBuildService.patchStatus(title, profile, key);
-                if (!status.isEmpty()) heading(list, status, 14, SUBTLE);
+        var stock = new PatchPlanPresentation.Stock[1];
+        var checking = new boolean[]{true};
+        var stockLine = heading(list, getString(R.string.patch_stock_checking), 14, SUBTLE);
+        var selectionLine = heading(list, "", 14, SUBTLE);
+        selectionLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        Runnable redrawSelection = () -> {
+            var selection = PatchPlanPresentation.assess(view.packs(), view.selected(), chosen, checking[0], stock[0]);
+            String advice = switch (selection.state()) {
+                case EMPTY -> getString(R.string.patch_selection_empty);
+                case CONFLICT -> selection.conflict();
+                case AWAITING_METADATA -> getString(R.string.patch_stock_checking);
+                case REVISION_UNKNOWN -> getString(R.string.patch_selection_unknown);
+                case REVISION_MISMATCH -> getString(R.string.patch_selection_wrong_revision);
+                case REVISION_MATCHES -> getString(R.string.patch_selection_revision_matches);
+            };
+            String summary = getString(R.string.patch_selection_count, selection.count()) + "\n" + advice;
+            if (selection.changed()) summary += "\n" + getString(R.string.patch_selection_unsaved);
+            else if (selection.target() != null) {
+                // Historical queue status belongs only to the saved mix; never label an edited mix as built.
+                try {
+                    String savedKey = PatchPlans.selectionKey(PatchPlans.selected(view.packs(), view.selected()));
+                    String status = AndroidBuildService.patchStatus(title, profile, savedKey);
+                    if (!status.isEmpty()) summary += "\n" + getString(R.string.patch_selection_saved_status, status);
+                } catch (IOException unavailable) { /* Authoritative verification is still required. */ }
             }
-        } catch (IOException unavailable) {
-            // A corrupt saved selection never gets a Build action; Verify and save will reject it.
-        }
+            selectionLine.setText(summary);
+        };
+        redrawSelection.run();
         if (view.packs().isEmpty()) heading(list, "No files imported. Choose a .vnpack or .vnpatch file.", 14, SUBTLE);
         var dialog = new AlertDialog.Builder(this).setTitle("Patch build plan").setView(scroll)
                 .setNeutralButton("Import file", (d, which) -> choosePatchPlanFile(title, profile))
@@ -1658,11 +1676,10 @@ public final class LibraryActivity extends Activity {
                             ready.setMessage("A ready, generated stock build is required. Nothing is active in the game.")
                                     .setPositiveButton("OK", null).show();
                         } else {
-                            ready.setMessage("Verified " + plan.entries().size() + " entries. "
-                                    + "Build this mix separately, or reuse an exact verified cached build. "
-                                    + "Stock Play and saves are unchanged.")
+                            ready.setMessage(getString(R.string.patch_verified_review, targetLine(plan.target()),
+                                            plan.entries().size()))
                                     .setNegativeButton("Later", null)
-                                    .setNeutralButton(R.string.patch_play, (confirm, action) -> {
+                                    .setNeutralButton(R.string.patch_check_and_play, (confirm, action) -> {
                                         try {
                                             startActivity(new Intent(this, PatchPlayActivity.class).putExtra("title_id", title)
                                                     .putExtra("profile", profile).putExtra("selection", PatchPlans.selectionKey(plan.entries())));
@@ -1679,12 +1696,12 @@ public final class LibraryActivity extends Activity {
             for (PatchPlans.Entry entry : pack.entries()) {
                 var option = new android.widget.CheckBox(this);
                 String key = new PatchPlans.Choice(pack, entry).key();
-                option.setText(entry.name() + "  (" + entry.target().version() + " / "
-                        + entry.target().appVersion() + ")");
+                option.setText(entry.name() + "\n" + targetLine(entry.target()));
                 option.setChecked(chosen.contains(key));
                 option.setOnCheckedChangeListener((button, checked) -> {
                     if (checked) chosen.add(key);
                     else chosen.remove(key);
+                    redrawSelection.run();
                 });
                 list.addView(option);
             }
@@ -1700,6 +1717,23 @@ public final class LibraryActivity extends Activity {
                     }).show());
         }
         dialog.show();
+        var stockApp = getFilesDir().toPath().resolve("games").resolve(title).resolve("fs/app0");
+        new Thread(() -> {
+            var found = PatchPlanPresentation.readStock(stockApp, title);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing() || !profile.equals(profiles.active().id())) return;
+                stock[0] = found;
+                checking[0] = false;
+                stockLine.setText(found == null ? getString(R.string.patch_stock_unavailable)
+                        : getString(R.string.patch_stock_revision, found.title(), found.version(), found.appVersion()));
+                redrawSelection.run();
+            });
+        }, "vita-patch-revision-preview").start();
+    }
+
+    private String targetLine(PatchPlans.Target target) {
+        return getString(R.string.patch_target_revision, target.title(), target.version(), target.appVersion(),
+                target.source().substring(0, 12));
     }
 
     private void startPatchBuild(String title, String profile, PatchPlans.Plan plan) {

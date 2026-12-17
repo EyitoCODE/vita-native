@@ -206,8 +206,8 @@
 
     <string name="patch_play">Mit Patches spielen</string>
     <string name="patch_play_preparing">Der separate Patch-Build wird geprüft und vorbereitet.</string>
-    <string name="patch_play_close_current">Beende die aktuelle Patch-Sitzung und wähle dann erneut „Mit Patches spielen“.</string>
-    <string name="patch_play_interrupted">Die Prüfung wurde unterbrochen. Wähle erneut „Mit Patches spielen“.</string>
+    <string name="patch_play_close_current">Beende die aktuelle Patch-Sitzung und wähle dann erneut „Patches prüfen und spielen“.</string>
+    <string name="patch_play_interrupted">Die Prüfung wurde unterbrochen. Wähle erneut „Patches prüfen und spielen“.</string>
     <string name="patch_play_failed">Das Spiel mit Patches konnte nicht vorbereitet werden.</string>
     <string name="patch_play_busy">Es läuft bereits eine andere Patch-Sitzung.</string>
     <string name="patch_play_start_failed">Der separate Spielprozess für Patches konnte nicht gestartet werden.</string>
@@ -299,4 +299,18 @@
     <string name="build_space_update_pkg_unknown">Temporäre Update-PKG: interner Speicher. Paketgröße nicht verfügbar.</string>
     <string name="build_space_update_pkg">Temporäre Update-PKG: %1$s im internen Speicher.</string>
     <string name="build_space_final_unknown">Endgültige Spielgröße und zusätzlicher Compilerbedarf sind noch nicht bekannt. Der Mindestwert zum Start ist keine Gesamtschätzung.</string>
+
+    <string name="patch_stock_checking">Version des unveränderten Spiels wird geprüft…</string>
+    <string name="patch_stock_unavailable">Version des unveränderten Spiels nicht verfügbar. Prüfe, ob das Spiel ohne Patches vorbereitet ist.</string>
+    <string name="patch_stock_revision">Unverändertes Spiel: %1$s · SFO-Version %2$s · App-Version %3$s</string>
+    <string name="patch_target_revision">Ziel: %1$s · SFO %2$s · App %3$s · Quell-SHA-256 beginnt mit %4$s</string>
+    <string name="patch_selection_count">Ausgewählte Einträge: %1$d</string>
+    <string name="patch_selection_empty">Keine Patch-Einträge ausgewählt.</string>
+    <string name="patch_selection_unknown">Das Ziel kann erst mit der verfügbaren Version des unveränderten Spiels verglichen werden.</string>
+    <string name="patch_selection_wrong_revision">Diese Auswahl zielt auf ein anderes Spiel oder eine andere Version. Wähle passende Patches.</string>
+    <string name="patch_selection_revision_matches">Die Version stimmt überein. „Prüfen und speichern“ prüft die genaue ausführbare Datei, nicht den Build.</string>
+    <string name="patch_selection_unsaved">Die Auswahl wurde geändert. Prüfe und speichere sie vor der Verwendung.</string>
+    <string name="patch_selection_saved_status">Letzter Build-Status dieser gespeicherten Auswahl: %1$s</string>
+    <string name="patch_verified_review">%1$s\n\nGeprüfte Einträge: %2$d. Die Prüfung galt der unveränderten ausführbaren Datei, nicht dem kompilierten Patch-Build. „Prüfen und spielen“ kontrolliert den genauen gespeicherten Build erneut. Fehlt er oder ist er veraltet oder beschädigt, wird nichts gestartet. Das unveränderte Spiel und deine ursprünglichen Spielstände findest du in der Bibliothek.</string>
+    <string name="patch_check_and_play">Patches prüfen und spielen</string>
 </resources>

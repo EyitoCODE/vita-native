@@ -206,8 +206,8 @@
 
     <string name="patch_play">Play patched</string>
     <string name="patch_play_preparing">Verifying and preparing the isolated patch build.</string>
-    <string name="patch_play_close_current">Close the current patch session, then choose Play patched again.</string>
-    <string name="patch_play_interrupted">Verification was interrupted. Choose Play patched again.</string>
+    <string name="patch_play_close_current">Close the current patch session, then choose Check and play patched again.</string>
+    <string name="patch_play_interrupted">Verification was interrupted. Choose Check and play patched again.</string>
     <string name="patch_play_failed">Patched play could not be prepared.</string>
     <string name="patch_play_busy">Another patch session is already running.</string>
     <string name="patch_play_start_failed">The isolated patch game process could not be started.</string>
@@ -299,4 +299,18 @@
     <string name="build_space_update_pkg_unknown">Temporary update PKG: internal storage. Package size unavailable.</string>
     <string name="build_space_update_pkg">Temporary update PKG: %1$s on internal storage.</string>
     <string name="build_space_final_unknown">Final game size and additional compiler space are not known yet. The startup minimum is not a total estimate.</string>
+
+    <string name="patch_stock_checking">Checking stock game revision…</string>
+    <string name="patch_stock_unavailable">Stock game revision unavailable. Check that the unpatched game is prepared.</string>
+    <string name="patch_stock_revision">Stock game: %1$s · SFO version %2$s · app version %3$s</string>
+    <string name="patch_target_revision">Target: %1$s · SFO %2$s · app %3$s · source SHA-256 starts %4$s</string>
+    <string name="patch_selection_count">Selected entries: %1$d</string>
+    <string name="patch_selection_empty">No patch entries selected.</string>
+    <string name="patch_selection_unknown">The target cannot be compared until the stock revision is available.</string>
+    <string name="patch_selection_wrong_revision">This mix targets a different title or revision. Choose patches that match the stock game.</string>
+    <string name="patch_selection_revision_matches">Revision matches. Verify and save checks the exact executable; this is not a build check.</string>
+    <string name="patch_selection_unsaved">Selection changed. Verify and save this mix before using it.</string>
+    <string name="patch_selection_saved_status">Last build status for this saved mix: %1$s</string>
+    <string name="patch_verified_review">%1$s\n\nVerified entries: %2$d. Verify and save checked the stock executable, not the compiled patch build. Check and play rechecks the exact cached build; if it is missing, stale or damaged, it will not launch. Return to the library for stock Play and your original saves.</string>
+    <string name="patch_check_and_play">Check and play patched</string>
 </resources>
