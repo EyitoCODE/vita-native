@@ -20,6 +20,10 @@ Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects
 
 With disposable profile and game settings, create shared assignments manually and confirm they appear in the review. Capture a button already in use, confirm the preview names every affected action, cancel, then repeat and apply. Verify no writes on cancel, only scoped changes on Apply, and an unused button still saves without a conflict dialog. Test reconnect and game input separately; the capability snapshot is not evidence of live touch contacts. See the [controller mapping follow-up](docs/reviews/2026-12-17-controller-mapping-followup.md).
 
+## Library selection extraction
+
+Host fixtures exercise exact-ID ordering, scanned data winning over queued placeholders, conditional ownership checks, and regional labels remaining visible when sibling titles are filtered out. On the final Android pass, verify touch and D-pad focus through filters, catalog refresh, queued-only titles and exact shortcut launch. See the [library selection follow-up](docs/reviews/2026-12-17-library-selection-followup.md).
+
 ## Regional library view
 
 On Android, use disposable entries with matching names and different title IDs, including two IDs from the same region. Change the region while using Built/Unbuilt and My games only. Verify clear filters resets region and build state but preserves My games only. Check portrait, landscape, large text, rotate with a region selected, and use an exact external launcher shortcut while another region is selected. Compare save locations for both editions. See the [region filter follow-up](docs/reviews/2026-12-17-region-filter-followup.md).

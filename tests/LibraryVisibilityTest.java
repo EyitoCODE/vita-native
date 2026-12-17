@@ -36,9 +36,46 @@ public final class LibraryVisibilityTest {
                 || LibraryRegion.restore(null) != LibraryRegion.ALL || !LibraryRegion.UNKNOWN.matches("PCSI00001")
                 || LibraryRegion.EUROPE.matches("not a title"))
             throw new AssertionError("Unknown region or saved filter is not a known edition");
+        catalogView();
         emptyStates();
         folderRelink();
         System.out.println("Library visibility tests passed.");
+    }
+
+    private static void catalogView() {
+        String na = "PCSA00011", eu = "PCSF00024", jp = "PCSC00002", unrelated = "PCSE00240";
+        var older = new LibraryFiles.Entry(new Game(na, "Gravity Rush", "1.00"), null);
+        var updated = new LibraryFiles.Entry(new Game(na, "Gravity Rush", "1.01"), null, null, true);
+        var europe = new LibraryFiles.Entry(new Game(eu, "Gravity Rush", "1.00"), null);
+        var other = new LibraryFiles.Entry(new Game(unrelated, "Muramasa Rebirth", "1.00"), null);
+        var scanned = java.util.List.of(older, europe, updated, other);
+        var pending = java.util.List.of(new Game(na, "Queued copy", ""), new Game(jp, "Gravity Rush", ""));
+        java.util.function.Function<String, String> family = id -> unrelated.equals(id) ? "Muramasa Rebirth" : "Gravity Rush";
+        var full = LibraryCatalogView.select(scanned, pending, LibraryRegion.ALL, game -> true, false,
+                entry -> { throw new AssertionError("Full catalog should not query ownership"); }, family);
+        if (!full.visibleIds().equals(java.util.List.of(na, eu, unrelated, jp)) || full.visible().get(0) != updated)
+            throw new AssertionError("Exact-ID deduplication preserves ordered scanned metadata over queued placeholders");
+        if (!full.relatedEditions().equals(java.util.Set.of(na, eu, jp)))
+            throw new AssertionError("Only known related editions should carry separate labels");
+
+        var filtered = LibraryCatalogView.select(scanned, pending, LibraryRegion.EUROPE,
+                game -> {
+                    if (!eu.equals(game.titleId())) throw new AssertionError("Region filter precedes build checks");
+                    return true;
+                }, false, entry -> false, family);
+        if (!filtered.visibleIds().equals(java.util.List.of(eu)) || !filtered.relatedEditions().contains(eu))
+            throw new AssertionError("A hidden sibling does not remove the visible regional label");
+
+        var mine = LibraryCatalogView.select(scanned, pending, LibraryRegion.ALL,
+                game -> !unrelated.equals(game.titleId()), true,
+                entry -> entry.localSource() || jp.equals(entry.game().titleId()), family);
+        if (!mine.visibleIds().equals(java.util.List.of(na, jp)))
+            throw new AssertionError("Combine display filters without deleting any catalog entry");
+
+        var empty = LibraryCatalogView.select(scanned, pending, LibraryRegion.ASIA, game -> true,
+                false, entry -> false, id -> { throw new AssertionError("No label work for an empty result"); });
+        if (!empty.visible().isEmpty() || !empty.visibleIds().isEmpty() || !empty.relatedEditions().isEmpty())
+            throw new AssertionError("Empty filtered selection should have no rows or labels");
     }
 
     private static void folderRelink() {

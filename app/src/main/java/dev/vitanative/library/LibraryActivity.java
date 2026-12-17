@@ -1030,16 +1030,13 @@ public final class LibraryActivity extends Activity {
             retry.setTag("library.refresh");
             if (largeText) wrapLibraryAction(retry, 54);
         }
-        var candidates = libraryCandidates();
-        List<LibraryFiles.Entry> visible = candidates.stream()
-                .filter(entry -> regionFilter.matches(entry.game().titleId()))
-                .filter(entry -> matchesFilter(entry.game()))
-                .filter(entry -> LibraryVisibility.showEntry(myGamesOnly, () -> isMyGame(entry)))
-                .collect(java.util.stream.Collectors.toList());
         if (!catalogLoaded && !libraryRefreshFailed) {
             heading(page, "Loading your library...", 16, SUBTLE);
             return;
         }
+        var catalogView = LibraryCatalogView.select(libraryEntries, AndroidBuildService.pendingLibraryGames(), regionFilter,
+                this::matchesFilter, myGamesOnly, this::isMyGame, id -> RegionalEditions.name(id, null));
+        var visible = catalogView.visible();
         if (visible.isEmpty()) {
             boolean regionFiltered = regionFilter != LibraryRegion.ALL;
             int emptyMessage = regionFiltered ? R.string.empty_filter : switch (filter) {
@@ -1071,8 +1068,7 @@ public final class LibraryActivity extends Activity {
             }
             return;
         }
-        List<String> visibleIds = visible.stream().map(entry -> entry.game().titleId())
-                .collect(java.util.stream.Collectors.toList());
+        List<String> visibleIds = catalogView.visibleIds();
         selected = visible.get(LibraryGrid.selection(visibleIds, selected.titleId())).game();
         var size = getResources().getConfiguration();
         int columns = LibraryGrid.columns(size.screenWidthDp, size.screenHeightDp, size.fontScale);
@@ -1093,11 +1089,6 @@ public final class LibraryActivity extends Activity {
             page.addView(libraryRail);
         }
         var badges = CommunityReports.badges(this);
-        var editions = new java.util.HashMap<String, Integer>();
-        for (var entry : candidates) {
-            String family = RegionalEditions.name(entry.game().titleId(), null);
-            if (family != null) editions.merge(family, 1, Integer::sum);
-        }
         var cardButtons = new java.util.ArrayList<Button>();
         LinearLayout row = cards;
         for (int i = 0; i < visible.size(); i++) {
@@ -1182,9 +1173,8 @@ public final class LibraryActivity extends Activity {
             if (grid) position.bottomMargin = dp(8);
             tile.addView(card, largeText ? new LinearLayout.LayoutParams(-1, -2)
                     : new LinearLayout.LayoutParams(-1, 0, 1));
-            String family = RegionalEditions.name(game.titleId(), null);
             String region = regionName(LibraryRegion.forTitle(game.titleId()));
-            if (family != null && editions.getOrDefault(family, 0) > 1) {
+            if (catalogView.relatedEditions().contains(game.titleId())) {
                 TextView edition = heading(tile, getString(R.string.library_region_edition, region, game.titleId()),
                         grid || compact ? 11 : 13, TEXT);
                 edition.setGravity(Gravity.CENTER);
@@ -1226,15 +1216,6 @@ public final class LibraryActivity extends Activity {
             if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
             return cardButtons.get(LibraryGrid.selection(visibleIds, selected.titleId())).requestFocus();
         });
-    }
-
-    private List<LibraryFiles.Entry> libraryCandidates() {
-        var candidates = new java.util.LinkedHashMap<String, LibraryFiles.Entry>();
-        for (var entry : libraryEntries) candidates.put(entry.game().titleId(), entry);
-        for (var game : AndroidBuildService.pendingLibraryGames()) {
-            candidates.putIfAbsent(game.titleId(), new LibraryFiles.Entry(game, null));
-        }
-        return List.copyOf(candidates.values());
     }
 
     private void openLibraryFolders() {
