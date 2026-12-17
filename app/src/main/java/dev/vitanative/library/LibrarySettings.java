@@ -292,12 +292,103 @@ final class LibrarySettings {
         row(capacity, "▣", "Android Storage", "See what is using space on this device.", "›",
                 () -> openSettings(Settings.ACTION_INTERNAL_STORAGE_SETTINGS));
 
+        LinearLayout cleanup = group(parent);
+        sectionHeading(cleanup, "Temporary files and caches");
+        row(cleanup, "", "Review temporary files and caches",
+                "Remove one item or all listed items without deleting games, saves, or playable builds.", ">",
+                () -> showCleanup(null));
+
         LinearLayout tools = group(parent);
         sectionHeading(tools, "File tools");
         row(tools, "≡", "Find duplicate files", "Review identical PKGs and APKs before removing a copy.", "›",
                 this::findDuplicates);
         row(tools, "↔", "Move a PKG or APK", "Copy to another folder and verify before removing the original.", "›",
                 this::selectMove);
+    }
+
+    void showCleanup(String selectedTitle) {
+        run("Checking removable temporary files and caches.",
+                () -> new FreeSpaceCleanup(activity).catalog(), catalog -> {
+            report("");
+            Map<String, String> names = new java.util.HashMap<>();
+            for (Game game : games.get()) names.putIfAbsent(game.titleId(), game.name());
+            var items = catalog.items().stream()
+                    .filter(item -> selectedTitle == null || selectedTitle.equals(item.title())).collect(Collectors.toList());
+            String title = selectedTitle == null ? "Temporary files and caches"
+                    : names.getOrDefault(selectedTitle, selectedTitle) + " temporary files and caches";
+            String safe = "Games, DLC, saves and backups, trophies, firmware, and playable builds are not removed.";
+            String held = catalog.protectedScratch() > 0
+                    ? "\n\nCurrent or unverified build workspaces are left untouched. A tablet restart can make a recorded interrupted build eligible."
+                    : "";
+            String unavailable = catalog.unavailable() > 0
+                    ? "\n\nSome items could not be measured and were left untouched." : "";
+            if (items.isEmpty()) {
+                new AlertDialog.Builder(activity).setTitle(title)
+                        .setMessage("No eligible temporary files or caches." + held + unavailable)
+                        .setPositiveButton("Close", null).show();
+                return;
+            }
+            String[] labels = items.stream().map(item -> cleanupLabel(item, names) + "\n"
+                    + Formatter.formatFileSize(activity, item.bytes()) + " estimated").toArray(String[]::new);
+            new AlertDialog.Builder(activity).setTitle(title)
+                    .setItems(labels, (dialog, which) -> confirmCleanup(selectedTitle,
+                            List.of(items.get(which)), cleanupLabel(items.get(which), names), safe))
+                    .setNeutralButton("Delete all listed", (dialog, which) -> confirmCleanup(selectedTitle,
+                            items, null, safe + held + unavailable))
+                    .setNegativeButton("Close", null).show();
+        });
+    }
+
+    private static String cleanupLabel(FreeSpaceFiles.Item item, Map<String, String> names) {
+        if (item.kind() == FreeSpaceFiles.Kind.COMPILER) return "Shared compiler cache (all games)";
+        String game = names.getOrDefault(item.title(), item.title()) + " (" + item.title() + ")";
+        String label = switch (item.kind()) {
+            case GRAPHICS -> "Graphics cache";
+            case GENERATION -> "Game code generation cache";
+            case STOCK_TEMP -> "Interrupted build workspace " + item.name().substring(".build-".length());
+            case PATCH_TEMP -> "Interrupted patch workspace " + item.name().substring(".patch-build-".length());
+            case COMPILER -> "Shared compiler cache";
+        };
+        return game + " · " + label;
+    }
+
+    private static String cleanupConsequence(FreeSpaceFiles.Kind kind) {
+        return switch (kind) {
+            case STOCK_TEMP, PATCH_TEMP ->
+                    "Interrupted build files: unfinished work is discarded. Start that build again if you still need it.";
+            case GRAPHICS ->
+                    "Graphics cache: shaders and textures regenerate as you play. The first launch may stutter. Precompiled data or training profiles may need to be rebuilt.";
+            case GENERATION, COMPILER ->
+                    "Build cache: the next build may take longer while the app regenerates cached files.";
+        };
+    }
+
+    private void confirmCleanup(String selectedTitle, List<FreeSpaceFiles.Item> approved, String label, String safe) {
+        long bytes = approved.stream().mapToLong(FreeSpaceFiles.Item::bytes).sum();
+        String estimate = Formatter.formatFileSize(activity, bytes);
+        String consequences = approved.stream().map(item -> cleanupConsequence(item.kind())).distinct()
+                .collect(Collectors.joining("\n\n"));
+        String prompt = "Estimated size: " + estimate + ". Actual space freed can differ.\n\n"
+                + consequences + "\n\n" + safe;
+        new AlertDialog.Builder(activity)
+                .setTitle(label == null ? "Delete all listed items?" : "Delete " + label + "?")
+                .setMessage(prompt).setNegativeButton("Keep files", null)
+                .setPositiveButton(label == null ? "Delete all listed" : "Delete item", (dialog, which) ->
+                        run("Removing approved temporary files and caches.",
+                                () -> new FreeSpaceCleanup(activity).clear(approved), result -> {
+                            String message = result.cleared() == 0 ? "No items removed."
+                                    : "Removed " + result.cleared() + (result.cleared() == 1 ? " item" : " items")
+                                    + " (" + Formatter.formatFileSize(activity, result.bytes()) + " counted).";
+                            if (result.skipped() > 0) {
+                                message += " Skipped " + result.skipped() + " in-use or unavailable items. "
+                                        + "Close any active game or build and refresh before retrying.";
+                            }
+                            report(message);
+                            redraw.run();
+                            new AlertDialog.Builder(activity).setTitle("Free Space cleanup").setMessage(message)
+                                    .setNeutralButton("Review remaining", (d, w) -> showCleanup(selectedTitle))
+                                    .setPositiveButton("Done", null).show();
+                        })).show();
     }
 
     private String availableSpace(java.io.File directory) {

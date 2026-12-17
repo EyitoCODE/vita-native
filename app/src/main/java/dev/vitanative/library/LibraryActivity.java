@@ -1654,6 +1654,7 @@ public final class LibraryActivity extends Activity {
             action(areas, "Patch build plan (preview)", false, () -> showPatchPlan(game.titleId()));
             gameToolsHeading(areas, R.string.game_tools_storage);
             action(areas, "Storage breakdown", false, () -> showUsage(game));
+            action(areas, "Temporary files and caches", false, () -> librarySettings.showCleanup(game.titleId()));
             action(areas, "Shader cache", false, () ->
                 runFileTask("Shader cache", () -> ShaderCache.describe(this, game.titleId()), summary ->
                         new AlertDialog.Builder(this).setTitle(game.name() + " · Shader cache")

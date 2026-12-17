@@ -497,6 +497,7 @@ public final class AndroidBuildService extends Service {
             throw new PatchBuildRefused("Free at least 2 GB of internal storage.");
         Files.createDirectories(root);
         Path work = Files.createTempDirectory(root, ".patch-build-");
+        FreeSpaceCleanup.markWorkspace(this, work);
         try {
             synchronized (pauseLock) {
                 pauseMarker = work.resolve("user-paused");
@@ -631,10 +632,10 @@ public final class AndroidBuildService extends Service {
             throw new IOException("Free up at least 2 GB of internal storage.");
         }
         Files.createDirectories(target.root);
-        try (var files = Files.newDirectoryStream(target.root, ".build-*")) {
-            for (Path path : files) HostedBuild.remove(path);
-        }
+        // A child compiler can outlive a killed service. Unverified work from an
+        // earlier attempt is left for the explicit, boot-verified Free Space action.
         Path work = Files.createTempDirectory(target.root, ".build-");
+        FreeSpaceCleanup.markWorkspace(this, work);
         Path log = target.root.resolve("build.log");
         Files.deleteIfExists(log);
         Path bin = new java.io.File(getApplicationInfo().nativeLibraryDir).toPath();
@@ -1012,6 +1013,8 @@ public final class AndroidBuildService extends Service {
             command.environment().put("VITA_BUILD_PAUSE_FILE", work.resolve("user-paused").toString());
             command.environment().put("VITA_OBJECT_CACHE",
                     getCacheDir().toPath().resolve("guest-objects").toString());
+            command.environment().put("VITA_OBJECT_CACHE_LOCK",
+                    getCacheDir().toPath().resolve(FreeSpaceFiles.OBJECT_LOCK).toString());
             command.environment().remove("VITA_QA_WORKER_CAP");
 
             if ("dev.vitanative.perfqa".equals(getPackageName())

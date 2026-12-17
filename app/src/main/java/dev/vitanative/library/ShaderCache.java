@@ -33,7 +33,7 @@ public final class ShaderCache {
     private static FileChannel channel(Path dir) throws IOException {
         Files.createDirectories(dir.getParent());
         return FileChannel.open(dir.resolveSibling(dir.getFileName() + ".lock"),
-                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE, java.nio.file.LinkOption.NOFOLLOW_LINKS);
     }
 
     // Portable SPIR-V belongs to the translator version. Vulkan pipelines stay driver-specific.
@@ -148,11 +148,16 @@ public final class ShaderCache {
     }
 
     static String clear(Context context, String title) throws IOException {
+        clearBytes(context, title);
+        return "Shader cache cleared";
+    }
+
+    static long clearBytes(Context context, String title) throws IOException {
         Path dir = folder(context, title);
+        if (!Files.isDirectory(dir.getParent(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return 0;
         try (var file = channel(dir); var lock = file.tryLock()) {
             if (lock == null) throw new IOException("Exit this game before clearing its cache.");
-            if (Files.exists(dir)) HostedBuild.remove(dir);
-            return "Shader cache cleared";
+            return FreeSpaceFiles.clearGraphics(dir);
         } catch (OverlappingFileLockException busy) {
             throw new IOException("Exit this game before clearing its cache.", busy);
         }

@@ -16,6 +16,29 @@ GUEST = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GUEST)
 
 
+class CacheCleanupLockTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires POSIX record locks")
+    def test_cleanup_lock_blocks_cache_access_in_another_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "guest-objects.access.lock"
+            worker = ("import fcntl, sys; "
+                      "f=open(sys.argv[1], 'w'); fcntl.lockf(f, fcntl.LOCK_EX); "
+                      "print('locked', flush=True); sys.stdin.read(1)")
+            args = ([], None, None, 1, 0, None, None)
+            cache_path = str(Path(tmp) / "guest-objects")
+            env = {"VITA_OBJECT_CACHE": cache_path, "VITA_OBJECT_CACHE_LOCK": str(lock)}
+            with patch.dict(os.environ, env), patch.object(
+                    GUEST, "incremental_with_cache", side_effect=lambda root, *a: root):
+                with subprocess.Popen([sys.executable, "-c", worker, str(lock)], text=True,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as owner:
+                    try:
+                        self.assertEqual(owner.stdout.readline().strip(), "locked")
+                        self.assertIsNone(GUEST.incremental(*args))
+                    finally:
+                        owner.communicate(input="x", timeout=5)
+                self.assertEqual(GUEST.incremental(*args), cache_path)
+
+
 class DispatcherTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cc"), "requires a host C compiler")
     def test_large_lookup_keeps_exact_addresses(self):

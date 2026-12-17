@@ -512,6 +512,26 @@ def link_or_copy_object(src, dest):
 
 def incremental(sources, work, command, cpu_count, memory, kit, source, metrics=None):
     root = os.environ.get("VITA_OBJECT_CACHE")
+    lock_path = os.environ.get("VITA_OBJECT_CACHE_LOCK")
+    args = (sources, work, command, cpu_count, memory, kit, source, metrics)
+    if not root or not lock_path:
+        return incremental_with_cache(root, *args)
+    # Match the Java FileChannel lock (POSIX record lock, not flock). The
+    # Python process that accesses cache objects keeps this even if Java dies.
+    try:
+        import fcntl
+        lock = os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "rb")
+    except (ImportError, OSError):
+        return incremental_with_cache(None, *args)
+    with lock:
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return incremental_with_cache(None, *args)
+        return incremental_with_cache(root, *args)
+
+
+def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit, source, metrics):
     if metrics is not None:
         metrics.update(cache_hits=0, cache_state="off" if not root else "unavailable")
     if not root:

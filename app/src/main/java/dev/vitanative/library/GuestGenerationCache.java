@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 
 /** Disposable, one-entry cache for the fixed stock generator. The build queue serializes access. */
 final class GuestGenerationCache {
+    static final java.util.concurrent.locks.ReentrantLock ACCESS = new java.util.concurrent.locks.ReentrantLock();
     private static final int MAGIC = 0x56474301;
     private static final long LIMIT = 128L * 1024 * 1024;
     private static final long RESERVE = 512L * 1024 * 1024;
@@ -78,6 +79,12 @@ final class GuestGenerationCache {
     }
 
     boolean restore(byte[] key, Path destination, Checkpoint checkpoint) throws InterruptedException {
+        ACCESS.lock();
+        try { return restoreLocked(key, destination, checkpoint); }
+        finally { ACCESS.unlock(); }
+    }
+
+    private boolean restoreLocked(byte[] key, Path destination, Checkpoint checkpoint) throws InterruptedException {
         if (key == null) return false;
         Path staging = null;
         try {
@@ -119,6 +126,12 @@ final class GuestGenerationCache {
     }
 
     boolean store(byte[] key, Path source, Checkpoint checkpoint) throws InterruptedException {
+        ACCESS.lock();
+        try { return storeLocked(key, source, checkpoint); }
+        finally { ACCESS.unlock(); }
+    }
+
+    private boolean storeLocked(byte[] key, Path source, Checkpoint checkpoint) throws InterruptedException {
         if (key == null) return false;
         try {
             Files.createDirectories(root);
