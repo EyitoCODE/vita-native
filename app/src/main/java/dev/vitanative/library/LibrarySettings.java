@@ -276,6 +276,8 @@ final class LibrarySettings {
 
         LinearLayout queue = group(parent);
         TextView summary = row(queue, "ⓘ", "Build queue", AndroidBuildService.queueSummary(), "", null);
+        row(queue, "?", "Review interrupted builds", "Check interrupted builds and choose inputs again.",
+                ">", () -> AndroidBuildService.showInterrupted(activity));
         Runnable update = new Runnable() {
             @Override public void run() {
                 if (!summary.isAttachedToWindow()) return;

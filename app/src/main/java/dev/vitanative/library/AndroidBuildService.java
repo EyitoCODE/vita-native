@@ -200,7 +200,7 @@ public final class AndroidBuildService extends Service {
                                 queue.put(id,job);
                                 queue.putAll(rest);
                             } else if (action == 1) queue.put(id,job);
-                            else cancelledQueue(job);
+                            else { cancelledQueue(job); forget(activity, id); }
                             scheduleChanged();
                         }
                         showQueue(activity);
@@ -209,14 +209,75 @@ public final class AndroidBuildService extends Service {
         dialog.show();
     }
 
+    private static BuildQueueRecovery recovery(android.content.Context context) {
+        return new BuildQueueRecovery(context.getFilesDir().toPath());
+    }
+
+    private void remember(Job job, BuildQueueRecovery.Stage stage) {
+        var kind = job.patch() != null ? BuildQueueRecovery.Kind.PATCH
+                : job.updatePackage() != null ? BuildQueueRecovery.Kind.UPDATE : BuildQueueRecovery.Kind.GAME;
+        try { recovery(this).put(new BuildQueueRecovery.Entry(job.target().titleId, kind, stage)); }
+        catch (IOException | RuntimeException unavailable) {
+            android.util.Log.w("VitaNativeBuild", "Build queue recovery hint unavailable");
+        }
+    }
+
+    private static void forget(android.content.Context context, String title) {
+        try { recovery(context).remove(title); }
+        catch (IOException | RuntimeException unavailable) {
+            android.util.Log.w("VitaNativeBuild", "Build queue recovery hint could not be cleared");
+        }
+    }
+
+    static void showInterrupted(android.app.Activity activity) {
+        java.util.List<BuildQueueRecovery.Entry> entries;
+        try {
+            entries = recovery(activity).entries().stream()
+                    .filter(entry -> !building(entry.title()) && !queued(entry.title())).toList();
+        } catch (IOException | RuntimeException unavailable) {
+            new android.app.AlertDialog.Builder(activity).setTitle("Interrupted builds")
+                    .setMessage("Build recovery history is unavailable.")
+                    .setPositiveButton("Close", null).show();
+            return;
+        }
+        var dialog = new android.app.AlertDialog.Builder(activity).setTitle("Interrupted builds")
+                .setNegativeButton("Close", null);
+        if (entries.isEmpty()) dialog.setMessage("No interrupted builds to review. Nothing is resumed automatically.");
+        else dialog.setItems(entries.stream().map(e -> e.title() + " - " + switch (e.kind()) {
+            case GAME -> "Game build";
+            case UPDATE -> "Game update";
+            case PATCH -> "Patch build";
+        } + (e.stage() == BuildQueueRecovery.Stage.WAITING ? " (was waiting)" : " (was building)"))
+                .toArray(String[]::new), (d, index) -> {
+            var e = entries.get(index);
+            String instructions = switch (e.kind()) {
+                case GAME -> "Open the normal build checklist and select or verify the source before building again.";
+                case UPDATE -> "Open this game's update tools and choose the update again. No update was retained for replay.";
+                case PATCH -> "Open this game's patch tools and review the current patch selections before building again.";
+            };
+            var review = new android.app.AlertDialog.Builder(activity).setTitle(e.title()).setMessage(instructions)
+                    .setNegativeButton("Back", (choice, which) -> showInterrupted(activity))
+                    .setNeutralButton("Dismiss reminder", (choice, which) -> {
+                        if (!building(e.title()) && !queued(e.title())) forget(activity, e.title());
+                        showInterrupted(activity);
+                    });
+            if (e.kind() == BuildQueueRecovery.Kind.GAME) review.setPositiveButton("Open build checklist",
+                    (choice, which) -> activity.startActivity(new Intent(activity, AndroidBuildActivity.class)
+                            .putExtra("title_id", e.title())));
+            review.show();
+        });
+        dialog.show();
+    }
+
     static void requestCancel(String id) {
         if (building(id)) {
+            if (instance != null) forget(instance, id);
             stopActive(true);
         } else {
             Job job = queue.remove(id);
             if (job != null) {
                 cancelledQueue(job);
-                if (instance != null) instance.startNext();
+                if (instance != null) { forget(instance, id); instance.startNext(); }
             }
         }
     }
@@ -266,6 +327,7 @@ public final class AndroidBuildService extends Service {
                 } else {
                     queue.put(target.titleId, new Job(target, null, null, null,
                             SystemClock.elapsedRealtime(), patch));
+                    remember(queue.get(target.titleId), BuildQueueRecovery.Stage.WAITING);
                     setPatchStatus(patch, "Patch build queued.");
                 }
             }
@@ -278,6 +340,7 @@ public final class AndroidBuildService extends Service {
                 queue.put(target.titleId, new Job(target, intent.getParcelableExtra("game"),
                         intent.getParcelableExtra("license"), intent.getParcelableExtra("updatePackage"),
                         SystemClock.elapsedRealtime(), null));
+                remember(queue.get(target.titleId), BuildQueueRecovery.Stage.WAITING);
                 results.put(target.titleId, "Queued.");
             } else {
                 diagnostics.remove(target.titleId);
@@ -310,6 +373,7 @@ public final class AndroidBuildService extends Service {
             return;
         }
         next.remove();
+        remember(job, BuildQueueRecovery.Stage.ACTIVE);
         synchronized (pauseLock) {
             pauseRequested = false;
             pausedAtCheckpoint = false;
@@ -393,12 +457,13 @@ public final class AndroidBuildService extends Service {
                         if (completed.failed()) diagnostics.put(target.titleId, completed);
                         else diagnostics.remove(target.titleId);
                     }
+                    if (completed.outcome() != BuildAttempt.Outcome.INTERRUPTED) forget(this, target.titleId);
                     activePatch = null;
                     activeTitle = "";
                     activeLibraryGame = null;
                     running = false;
                     BuildResultNotifications.post(this, target.titleId, job.patch() != null, completed, reused);
-                    startNext();
+                    scheduleChanged();
                 });
             }
         }, "vita-android-build").start();
@@ -428,7 +493,10 @@ public final class AndroidBuildService extends Service {
     @Override public void onDestroy() {
         main.removeCallbacks(advance);
         if (running) stopActive(false);
-        if (instance == this) instance = null;
+        if (instance == this) {
+            queue.clear(); // Only redacted hints survive destruction, never the original inputs.
+            instance = null;
+        }
         super.onDestroy();
     }
 
