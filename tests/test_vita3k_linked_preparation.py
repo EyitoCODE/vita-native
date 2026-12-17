@@ -62,6 +62,23 @@ class PrivateGamePreparationTest(unittest.TestCase):
             self.assertEqual((source / "eboot.bin").read_bytes(), header)
             self.assertEqual(source_license.read_bytes(), b"synthetic license; no secrets")
 
+    def test_nested_executable_gets_a_sidecar_at_the_original_relative_path(self):
+        with TemporaryDirectory() as folder:
+            source, _, stage, license, header = self.fixture(folder)
+            relative = Path("games/PlayStationExtension.suprx")
+            for base in (source, stage):
+                (base / relative.parent).mkdir()
+                (base / relative).write_bytes(header)
+                (base / relative.parent / "texture.bin").write_bytes(b"not a module")
+            mods = self.fake_modules()
+            with patch.dict(sys.modules, mods):
+                prepare_game.prepare(stage, TITLE, license)
+            self.assertEqual(mods["vitadecrypt.sce_self"].decrypt_self.call_count, 2)
+            sidecar = relative.with_name(relative.name + ".elf")
+            self.assertEqual((stage / sidecar).read_bytes(), mods["vitadecrypt.sce_self"].decrypt_self.return_value)
+            self.assertFalse((source / sidecar).exists())
+            self.assertFalse((stage / relative.parent / "texture.bin.elf").exists())
+
     def test_changed_source_title_rejected_before_opening_license(self):
         with TemporaryDirectory() as folder:
             _, _, stage, license, _ = self.fixture(folder)

@@ -1,6 +1,7 @@
 """Prepare game inputs on the device using the title's own local license."""
 
 import argparse
+import os
 from pathlib import Path
 import struct
 import shutil
@@ -137,6 +138,30 @@ def overlay_update(app0, title, archive, base, key):
         print('Applied game update ' + patch['APP_VER'])
 
 
+def game_executables(app0):
+    """Collect supported module extensions without leaving the private copied tree."""
+    main = app0 / 'eboot.bin'
+    paths = [main]
+    scanned = 0
+
+    def fail(error):
+        raise error
+
+    for folder, dirs, files in os.walk(app0, followlinks=False, onerror=fail):
+        directory = Path(folder)
+        scanned += len(dirs) + len(files)
+        if scanned > 200000:
+            raise ValueError('The game contains too many files to verify its executable modules.')
+        dirs[:] = sorted(name for name in dirs if not (directory / name).is_symlink())
+        for name in sorted(files):
+            path = directory / name
+            if path != main and path.suffix.lower() in ('.suprx', '.self') and not path.is_symlink():
+                if len(paths) >= 512:
+                    raise ValueError('The game contains too many executable modules.')
+                paths.append(path)
+    return paths
+
+
 def prepare(app0, title, license_file, addon=False, update=None):
     from vitadecrypt.rif import licence_bytes, parse_rif
     from vitadecrypt.sce_self import SelfFormatError, decrypt_self
@@ -180,9 +205,10 @@ def prepare(app0, title, license_file, addon=False, update=None):
     if addon:
         return
     main = app0 / 'eboot.bin'
-    paths = [main, *sorted((app0 / 'sce_module').glob('*.suprx')), *sorted(app0.glob('*.self'))]
-    for path in paths:
+    for path in game_executables(app0):
         sidecar = path.with_name(path.name + '.elf')
+        if path.is_symlink() or sidecar.is_symlink():
+            raise ValueError('The copied game contains an unsafe executable path.')
         if sidecar.is_file():
             continue
         with path.open('rb') as source:
