@@ -23,6 +23,21 @@ final class BuildFeedback {
                 ? "Step " + step + " of " + STAGES.length + " - " + stageName(step) : stageName(0);
     }
 
+    record ScreenStatus(String headline, String detail) {}
+
+    // Active worker updates share a fixed heading; waiting and terminal advice stays whole.
+    static ScreenStatus screenStatus(String text, boolean active) {
+        int lineEnd = active ? text.indexOf('\n') : -1;
+        if (lineEnd >= 0) {
+            String headline = text.substring(0, lineEnd);
+            for (int step = 1; step <= STAGES.length; step++) {
+                if (stageText(step).equals(headline))
+                    return new ScreenStatus(headline, text.substring(lineEnd + 1));
+            }
+        }
+        return new ScreenStatus(text, "");
+    }
+
     static Cause classify(String failure) {
         String s = failure == null ? "" : failure.toLowerCase(Locale.ROOT);
         if (s.contains("free space") || s.contains("free internal space") || s.contains("enospc")

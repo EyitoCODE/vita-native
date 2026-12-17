@@ -44,7 +44,24 @@ public final class BuildFeedbackTest {
         String patchStorage = BuildFeedback.patchFailure(0, BuildFeedback.Cause.STORAGE, 0,
                 "Free at least 2 GB of internal storage.");
         require(patchStorage.contains("2 GB") && patchStorage.contains("Free internal storage"), "Patch storage advice");
-        System.out.println("Build feedback privacy and messaging tests passed.");
+        String compile = BuildFeedback.stageText(6);
+        var first = BuildFeedback.screenStatus(compile + "\nCompiler workers: 1 / 8", true);
+        var next = BuildFeedback.screenStatus(compile + "\nCompiler workers: 8 / 8", true);
+        require(first.headline().equals(compile) && next.headline().equals(first.headline())
+                && !next.detail().equals(first.detail()), "Worker updates must not change the live headline");
+        require(BuildFeedback.screenStatus(BuildFeedback.stageText(7) + "\nLinking", true).headline()
+                .equals(BuildFeedback.stageText(7)), "Linking changes the live headline");
+        require(BuildFeedback.screenStatus("Build paused.", true).detail().isEmpty()
+                && BuildFeedback.screenStatus("Build paused.", true).headline().equals("Build paused."),
+                "Pause stays in the live headline");
+        String failed = "Failed at: " + compile + "\n\nReconnect the drive and retry.";
+        require(BuildFeedback.screenStatus(failed, false).headline().equals(failed)
+                && BuildFeedback.screenStatus(failed, false).detail().isEmpty(), "Full terminal advice stays live");
+        String unknownState = "Waiting\nReconnect the drive.";
+        require(BuildFeedback.screenStatus(unknownState, true).headline().equals(unknownState)
+                && BuildFeedback.screenStatus(compile + "\nOld detail", false).detail().isEmpty(),
+                "Only known active step headings are split");
+        System.out.println("Build feedback privacy, messaging and accessible status tests passed.");
     }
 
     private static void require(boolean condition, String message) {

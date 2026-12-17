@@ -1,0 +1,5 @@
+# Build-screen accessibility follow-up
+
+The build screen placed both the current step and frequently changing copy/compiler details in a single polite live region. It now keeps the fixed active step heading live and puts the changing detail in normal readable text. Elapsed time is explicitly not a live region. Pause/resume actions already have text labels, and waiting, cancelled, completed, and failed status text remains available. No changes to compiler behavior, scheduling, stock or patched build outputs, or Android notifications.
+
+This follows [Android's live-region guidance](https://developer.android.com/reference/android/view/View#setAccessibilityLiveRegion(int)). Host tests verify that worker changes with the same heading do not change the live text, that new steps do change it, and that multiline failure advice is preserved. Android TalkBack, Switch Access, large-font layout, and controller navigation are not verified by the host tests. This is not an app-wide accessibility audit.

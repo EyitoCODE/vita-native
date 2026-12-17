@@ -114,7 +114,7 @@ public final class AndroidBuildActivity extends Activity {
     private Button reportButton;
     private Button timingReportButton;
     private TextView buildFolderSpace;
-    private TextView status;
+    private TextView status, buildStepDetail;
     private TextView buildTelemetry;
     private ScrollView buildScroll;
     private LinearLayout gameCard;
@@ -247,7 +247,11 @@ public final class AndroidBuildActivity extends Activity {
         status = text(buildCard, "", 14, MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(0, dp(4), 0, dp(8));
+        buildStepDetail = text(buildCard, "", 14, MUTED, false);
+        buildStepDetail.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+        buildStepDetail.setVisibility(View.GONE);
         buildTelemetry = text(buildCard, "", 13, MUTED, false);
+        buildTelemetry.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(PROGRESS_MAX);
@@ -1004,7 +1008,11 @@ public final class AndroidBuildActivity extends Activity {
             shareableError = BuildFeedback.clipboardSummary(step, cause, exit);
         }
         copyErrorButton.setVisibility(failed ? View.VISIBLE : View.GONE);
-        if (!stateText.contentEquals(status.getText())) status.setText(stateText);
+        // Only the fixed step headline is live. Worker and byte counts remain readable on demand.
+        var screenStatus = BuildFeedback.screenStatus(stateText, activeBuild);
+        if (!screenStatus.headline().contentEquals(status.getText())) status.setText(screenStatus.headline());
+        if (!screenStatus.detail().contentEquals(buildStepDetail.getText())) buildStepDetail.setText(screenStatus.detail());
+        buildStepDetail.setVisibility(screenStatus.detail().isEmpty() ? View.GONE : View.VISIBLE);
         status.setTextColor(failed || stateText.equals("Build cancelled.") ? WARN : MUTED);
         renderBuildTelemetry(activeBuild);
 

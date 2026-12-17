@@ -51,6 +51,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Diagnostics and updates
 
+- The build screen announces step changes without putting changing worker counts or copied bytes in the live status. Detailed progress is still readable.
 - Compatibility reports can opt in to current stock game and runtime details, saved graphics settings, and short fingerprints instead of raw logs or paths.
 
 - Added a preview and copy action for build-stage timings and cache counts, without including raw logs, file paths, or game and device identifiers.
