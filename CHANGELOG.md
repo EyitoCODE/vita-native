@@ -12,6 +12,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 - Added a compact launcher menu for Library, Builds and Storage, with clearer toolbar icons and visible focus. My Games keeps eligible queued or prepared titles visible and offers a shortcut to relink unavailable folders.
 
+- Reduced repeat work for embedded library covers with single-source reads and bounded reuse of unchanged thumbnails. Custom covers and the existing fallbacks are unchanged.
+
 ### Game patches
 
 - Added a [regional patch catalog](patches/SUPPORT.md) with exact game-build targets, contributors, and evidence levels. The offline desktop wizard and CLI can author, verify, export, and independently select patches from multiple packs.

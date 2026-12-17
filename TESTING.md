@@ -27,6 +27,19 @@ Use synthetic patch packs and disposable game/save data in a separately authoriz
 
 First use the host fixtures. In a future authorized Android QA pass, check failure and recovery of foreground updates without sending unnecessary requests. Verify the compatibility preview can be canceled and opens the expected share or GitHub draft without posting. In the HUD CSV, check that undersampled low-FPS cells are blank and that the existing columns are unchanged. Long-stall classification and display presentation remain separate.
 
+## Library cover-art rescan model
+
+Run the PC model with JDK 17. It creates and removes synthetic fixtures inside the benchmark build directory, not the game library:
+
+```powershell
+New-Item -ItemType Directory -Force build/cover-bench-classes | Out-Null
+$j = 'app/src/main/java/dev/vitanative/library'
+javac -d build/cover-bench-classes "$j/StreamReads.java" "$j/CatalogIconCache.java" tools/benchmarks/LibraryArtworkBench.java
+java -cp build/cover-bench-classes dev.vitanative.library.LibraryArtworkBench build/cover-art-benchmark
+```
+
+The [cover-art review follow-up](docs/reviews/2026-12-17-library-artwork-followup.md) distinguishes this model from an Android document provider or a UI performance test.
+
 ## Evidence to collect
 
 Record the candidate revision and APK hash, runtime and builder versions, device, OS, driver revision, game region and update, settings, scene, observations and unresolved failures. Keep sensitive logs local. Mark unavailable devices unverified.

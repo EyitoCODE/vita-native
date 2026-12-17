@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [PC library-artwork follow-up](../2026-12-17-library-artwork-followup.md) for the embedded-thumbnail rescan benchmark and the Android validation still needed.
 - See the [PC diagnostics and update follow-up](../2026-12-17-diagnostics-followup.md) for offline retry, compatibility report fields, and unavailable HUD percentile values.
 - See the [December 17 recovery follow-up](../2026-12-17-recovery-followup.md) for patched-play cancellation, damaged patch-plan repair, per-object cache recovery, and interrupted-build review. It separates source fixes and host evidence from pending Android checks.
 - The interrupted patched-game copy, save-only Vita3K setup, and unsafe save-tree replacement findings already have fixes on `develop/v0.15.0`. The release runner now covers more host suites and supports an isolated QA package. The current v0.15 updater also filters out prereleases; the older review describes a different baseline.
