@@ -1,0 +1,33 @@
+name: Validate library visibility
+
+on:
+  pull_request:
+    paths:
+      - 'app/src/main/java/dev/vitanative/library/LibraryVisibility.java'
+      - 'tests/LibraryVisibilityTest.java'
+      - '.github/workflows/library-visibility.yml'
+  push:
+    branches: ['feature/hide-unowned-titles-v015']
+
+permissions:
+  contents: read
+
+jobs:
+  visibility-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile visibility tests
+        run: |
+          mkdir -p build/visibility-tests
+          javac -d build/visibility-tests \
+            app/src/main/java/dev/vitanative/library/LibraryVisibility.java \
+            tests/LibraryVisibilityTest.java
+      - name: Run visibility tests
+        run: java -cp build/visibility-tests dev.vitanative.library.LibraryVisibilityTest
