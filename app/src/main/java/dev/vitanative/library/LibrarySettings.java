@@ -359,9 +359,7 @@ final class LibrarySettings {
     }
 
     private String formatBuildTime(int minutes) {
-        var format = DateFormat.getTimeFormat(activity);
-        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
-        return format.format(new java.util.Date(minutes * 60_000L));
+        return AndroidBuildService.formatBuildTime(activity, minutes);
     }
 
     private void timeRow(LinearLayout panel, String label, String key, int value) {

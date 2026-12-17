@@ -179,15 +179,21 @@ public final class AndroidBuildService extends Service {
         }
         if (waiting == 0) return "No builds queued";
         AndroidBuildService service = instance;
-        String reason = service == null ? null : service.waitReason();
-        return reason == null ? queued : queued + reason.substring("Queued".length());
+        String reason = service == null ? null : service.startRestriction();
+        return reason == null ? queued : queued + " · " + reason;
     }
 
     // Queue mutations and service callbacks share Android's main thread.
     static void showQueue(android.app.Activity activity) {
         var ids = new java.util.ArrayList<>(queue.keySet());
         var labels = new java.util.ArrayList<String>();
-        for (String id : ids) labels.add(id + " · " + queue.get(id).target().gameName);
+        AndroidBuildService service = instance;
+        String restriction = running || service == null || ids.isEmpty() ? null : service.startRestriction();
+        for (String id : ids) {
+            String label = id + " · " + queue.get(id).target().gameName;
+            if (labels.isEmpty() && restriction != null) label += "\n" + restriction;
+            labels.add(label);
+        }
         var dialog = new android.app.AlertDialog.Builder(activity)
                 .setTitle(running ? "Building " + activeTitle + (progress < 0 ? "" : " · " + progress/10 + "%") : "Build queue")
                 .setPositiveButton("Close",null);
@@ -367,8 +373,9 @@ public final class AndroidBuildService extends Service {
         }
         Job job = next.next();
         HostedBuild target = job.target();
-        String wait = waitReason();
-        if (wait != null) {
+        String restriction = startRestriction();
+        if (restriction != null) {
+            String wait = getString(R.string.build_queued) + " · " + restriction;
             if (job.patch() != null) setPatchStatus(job.patch(), wait);
             else results.put(target.titleId, wait);
             notificationTitle = "Waiting to build " + target.gameName;
@@ -484,24 +491,32 @@ public final class AndroidBuildService extends Service {
     }
 
     // The schedule gates the start of a job and supports windows that cross midnight.
-    private String waitReason() {
+    private String startRestriction() {
         var preferences = getSharedPreferences("build_preferences", MODE_PRIVATE);
-        if (preferences.getBoolean("charging", false)) {
+        boolean requirePower = preferences.getBoolean("charging", false);
+        boolean plugged = false;
+        if (requirePower) {
             Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (battery == null || battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) == 0) {
-                return "Queued · Waiting for charger power";
-            }
+            plugged = battery != null && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
         }
-        if (preferences.getBoolean("overnight", false)) {
-            var now = java.time.LocalTime.now();
-            int minute = now.getHour() * 60 + now.getMinute();
-            int start = preferences.getInt("start", 23 * 60);
-            int end = preferences.getInt("end", 7 * 60);
-            boolean within = start == end || (start < end
-                    ? start <= minute && minute < end : minute >= start || minute < end);
-            if (!within) return "Queued · Waiting for the overnight window";
-        }
-        return null;
+        var now = java.time.LocalTime.now();
+        int start = preferences.getInt("start", 23 * 60);
+        int end = preferences.getInt("end", 7 * 60);
+        var wait = BuildStartWindow.check(requirePower, plugged, preferences.getBoolean("overnight", false),
+                now.getHour() * 60 + now.getMinute(), start, end);
+        return switch (wait) {
+            case NONE -> null;
+            case POWER -> getString(R.string.build_wait_power);
+            case WINDOW -> getString(R.string.build_wait_window, formatBuildTime(this, start), formatBuildTime(this, end));
+            case POWER_AND_WINDOW -> getString(R.string.build_wait_power_and_window,
+                    formatBuildTime(this, start), formatBuildTime(this, end));
+        };
+    }
+
+    static String formatBuildTime(android.content.Context context, int minute) {
+        var format = android.text.format.DateFormat.getTimeFormat(context);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format.format(new java.util.Date(minute * 60_000L));
     }
 
     @Override public void onDestroy() {

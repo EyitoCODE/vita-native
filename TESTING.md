@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Build queue wait reasons
+
+On Android, queue a disposable build with charger-only and a start window enabled while unplugged and outside the window. Check that the first queued row, queue summary, and build status explain both conditions. Plug in outside the window and verify only the window remains. Test a window crossing midnight and equal start/end times. A running job should not stop when unplugged or when its window closes. See the [queue schedule follow-up](docs/reviews/2026-12-17-queue-start-window-followup.md).
+
 ## Larger library text
 
 Use a small handset or handheld at 130%, 150%, and 200% Android system font size in both orientations. Verify filters, Add / Build, game title, status, and selected game actions wrap without clipping and both actions remain reachable by scrolling. With a controller check filter switching, top and bottom card boundaries, returning from Play through Game settings to the selected card, and selection after rotating. Recheck the normal-size landscape rail. See the [library text follow-up](docs/reviews/2026-12-17-library-large-text-followup.md).

@@ -6,6 +6,19 @@ public final class BuildQueueRecoveryTest {
     private static void require(boolean result) { if (!result) throw new AssertionError(); }
 
     public static void main(String[] args) throws Exception {
+        int start = 23 * 60, end = 7 * 60;
+        require(BuildStartWindow.check(true, false, true, start - 1, start, end) == BuildStartWindow.Wait.POWER_AND_WINDOW);
+        require(BuildStartWindow.check(true, true, true, start - 1, start, end) == BuildStartWindow.Wait.WINDOW);
+        require(BuildStartWindow.check(true, false, true, start, start, end) == BuildStartWindow.Wait.POWER);
+        require(BuildStartWindow.check(true, true, true, start, start, end) == BuildStartWindow.Wait.NONE);
+        require(BuildStartWindow.check(false, false, true, 0, start, end) == BuildStartWindow.Wait.NONE);
+        require(BuildStartWindow.check(false, false, true, end - 1, start, end) == BuildStartWindow.Wait.NONE);
+        require(BuildStartWindow.check(false, true, true, end, start, end) == BuildStartWindow.Wait.WINDOW);
+        require(BuildStartWindow.check(false, false, true, 8 * 60, 8 * 60, 16 * 60) == BuildStartWindow.Wait.NONE);
+        require(BuildStartWindow.check(false, false, true, 16 * 60, 8 * 60, 16 * 60) == BuildStartWindow.Wait.WINDOW);
+        require(BuildStartWindow.check(true, false, true, 0, start, start) == BuildStartWindow.Wait.POWER);
+        require(BuildStartWindow.check(false, false, false, 14 * 60, start, end) == BuildStartWindow.Wait.NONE);
+
         var dir = Files.createTempDirectory("queue-review-test");
         var file = dir.resolve("build-queue-review-v1");
         var store = new BuildQueueRecovery(dir);

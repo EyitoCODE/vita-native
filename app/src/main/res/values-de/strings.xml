@@ -105,6 +105,9 @@
     <string name="build_license_selected">Spiellizenz ausgewählt</string>
     <string name="build_return">Zurück zur Bibliothek</string>
     <string name="build_queued">In der Warteschlange</string>
+    <string name="build_wait_power">Wartet auf Netzstrom</string>
+    <string name="build_wait_window">Wartet auf das Erstellungszeitfenster (%1$s bis %2$s)</string>
+    <string name="build_wait_power_and_window">Wartet auf Netzstrom und das Erstellungszeitfenster (%1$s bis %2$s)</string>
     <string name="build_running">Wird erstellt…</string>
     <string name="build_queue">Build einreihen</string>
     <string name="build_cancelling">Wird abgebrochen…</string>

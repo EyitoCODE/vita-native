@@ -113,6 +113,9 @@
     <string name="build_license_selected">Game license selected</string>
     <string name="build_return">Back to library</string>
     <string name="build_queued">Queued</string>
+    <string name="build_wait_power">Waiting for charger power</string>
+    <string name="build_wait_window">Waiting for the build window (%1$s to %2$s)</string>
+    <string name="build_wait_power_and_window">Waiting for charger power and the build window (%1$s to %2$s)</string>
     <string name="build_running">Building…</string>
     <string name="build_queue">Queue build</string>
     <string name="build_cancelling">Cancelling…</string>
