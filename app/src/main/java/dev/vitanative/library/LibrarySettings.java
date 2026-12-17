@@ -414,12 +414,11 @@ final class LibrarySettings {
 
     void showCleanup(String selectedTitle) {
         run("Checking removable temporary files and caches.",
-                () -> new FreeSpaceCleanup(activity).catalog(), catalog -> {
+                () -> new FreeSpaceCleanup(activity).catalog(selectedTitle), catalog -> {
             report("");
             Map<String, String> names = new java.util.HashMap<>();
             for (Game game : games.get()) names.putIfAbsent(game.titleId(), game.name());
-            var items = catalog.items().stream()
-                    .filter(item -> selectedTitle == null || selectedTitle.equals(item.title())).collect(Collectors.toList());
+            var items = catalog.items();
             String title = selectedTitle == null ? "Temporary files and caches"
                     : names.getOrDefault(selectedTitle, selectedTitle) + " temporary files and caches";
             String safe = "Games, DLC, saves and backups, trophies, firmware, and playable builds are not removed.";

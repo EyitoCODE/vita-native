@@ -57,8 +57,22 @@ public final class FreeSpaceFilesTest {
             var preview = model.catalog();
             assert preview.items().size() == 6 : preview.items();
             assert preview.protectedScratch() == 3 : preview.protectedScratch();
-            var single = preview.items().stream().filter(i -> i.kind() == FreeSpaceFiles.Kind.GRAPHICS
-                    && TITLE.equals(i.title())).findFirst().orElseThrow();
+            var muramasa = model.catalog(TITLE);
+            assert muramasa.items().size() == 3 && muramasa.protectedScratch() == 3 : muramasa;
+            assert muramasa.items().stream().allMatch(item -> TITLE.equals(item.title()));
+            assert muramasa.items().stream().anyMatch(item -> item.kind() == FreeSpaceFiles.Kind.GENERATION);
+            var other = model.catalog(OTHER);
+            assert other.items().size() == 2 && other.protectedScratch() == 0 : other;
+            assert other.items().stream().allMatch(item -> OTHER.equals(item.title()));
+            assert other.items().stream().anyMatch(item -> item.kind() == FreeSpaceFiles.Kind.PATCH_TEMP);
+            assert model.catalog("PCSE99996").items().isEmpty();
+            assert model.catalog("PCSE99996").protectedScratch() == 0;
+            try {
+                model.catalog("../outside");
+                throw new AssertionError("An invalid title must not broaden the scope");
+            } catch (java.io.IOException expected) {}
+            var single = muramasa.items().stream().filter(i -> i.kind() == FreeSpaceFiles.Kind.GRAPHICS)
+                    .findFirst().orElseThrow();
             assert model.clear(single) > 0 && !Files.exists(gfx) && Files.exists(otherGfx);
             var pathsStillPresent = model.catalog();
             for (var item : pathsStillPresent.items()) model.clear(item);

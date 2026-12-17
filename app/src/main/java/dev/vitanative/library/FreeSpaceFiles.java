@@ -62,24 +62,29 @@ final class FreeSpaceFiles {
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
     }
 
-    Catalog catalog() throws IOException {
+    Catalog catalog() throws IOException { return catalog(null); }
+
+    Catalog catalog(String selectedTitle) throws IOException {
+        if (selectedTitle != null) checked(selectedTitle, TITLE);
         var items = new ArrayList<Item>();
         var status = new int[2];
         var stock = dir(files, "games");
-        for (Path title : directories(stock, TITLE)) {
+        for (Path title : titleDirectories(stock, selectedTitle)) {
             collectWork(items, status, title, Kind.STOCK_TEMP, name(title), "", STOCK);
         }
         var patch = dir(files, "patch-artifacts");
         for (Path profile : directories(patch, PROFILE)) {
-            for (Path title : directories(profile, TITLE)) {
+            for (Path title : titleDirectories(profile, selectedTitle)) {
                 collectWork(items, status, title, Kind.PATCH_TEMP, name(title), name(profile), PATCH);
             }
         }
-        for (Path title : directories(dir(cache, "vita-shaders"), TITLE)) {
+        for (Path title : titleDirectories(dir(cache, "vita-shaders"), selectedTitle)) {
             add(items, status, Kind.GRAPHICS, name(title), "", "", title, null);
         }
-        add(items, status, Kind.GENERATION, GENERATION_TITLE, "", "", dir(cache, "guest-generation"), GENERATION);
-        add(items, status, Kind.COMPILER, "", "", "", dir(cache, "guest-objects"), OBJECT);
+        if (selectedTitle == null || GENERATION_TITLE.equals(selectedTitle))
+            add(items, status, Kind.GENERATION, GENERATION_TITLE, "", "", dir(cache, "guest-generation"), GENERATION);
+        if (selectedTitle == null)
+            add(items, status, Kind.COMPILER, "", "", "", dir(cache, "guest-objects"), OBJECT);
         items.sort(Comparator.comparing(Item::title).thenComparing(Item::kind)
                 .thenComparing(Item::profile).thenComparing(Item::name));
         return new Catalog(List.copyOf(items), status[0], status[1]);
@@ -203,6 +208,13 @@ final class FreeSpaceFiles {
                     });
         }
         return new Tree(order, bytes[0]);
+    }
+
+    private static List<Path> titleDirectories(Path root, String selectedTitle) throws IOException {
+        if (selectedTitle == null) return directories(root, TITLE);
+        if (root == null) return List.of();
+        Path title = dir(root, selectedTitle);
+        return title == null ? List.of() : List.of(title);
     }
 
     private static List<Path> directories(Path root, Pattern pattern) throws IOException {

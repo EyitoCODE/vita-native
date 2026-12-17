@@ -27,6 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [Free Space scope follow-up](../2026-12-17-free-space-scope-followup.md) for a title-only preview and shared-cache boundaries.
+
 - See the [queue start-window follow-up](../2026-12-17-queue-start-window-followup.md) for charger and time-window wait reasons.
 
 - See the [library text follow-up](../2026-12-17-library-large-text-followup.md) for a scrollable layout at larger system font sizes.

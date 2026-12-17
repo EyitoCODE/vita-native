@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Per-game Free Space preview
+
+With two disposable titles, create eligible graphics cache for both and keep a current-boot scratch workspace for only one. Check that opening the other game's cleanup does not report the first title's held workspace or show the shared compiler cache. Confirm app-wide Free Space still lists eligible items across games. Exercise per-game delete-all only after checking the title and size; compare hashes for both games' saves, DLC, playable outputs, and the unrelated cache. See the [Free Space scope follow-up](docs/reviews/2026-12-17-free-space-scope-followup.md).
+
 ## Build queue wait reasons
 
 On Android, queue a disposable build with charger-only and a start window enabled while unplugged and outside the window. Check that the first queued row, queue summary, and build status explain both conditions. Plug in outside the window and verify only the window remains. Test a window crossing midnight and equal start/end times. A running job should not stop when unplugged or when its window closes. See the [queue schedule follow-up](docs/reviews/2026-12-17-queue-start-window-followup.md).

@@ -49,7 +49,7 @@ final class FreeSpaceCleanup {
         return new FreeSpaceFiles(context.getFilesDir().toPath(), context.getCacheDir().toPath(), boot(context));
     }
 
-    FreeSpaceFiles.Catalog catalog() throws IOException { return files().catalog(); }
+    FreeSpaceFiles.Catalog catalog(String selectedTitle) throws IOException { return files().catalog(selectedTitle); }
 
     Result clear(List<FreeSpaceFiles.Item> approved) throws IOException {
         FreeSpaceFiles storage = files();
