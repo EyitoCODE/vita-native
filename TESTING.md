@@ -41,6 +41,10 @@ On a later authorized isolated Android build, use **Review build timings** after
 
 In an isolated Android profile, set an output or input setting at profile level. Check a title with no entry and one with an explicit value equal to the profile choice. Change the profile setting and verify that only the inheriting title follows it. In the overridden title, choose **Use profile default**, verify the source label updates, then change the profile again. Also check a fixed-frame-rate title, an unavailable frame-generation engine, and a legacy dimensions pair with one field set for the game. Repeat with controller focus and large text. See the [settings-source review](docs/reviews/2026-12-17-settings-source-followup.md).
 
+## Scoped settings reset and undo
+
+In an isolated Android profile, set both a profile default and a per-game override. Preview and cancel a profile section reset; neither value should change. Then confirm a profile reset and check the game override and shared charging schedule are unchanged. Use the immediate Undo action to restore the cleared profile value. In separate cases reset one title and explicitly reset all game overrides; verify the profile defaults, other profiles, and saves remain untouched. Confirm that a changed setting causes a stale preview or undo to stop rather than overwrite it. The Android dialog and controller flows remain unverified until device QA.
+
 ## German build and patch UI
 
 Source checks verify that German and default resource keys, format arguments, and singular/plural forms match. On the next authorized Android QA build, set the app language to German. Check pause, resume, CPU temperature (including decimal formatting and the unavailable state), the patched-launch verifier, and patch-plan repair with one and multiple damaged files. In a small window with large text, verify wrapped buttons, controller focus, and that Cancel leaves the selection intact. See the [localization review follow-up](docs/reviews/2026-12-17-localization-followup.md).

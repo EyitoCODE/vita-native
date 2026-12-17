@@ -251,4 +251,21 @@
     <string name="setting_source_mixed_profile">Gemischt: Profil und App-Standard</string>
     <string name="setting_use_profile">Profilstandard verwenden</string>
     <string name="setting_use_app">Auf App-Standard zurücksetzen</string>
+
+    <string name="reset_profile_defaults">Profilstandards zurücksetzen</string>
+    <string name="reset_game_overrides">Alle Einstellungen für dieses Spiel zurücksetzen</string>
+    <string name="reset_all_game_overrides">Spielspezifische Einstellungen für alle Spiele zurücksetzen</string>
+    <string name="reset_settings_preview">Zurücksetzen der Einstellungen prüfen</string>
+    <string name="reset_settings_empty">In dieser Auswahl sind keine gespeicherten Einstellungen vorhanden.</string>
+    <string name="reset_effect_profile">Spielspezifische Einstellungen bleiben unverändert. Spiele, die diese Einstellungen übernehmen, verwenden die App-Standards.</string>
+    <string name="reset_effect_game">Nur dieses Spiel übernimmt wieder die Profilstandards.</string>
+    <string name="reset_effect_all_games">Alle Spiele in diesem Profil übernehmen wieder die Profilstandards. Die Profilstandards selbst bleiben unverändert.</string>
+    <string name="reset_settings_summary">%1$s\n\nGespeicherte Werte zum Zurücksetzen: %2$d\n%3$s\nSpielstände, andere Profile und gemeinsame Build-Einstellungen bleiben unverändert.\n\n%4$s</string>
+    <string name="reset_more_names">Weitere Einstellungen: %1$d</string>
+    <string name="reset_settings_apply">Zurücksetzen</string>
+    <string name="reset_settings_stale">Die Einstellungen wurden geändert. Öffne die Vorschau erneut.</string>
+    <string name="reset_settings_done">Einstellungen zurückgesetzt</string>
+    <string name="reset_settings_undo_hint">Du kannst das Zurücksetzen rückgängig machen, bevor du diese Meldung schließt.</string>
+    <string name="reset_settings_undo">Zurücksetzen rückgängig machen</string>
+    <string name="reset_settings_undo_stale">Die Einstellungen wurden nach dem Zurücksetzen geändert und nicht überschrieben.</string>
 </resources>

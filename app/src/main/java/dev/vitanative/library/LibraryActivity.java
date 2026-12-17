@@ -2931,49 +2931,79 @@ public final class LibraryActivity extends Activity {
         String scope = game == null ? profiles.active().name() + " profile" : game.name();
         heading(page, "Reset settings", 23, TEXT);
         heading(page, "Choose which preferences to restore for " + scope + ".", 15, SUBTLE);
-        boolean configurable = !sectionPreferenceKeys().isEmpty() || game == null && section == Section.LIBRARY;
+        var target = game == null ? SettingsResetPlan.Scope.PROFILE : SettingsResetPlan.Scope.GAME;
+        var sectionNames = sectionPreferenceKeys();
         Button resetSection = action(page, "Reset " + section.label + " settings", false,
-                () -> confirmSettingsReset(game, false));
-        resetSection.setEnabled(configurable);
-        if (!configurable) heading(page, "This section has no saved preferences to reset.", 15, SUBTLE);
-        action(page, "Reset all settings", false, () -> confirmSettingsReset(game, true));
+                () -> confirmSettingsReset(game, target, false, sectionNames));
+        resetSection.setEnabled(!sectionNames.isEmpty());
+        if (sectionNames.isEmpty()) heading(page, "This section has no saved preferences to reset.", 15, SUBTLE);
+        action(page, getString(game == null ? R.string.reset_profile_defaults : R.string.reset_game_overrides),
+                false, () -> confirmSettingsReset(game, target, true, sectionNames));
+        if (game == null) {
+            action(page, getString(R.string.reset_all_game_overrides), false,
+                    () -> confirmSettingsReset(null, SettingsResetPlan.Scope.ALL_GAMES, true, sectionNames));
+        }
     }
 
-    private void confirmSettingsReset(Game game, boolean all) {
-        String scope = game == null ? profiles.active().name() + " profile" : game.name();
-        String description = game == null
-                ? "Restore " + (all ? "all preferences" : section.label + " preferences")
-                        + " and their per-game overrides for the " + scope + "?"
-                : "Restore " + (all ? "all overrides" : section.label + " overrides") + " for "
-                        + scope + " to the global settings?";
-        if (game == null && (all || section == Section.LIBRARY)) {
-            description += " This also resets the shared charging and overnight build preferences.";
+    private void confirmSettingsReset(Game game, SettingsResetPlan.Scope target, boolean all, List<String> names) {
+        String profile = profiles.active().id();
+        var prefs = preferences;
+        String scope = game == null ? profiles.active().name() : game.name();
+        String titleId = game == null ? null : game.titleId();
+        String selection = all ? scope : scope + " / " + sectionLabel(section);
+        var plan = SettingsResetPlan.capture(prefs.getAll(), target, titleId, all, names);
+        if (plan.values().isEmpty()) {
+            new AlertDialog.Builder(this).setTitle(R.string.reset_settings_preview)
+                    .setMessage(R.string.reset_settings_empty)
+                    .setPositiveButton(R.string.done, null).show();
+            return;
         }
-        new AlertDialog.Builder(this).setTitle(all ? "Reset all settings?" : "Reset " + section.label + " settings?")
-                .setMessage(description).setNegativeButton(getString(R.string.cancel), null)
-                .setPositiveButton("Reset", (dialog, which) -> {
-                    SharedPreferences.Editor changes = preferences.edit();
-                    String prefix = game == null ? "" : "game." + game.titleId() + ".";
-                    List<String> names = sectionPreferenceKeys();
-                    for (String saved : preferences.getAll().keySet()) {
-                        String name = saved;
-                        if (game != null) {
-                            if (!saved.startsWith(prefix)) continue;
-                            name = saved.substring(prefix.length());
-                        } else if (saved.startsWith("game.")) {
-                            int split = saved.indexOf('.', "game.".length());
-                            if (split < 0) continue;
-                            name = saved.substring(split + 1);
-                        }
-                        if (all || names.contains(name)) changes.remove(saved);
+        String effect = getString(switch (target) {
+            case PROFILE -> R.string.reset_effect_profile;
+            case GAME -> R.string.reset_effect_game;
+            case ALL_GAMES -> R.string.reset_effect_all_games;
+        });
+        var labels = plan.labels();
+        int visible = Math.min(8, labels.size());
+        String summary = String.join("\n", labels.subList(0, visible));
+        if (visible < labels.size()) summary += "\n" + getString(R.string.reset_more_names, labels.size() - visible);
+        new AlertDialog.Builder(this).setTitle(R.string.reset_settings_preview)
+                .setMessage(getString(R.string.reset_settings_summary, selection, plan.values().size(), effect, summary))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.reset_settings_apply, (dialog, which) -> {
+                    if (!profile.equals(profiles.active().id()) || preferences != prefs
+                            || !plan.equals(SettingsResetPlan.capture(prefs.getAll(), target, titleId, all, names))) {
+                        Toast.makeText(this, R.string.reset_settings_stale, Toast.LENGTH_LONG).show();
+                        return;
                     }
+                    var changes = prefs.edit();
+                    for (String name : plan.values().keySet()) changes.remove(name);
                     changes.apply();
-                    if (game == null && (all || section == Section.LIBRARY)) {
-                        getSharedPreferences("build_preferences", MODE_PRIVATE).edit().clear().apply();
-                    }
                     showPage(false);
-                    status.setText((all ? "All settings" : section.label + " settings") + " reset for " + scope + ".");
+                    new AlertDialog.Builder(this).setTitle(R.string.reset_settings_done)
+                            .setMessage(R.string.reset_settings_undo_hint)
+                            .setNegativeButton(R.string.done, null)
+                            .setPositiveButton(R.string.reset_settings_undo, (undo, button) -> {
+                                if (!profile.equals(profiles.active().id()) || preferences != prefs || !plan.canUndo(prefs.getAll())) {
+                                    Toast.makeText(this, R.string.reset_settings_undo_stale, Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                                var recovery = prefs.edit();
+                                plan.values().forEach((name, value) -> restorePreference(recovery, name, value));
+                                recovery.apply();
+                                showPage(false);
+                            }).show();
                 }).show();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void restorePreference(SharedPreferences.Editor editor, String key, Object value) {
+        if (value instanceof String v) editor.putString(key, v);
+        else if (value instanceof Integer v) editor.putInt(key, v);
+        else if (value instanceof Long v) editor.putLong(key, v);
+        else if (value instanceof Float v) editor.putFloat(key, v);
+        else if (value instanceof Boolean v) editor.putBoolean(key, v);
+        else if (value instanceof java.util.Set<?> v) editor.putStringSet(key, (java.util.Set<String>) v);
     }
 
     private boolean supportsRuntimeOption(Game game, String option) {

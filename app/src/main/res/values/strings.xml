@@ -251,4 +251,21 @@
     <string name="setting_source_mixed_profile">Mixed: profile and app defaults</string>
     <string name="setting_use_profile">Use profile default</string>
     <string name="setting_use_app">Reset to app default</string>
+
+    <string name="reset_profile_defaults">Reset profile defaults</string>
+    <string name="reset_game_overrides">Reset all settings for this game</string>
+    <string name="reset_all_game_overrides">Reset overrides for all games</string>
+    <string name="reset_settings_preview">Review settings reset</string>
+    <string name="reset_settings_empty">There are no saved settings to clear in this selection.</string>
+    <string name="reset_effect_profile">Game overrides stay as they are. Games that inherit these settings will use the app defaults.</string>
+    <string name="reset_effect_game">Only this game will return to the profile defaults.</string>
+    <string name="reset_effect_all_games">All games in this profile will return to the profile defaults. The profile defaults themselves stay as they are.</string>
+    <string name="reset_settings_summary">%1$s\n\nSaved values to clear: %2$d\n%3$s\nGame saves, other profiles, and shared build preferences are not affected.\n\n%4$s</string>
+    <string name="reset_more_names">More settings: %1$d</string>
+    <string name="reset_settings_apply">Reset</string>
+    <string name="reset_settings_stale">Settings changed. Open the reset preview again.</string>
+    <string name="reset_settings_done">Settings reset</string>
+    <string name="reset_settings_undo_hint">You can undo this reset before closing this message.</string>
+    <string name="reset_settings_undo">Undo reset</string>
+    <string name="reset_settings_undo_stale">Settings changed after the reset. The app did not overwrite them.</string>
 </resources>

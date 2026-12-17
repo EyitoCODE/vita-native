@@ -27,6 +27,7 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [scoped settings reset follow-up](../2026-12-17-settings-reset-followup.md) for preview, scope boundaries, and immediate undo.
 - See the [settings-source follow-up](../2026-12-17-settings-source-followup.md) for per-game overrides, inheritance, and fixed-rate defaults.
 - See the [build diagnostics follow-up](../2026-12-17-build-diagnostics-followup.md) for the copyable timing report, its privacy boundaries, and remaining device checks.
 - See the [patch CI follow-up](../2026-12-17-patch-ci-followup.md) for workflow coverage and the split between static and synthetic checks.
