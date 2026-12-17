@@ -27,6 +27,9 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [remaining work triage](../2026-12-17-v015-remaining-work.md) for the current PC shortlist, grouped Android validation and longer-term ideas.
+- See the [QA compiler memory follow-up](../2026-12-17-compiler-memory-followup.md) for sample coverage and scope.
+
 - See the [compiler cache reporting follow-up](../2026-12-17-compiler-cache-counts-followup.md) for aggregate miss counts and their limits.
 
 - See the [save export verification follow-up](../2026-12-17-verified-save-export-followup.md) for readback, retry, and transfer boundaries.

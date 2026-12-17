@@ -19,6 +19,13 @@ final class BuildTimings {
     private Boolean generationCache;
     private CompilerSample compiler;
     private CacheMisses cacheMisses;
+    private CompilerMemory memory;
+
+    private static final java.util.regex.Pattern COMPILER_MEMORY = java.util.regex.Pattern.compile(
+            "VN_RSS_TIMING v1 frames=([0-9]{1,7}) complete_frames=([0-9]{1,7})"
+            + " probe_ms=([0-9]{1,12}) peak_complete_rss_kib=([0-9]{1,12})");
+    private record CompilerMemory(int frames, int complete, long probeMs, long peakKib) {}
+
 
     private static final java.util.regex.Pattern CACHE_MISSES = java.util.regex.Pattern.compile(
             "VN_OBJECT_CACHE v1 missing=([0-9]{1,7}) invalid=([0-9]{1,7}) unreadable=([0-9]{1,7})");
@@ -45,6 +52,7 @@ final class BuildTimings {
         String cache = match.group(5);
         if (hits + compiled != sources || (!"on".equals(cache) && hits != 0)) return;
         cacheMisses = null;
+        memory = null;
         compiler = new CompilerSample(match.group(1), Long.parseLong(match.group(2)), Long.parseLong(match.group(3)),
                 sources, cache, hits, compiled, Integer.parseInt(match.group(8)));
     }
@@ -57,6 +65,16 @@ final class BuildTimings {
         int unreadable = Integer.parseInt(match.group(3));
         if (missing + invalid + unreadable == compiler.compiled())
             cacheMisses = new CacheMisses(missing, invalid, unreadable);
+    }
+
+    void compilerMemoryReport(String line) {
+        if (compiler == null || line.length() > 160) return;
+        var match = COMPILER_MEMORY.matcher(line);
+        if (!match.matches()) return;
+        int frames = Integer.parseInt(match.group(1)), complete = Integer.parseInt(match.group(2));
+        long probeMs = Long.parseLong(match.group(3)), peak = Long.parseLong(match.group(4));
+        if (complete > frames || (complete == 0 && peak != 0) || (frames == 0 && probeMs != 0)) return;
+        memory = new CompilerMemory(frames, complete, probeMs, peak);
     }
 
     String shareable(long now, BuildAttempt completed) {
@@ -76,7 +94,8 @@ final class BuildTimings {
         }
         report.append("Generated-source cache: ").append(generationCache == null ? "not measured"
                 : generationCache ? "hit" : "miss").append('\n');
-        if (compiler == null) return report.append("Compiler breakdown: not measured").toString();
+        if (compiler == null) return report.append("Compiler breakdown: not measured\n")
+                .append("Compiler memory: not measured (QA sampling only)").toString();
         report.append("Primary compiler breakdown (within stock compile/link):\n")
                 .append("Object phase: ").append(compiler.objectsMs()).append("\nLinker: ").append(compiler.linkMs())
                 .append("\nMode: ").append(compiler.mode()).append("\nObject cache: ").append(compiler.cache())
@@ -89,6 +108,14 @@ final class BuildTimings {
             else report.append(cacheMisses.missing()).append(" no matching entry, ")
                     .append(cacheMisses.invalid()).append(" failed validation, ")
                     .append(cacheMisses.unreadable()).append(" unreadable");
+        }
+        report.append("\nCompiler memory: ");
+        if (memory == null) report.append("not measured (QA sampling only)");
+        else {
+            if (memory.peakKib() == 0) report.append("no usable RSS peak");
+            else report.append("peak sampled compiler-tree RSS ").append(memory.peakKib()).append(" KiB");
+            report.append("; ").append(memory.complete()).append('/').append(memory.frames())
+                    .append(" complete samples; sampling work ").append(memory.probeMs()).append(" ms");
         }
         return report.toString();
     }

@@ -1231,6 +1231,8 @@ public final class AndroidBuildService extends Service {
                             || line.matches("VN_RSS_OBJECT v1 seq=[0-9]+ ticks=[0-9]+ root_ticks=[0-9]+"
                                 + " complete_ticks=[0-9]+ root_hwm_kib=[0-9]+ tree_peak_rss_kib=[0-9]+"
                                 + " descendants=[0-9]+"))) {
+                    if (primaryTiming != null && line.startsWith("VN_RSS_TIMING "))
+                        primaryTiming.compilerMemoryReport(line);
                     android.util.Log.i("VitaBuildTiming", line);
                     continue;
                 }

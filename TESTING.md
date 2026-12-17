@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## QA compiler memory in timing reports
+
+On the isolated cold-build QA variant only, enable its existing cold-profile and peak-memory options and run a disposable cold build. Verify the report includes an aggregate RSS peak, complete/total sample count, and time spent sampling. Check a warm/no-work case and a normal build without sampling. Do not compare these numbers to whole-app or linker memory. See the [QA memory follow-up](docs/reviews/2026-12-17-compiler-memory-followup.md).
+
 ## Compiler cache miss counts
 
 In a disposable build, compare cold and warm build timing reports. Missing, invalid and unreadable object counts should sum to the number compiled when the cache was available; cached objects should not count as misses. The copied report must omit paths, object names and cache keys. Older toolkits and early failures may not have these counts. See the [compiler cache reporting follow-up](docs/reviews/2026-12-17-compiler-cache-counts-followup.md).

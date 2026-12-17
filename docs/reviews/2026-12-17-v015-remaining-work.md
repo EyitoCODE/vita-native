@@ -1,0 +1,19 @@
+# v0.15 remaining work after the PC review pass
+
+The [consolidated engineering backlog](2026-12-16/vita-015-review.md#engineering-backlog) contains 31 workstreams, not 31 release blockers. Some combine several distinct ideas. This is a prioritization of the current local v0.15 code, not a change in release scope or approval.
+
+## Five practical PC follow-ups
+
+1. **Storage:** finish the per-volume temporary/final/rollback preview and label what cannot be estimated. Keep installs and relocation behavior unchanged.
+2. **Library:** add a useful local collection or clearer regional edition choice without merging title IDs, saves, or installed versions.
+3. **Controllers:** make remap conflicts and device capability descriptions easier to inspect without requiring a device session. Actual touchpad and reconnect behavior remains device work.
+4. **Distribution:** finish the maintainer rollback and candidate handoff instructions. Local APK inventory and source provenance checks already exist; no signing or upload is authorized here.
+5. **App structure:** extract one bounded library/build responsibility with regression tests instead of starting a sweeping rewrite before QA.
+
+## One parked Android candidate pass
+
+Thirteen workstreams now have substantial local code or a PC-verified slice: saves, updates, patch UX, build diagnostics, settings, runtime templates, runtime integration, diagnostics, caches, trophies, frontends, accessibility, and compatibility. This does not mean every suggestion in those rows is done. Group the affected checks on one candidate when approved, following [the test handoff](../../TESTING.md). Include save/backup byte preservation, storage grants, game launch and patch separation, controller/focus/TalkBack, and the signed upgrade on a spare device. Do not treat the skipped gameplay or signed-upgrade tests as passed.
+
+## Thirteen longer-term workstreams
+
+Compiler dependency layout, worker calibration, ARM64 differential testing, dispatch optimization, shaders, Vulkan, texture memory, frame generation, broader HUD work, audio timing, settings portability, save sync, and save-state/local multiplayer research. Prioritize using measured results and do not make these automatic v0.15 release requirements.

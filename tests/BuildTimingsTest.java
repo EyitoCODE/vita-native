@@ -70,6 +70,20 @@ public final class BuildTimingsTest {
                 "Objects compiled: 10", "Peak compiler workers: 4"}) expects(report, label);
         for (String privateText : new String[]{"private-build-token", "317471", "/storage/", "/data/", "secret-game"})
             if (report.contains(privateText)) throw new AssertionError(report);
+        expects(report, "Compiler memory: not measured (QA sampling only)");
+        String rss = "VN_RSS_TIMING v1 frames=4 complete_frames=3 probe_ms=8 peak_complete_rss_kib=3300";
+        for (String rejected : new String[]{rss + " device=private", rss.replace("frames=3", "frames=5"),
+                rss.replace("complete_frames=3", "complete_frames=0"), rss.replace("v1", "v2")}) {
+            timings.compilerMemoryReport(rejected);
+            expects(timings.shareable(60, completed), "Compiler memory: not measured (QA sampling only)");
+        }
+        timings.compilerMemoryReport(rss);
+        expects(timings.shareable(60, completed),
+                "peak sampled compiler-tree RSS 3300 KiB; 3/4 complete samples; sampling work 8 ms");
+        timings.compilerMemoryReport("VN_RSS_TIMING v1 frames=2 complete_frames=0 probe_ms=3 peak_complete_rss_kib=0");
+        expects(timings.shareable(60, completed), "no usable RSS peak; 0/2 complete samples");
+        timings.compilerReport(valid);
+        expects(timings.shareable(60, completed), "Compiler memory: not measured (QA sampling only)");
         var cold = new BuildTimings(0, 0);
         cold.compilerReport(valid.replace("cache=on hits=20 compiled=10", "cache=unavailable hits=0 compiled=30"));
         expects(cold.shareable(40, completed), "Object cache: unavailable");
