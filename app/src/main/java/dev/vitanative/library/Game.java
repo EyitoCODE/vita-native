@@ -17,15 +17,7 @@ record Game(String titleId, String name, String version) {
         return FULLY_PLAYABLE.getOrDefault(titleId, Set.of()).contains(version);
     }
 
-    String region() {
-        return switch (titleId.charAt(3)) {
-            case 'A', 'E' -> "North America";
-            case 'B', 'F' -> "Europe";
-            case 'C', 'G' -> "Japan";
-            case 'D', 'H' -> "Asia";
-            default -> "Unknown region";
-        };
-    }
+    String region() { return LibraryRegion.forTitle(titleId).defaultLabel; }
 
     String nativePackage() {
         return "local.nativ." + titleId.toLowerCase(java.util.Locale.ROOT);

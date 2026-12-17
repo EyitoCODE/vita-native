@@ -2,10 +2,10 @@
 
 The [consolidated engineering backlog](2026-12-16/vita-015-review.md#engineering-backlog) contains 31 workstreams, not 31 release blockers. Some combine several distinct ideas. This is a prioritization of the current local v0.15 code, not a change in release scope or approval.
 
-## Practical PC follow-ups (four remaining)
+## Practical PC follow-ups (three remaining)
 
 1. **Storage (PC work complete):** [advisory staging and recovery estimates](2026-12-17-build-storage-followup.md) identify known overlap and unknown final sizes without changing installs or relocation.
-2. **Library:** add a useful local collection or clearer regional edition choice without merging title IDs, saves, or installed versions.
+2. **Library (PC work complete):** the [Region filter and edition labels](2026-12-17-region-filter-followup.md) leave titles, saves, and installed versions separate.
 3. **Controllers:** make remap conflicts and device capability descriptions easier to inspect without requiring a device session. Actual touchpad and reconnect behavior remains device work.
 4. **Distribution:** finish the maintainer rollback and candidate handoff instructions. Local APK inventory and source provenance checks already exist; no signing or upload is authorized here.
 5. **App structure:** extract one bounded library/build responsibility with regression tests instead of starting a sweeping rewrite before QA.

@@ -49,6 +49,16 @@
     <string name="all_games">Alle</string>
     <string name="built_games">Erstellt</string>
     <string name="unbuilt_games">Nicht erstellt</string>
+    <string name="library_region_filter">Region: %1$s</string>
+    <string name="library_region_title">Nach Region filtern</string>
+    <string name="library_region_all">Alle Regionen</string>
+    <string name="library_region_na">Nordamerika</string>
+    <string name="library_region_eu">Europa</string>
+    <string name="library_region_jp">Japan</string>
+    <string name="library_region_asia">Asien</string>
+    <string name="library_region_unknown">Unbekannte Region</string>
+    <string name="library_region_edition">%1$s · %2$s</string>
+    <string name="library_clear_view_filters">Ansichtsfilter zurücksetzen</string>
     <string name="empty_filter">Keine Spiele in dieser Ansicht</string>
     <string name="game_settings">Spieleinstellungen</string>
     <string name="play">Spielen</string>

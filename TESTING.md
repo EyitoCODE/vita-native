@@ -14,6 +14,10 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Regional library view
+
+On Android, use disposable entries with matching names and different title IDs, including two IDs from the same region. Change the region while using Built/Unbuilt and My games only. Verify clear filters resets region and build state but preserves My games only. Check portrait, landscape, large text, rotate with a region selected, and use an exact external launcher shortcut while another region is selected. Compare save locations for both editions. See the [region filter follow-up](docs/reviews/2026-12-17-region-filter-followup.md).
+
 ## Update staging and recovery space
 
 In a disposable Android title, compare update confirmation with game data internal and with data on a removable drive. Check that the known copy-plus-PKG subtotal appears only for internal game data and only when both sizes are known. Recovery files should be labeled as already occupying space, with no promise of post-update rollback. Verify a pending update journal, unreadable files, and unavailable provider sizes produce unknowns rather than zeroes. See the [storage follow-up](docs/reviews/2026-12-17-build-storage-followup.md).

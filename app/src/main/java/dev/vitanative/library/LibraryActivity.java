@@ -134,6 +134,7 @@ public final class LibraryActivity extends Activity {
     private ScrollView libraryViewport;
     private HorizontalScrollView libraryRail;
     private String pendingLibraryFocus;
+    private LibraryRegion regionFilter = LibraryRegion.ALL;
     private boolean scanning;
     private boolean scanAgain;
     private LibraryFolderHealth.Counts folderCounts = new LibraryFolderHealth.Counts(0, 0);
@@ -193,6 +194,7 @@ public final class LibraryActivity extends Activity {
         if (state != null) {
             int restoredFilter = state.getInt("filter");
             filter = restoredFilter >= 0 && restoredFilter < FILTERS.length ? restoredFilter : 0;
+            regionFilter = LibraryRegion.restore(state.getString("library_region_filter"));
             String savedTab = state.getString("tab");
             if (savedTab != null) active = Tab.valueOf(savedTab);
             section = Section.valueOf(state.getString("section", Section.LIBRARY.name()));
@@ -381,6 +383,7 @@ public final class LibraryActivity extends Activity {
         state.putString("selected_version", selected.version());
         state.putString("tab", active.name());
         state.putInt("filter", filter);
+        state.putString("library_region_filter", regionFilter.name());
         state.putString("section", section.name());
         state.putInt("settings_page", settingsPage);
         if (section == Section.CONSOLE) state.putBoolean("console_page_without_online", true);
@@ -979,6 +982,10 @@ public final class LibraryActivity extends Activity {
 
     private void buildLibrary(LinearLayout page, LinearLayout root, int sidePadding, boolean compact, boolean largeText) {
         boolean myGamesOnly = preferences.getBoolean(MY_GAMES_ONLY, false);
+        Button regionPicker = action(page, getString(R.string.library_region_filter, regionName(regionFilter)),
+                regionFilter != LibraryRegion.ALL, this::chooseLibraryRegion);
+        regionPicker.setTag("library.region");
+        if (largeText) wrapLibraryAction(regionPicker, 54);
         LinearLayout header = new LinearLayout(this);
         boolean narrow = largeText || getResources().getConfiguration().screenWidthDp < 340;
         header.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
@@ -1023,7 +1030,9 @@ public final class LibraryActivity extends Activity {
             retry.setTag("library.refresh");
             if (largeText) wrapLibraryAction(retry, 54);
         }
-        List<LibraryFiles.Entry> visible = libraryCandidates().stream()
+        var candidates = libraryCandidates();
+        List<LibraryFiles.Entry> visible = candidates.stream()
+                .filter(entry -> regionFilter.matches(entry.game().titleId()))
                 .filter(entry -> matchesFilter(entry.game()))
                 .filter(entry -> LibraryVisibility.showEntry(myGamesOnly, () -> isMyGame(entry)))
                 .collect(java.util.stream.Collectors.toList());
@@ -1032,13 +1041,14 @@ public final class LibraryActivity extends Activity {
             return;
         }
         if (visible.isEmpty()) {
-            int emptyMessage = switch (filter) {
+            boolean regionFiltered = regionFilter != LibraryRegion.ALL;
+            int emptyMessage = regionFiltered ? R.string.empty_filter : switch (filter) {
                 case 1 -> R.string.empty_built_games;
                 case 2 -> R.string.empty_unbuilt_games;
                 default -> R.string.empty_filter;
             };
             var empty = LibraryFolderHealth.empty(catalogLoaded, libraryRefreshFailed, folderCounts,
-                    myGamesOnly, filter != 0);
+                    myGamesOnly, filter != 0 || regionFiltered);
             int message = switch (empty) {
                 case LOCATIONS_UNAVAILABLE -> R.string.library_empty_unavailable;
                 case PROVIDER_LOADING, LOADING -> R.string.library_empty_pending;
@@ -1047,9 +1057,13 @@ public final class LibraryActivity extends Activity {
                 case FILTER -> emptyMessage;
             };
             heading(page, getString(message), 22, SUBTLE).setAccessibilityHeading(true);
-            if (filter != 0) {
-                Button clear = action(page, myGamesOnly ? "Show all my games" : getString(R.string.show_all_games), true,
-                        () -> selectFilter(0, !page.isInTouchMode()));
+            if (filter != 0 || regionFiltered) {
+                String label = regionFiltered ? getString(R.string.library_clear_view_filters)
+                        : myGamesOnly ? "Show all my games" : getString(R.string.show_all_games);
+                Button clear = action(page, label, true, () -> {
+                    regionFilter = LibraryRegion.ALL;
+                    selectFilter(0, !page.isInTouchMode());
+                });
                 if (largeText) wrapLibraryAction(clear, 54);
             } else if (empty == LibraryFolderHealth.Empty.MY_GAMES) {
                 heading(page, "Add a game above or switch back to the full catalog. This view does not remove any files.",
@@ -1079,6 +1093,11 @@ public final class LibraryActivity extends Activity {
             page.addView(libraryRail);
         }
         var badges = CommunityReports.badges(this);
+        var editions = new java.util.HashMap<String, Integer>();
+        for (var entry : candidates) {
+            String family = RegionalEditions.name(entry.game().titleId(), null);
+            if (family != null) editions.merge(family, 1, Integer::sum);
+        }
         var cardButtons = new java.util.ArrayList<Button>();
         LinearLayout row = cards;
         for (int i = 0; i < visible.size(); i++) {
@@ -1092,7 +1111,7 @@ public final class LibraryActivity extends Activity {
             Game game = entry.game();
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
-            Button card = button(editionLabel(game), true);
+            Button card = button(game.name(), true);
             if (largeText) {
                 card.setSingleLine(false);
                 card.setMinHeight(dp(54));
@@ -1163,6 +1182,18 @@ public final class LibraryActivity extends Activity {
             if (grid) position.bottomMargin = dp(8);
             tile.addView(card, largeText ? new LinearLayout.LayoutParams(-1, -2)
                     : new LinearLayout.LayoutParams(-1, 0, 1));
+            String family = RegionalEditions.name(game.titleId(), null);
+            String region = regionName(LibraryRegion.forTitle(game.titleId()));
+            if (family != null && editions.getOrDefault(family, 0) > 1) {
+                TextView edition = heading(tile, getString(R.string.library_region_edition, region, game.titleId()),
+                        grid || compact ? 11 : 13, TEXT);
+                edition.setGravity(Gravity.CENTER);
+                edition.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                if (!largeText) {
+                    edition.setMaxLines(1);
+                    edition.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                }
+            }
             String state = gameStatus(game);
             TextView stateLabel = heading(tile, state, grid || compact ? 11 : 14, SUBTLE);
             stateLabel.setGravity(Gravity.CENTER);
@@ -1180,7 +1211,7 @@ public final class LibraryActivity extends Activity {
                 badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
             }
             if (grid) badge.setFocusable(false);
-            card.setContentDescription(game.name() + ", " + game.region() + ", " + game.titleId() + ", "
+            card.setContentDescription(game.name() + ", " + region + ", " + game.titleId() + ", "
                     + state + ", " + rating);
             row.addView(tile, position);
         }
@@ -1214,6 +1245,33 @@ public final class LibraryActivity extends Activity {
         switchTab(Tab.SETTINGS, false);
         View selectedTab = getWindow().getDecorView().findViewWithTag("library-tab-0");
         if (controller && selectedTab != null) selectedTab.requestFocusFromTouch();
+    }
+
+    private String regionName(LibraryRegion region) {
+        return getString(switch (region) {
+            case ALL -> R.string.library_region_all;
+            case NORTH_AMERICA -> R.string.library_region_na;
+            case EUROPE -> R.string.library_region_eu;
+            case JAPAN -> R.string.library_region_jp;
+            case ASIA -> R.string.library_region_asia;
+            case UNKNOWN -> R.string.library_region_unknown;
+        });
+    }
+
+    private void chooseLibraryRegion() {
+        var regions = LibraryRegion.values();
+        String[] labels = java.util.Arrays.stream(regions).map(this::regionName).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle(R.string.library_region_title)
+                .setSingleChoiceItems(labels, regionFilter.ordinal(), (dialog, index) -> {
+                    dialog.dismiss();
+                    if (regionFilter == regions[index]) return;
+                    boolean controller = !getWindow().getDecorView().isInTouchMode();
+                    regionFilter = regions[index];
+                    showPage(false);
+                    View target = getWindow().getDecorView().findViewWithTag("library.region");
+                    if (controller && target != null) target.requestFocusFromTouch();
+                })
+                .setNegativeButton(R.string.cancel, null).show();
     }
 
     private void setMyGamesOnly(boolean value) {
@@ -4412,7 +4470,6 @@ public final class LibraryActivity extends Activity {
 
     private String gameStatus(Game game) {
         if (gameStorageUnavailable(game)) return getString(R.string.game_storage_unavailable);
-        if (game.verifiedPlayable()) return "Fully playable";
         if (installed(game)) {
             if (hostedBuildFor(game).experimental()) return "Experimental build";
             return hostedSetup(game) != null ? "Hosted by Vita Native" : "Ready to play";
@@ -4512,6 +4569,7 @@ public final class LibraryActivity extends Activity {
         }
         selected = requested;
         filter = 0;
+        regionFilter = LibraryRegion.ALL;
         active = Tab.LIBRARY;
         editingGame = null;
         showPage(false);

@@ -6,6 +6,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Library, controls, and setup
 
+- The library can filter titles by region without changing their identities. Related editions show region and title ID separately from the game name.
 - Frontend shortcuts preview the exact title and explain that they use the profile active at launch. A shortcut no longer waits indefinitely when the initial library scan fails.
 - At larger Android text sizes, the library stacks its filters, cards, and game actions in a scrollable column with wrapping labels.
 - A game’s temporary-file review scans only that title’s files and omits the shared compiler cache. The all-games Free Space review still includes shared items.

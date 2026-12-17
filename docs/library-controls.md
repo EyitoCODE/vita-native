@@ -12,6 +12,8 @@ Launchers that accept links can use `vitanative://play/PCSE00240`. Replace the e
 
 ## Library
 
+- Use **Region** to filter the display alongside Built/Unbuilt and My games only. Known related editions stay separate and show their exact title IDs. Clearing view filters does not change My games only, installs, or saves.
+
 - In a title's **Game settings**, choose **Import cover art**, pick a PNG, JPEG, or WebP (up to 4 MiB), and confirm the preview. The app keeps a local resized copy for that exact title ID. Change it or choose **Remove custom cover** to return to automatic artwork. Different regional editions can have different covers. There is no Vita3K requirement, download, or game rebuild.
 
 - Place a PNG, JPEG or WebP named after the title ID in a linked game folder. Keep it under 4 MiB. The scanner uses this cover before embedded artwork and retains local thumbnails and title metadata. No network scraping is required.

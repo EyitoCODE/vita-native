@@ -23,6 +23,19 @@ public final class LibraryVisibilityTest {
         hosted(false, true, true, false, true, "retain disconnected stamped data without a module");
         hosted(false, true, false, true, true, "retain disconnected older complete build");
         hosted(false, true, false, false, false, "do not trust an unverified disconnected directory");
+        var gravityRush = java.util.List.of("PCSA00011", "PCSF00024", "PCSC00002", "PCSD00003", "PCSD00035");
+        var asian = gravityRush.stream().filter(LibraryRegion.ASIA::matches).toList();
+        if (!asian.equals(java.util.List.of("PCSD00003", "PCSD00035")))
+            throw new AssertionError("Two titles in one region must remain separate");
+        if (gravityRush.stream().filter(LibraryRegion.EUROPE::matches).count() != 1
+                || gravityRush.stream().filter(LibraryRegion.ALL::matches).count() != 5
+                || !LibraryRegion.NORTH_AMERICA.matches("PCSE00240") || !LibraryRegion.EUROPE.matches("PCSB00404")
+                || !LibraryRegion.JAPAN.matches("PCSG00150") || !LibraryRegion.ASIA.matches("PCSH00001"))
+            throw new AssertionError("Vita region classification");
+        if (LibraryRegion.restore("ASIA") != LibraryRegion.ASIA || LibraryRegion.restore("old") != LibraryRegion.ALL
+                || LibraryRegion.restore(null) != LibraryRegion.ALL || !LibraryRegion.UNKNOWN.matches("PCSI00001")
+                || LibraryRegion.EUROPE.matches("not a title"))
+            throw new AssertionError("Unknown region or saved filter is not a known edition");
         emptyStates();
         folderRelink();
         System.out.println("Library visibility tests passed.");
