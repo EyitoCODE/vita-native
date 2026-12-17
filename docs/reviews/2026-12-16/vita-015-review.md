@@ -1,4 +1,7 @@
 # Vita Native · develop/v0.15.0
+
+> Historical snapshot. See the [December 17 recovery follow-up](../2026-12-17-recovery-followup.md) for which findings have been addressed and what still needs verification.
+
 [Reviewed commit 8b44967](https://github.com/EyitoCODE/vita-native/tree/8b4496703603c7ae9796827a8004be7cf0586dcb) · 16 December 2026
 
 **Recommendation — resolve save round trips, patch recovery and release coverage before adding more runtime options.** The worst failure is a restore silently skipping the safety copy. The highest-value performance experiment is avoiding repeated library artwork work. Neither requires changing ARM64 semantics.

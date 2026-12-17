@@ -1,5 +1,8 @@
 # Vita Native repo review
 
+> Historical snapshot. See the [December 17 recovery follow-up](../2026-12-17-recovery-followup.md) for which findings have been addressed and what still needs verification.
+
+
 Dec 16, 2026
 
 Vita Native is an 8,300-line Java Android app with Python build tooling that compiles PS Vita games on the device and runs them natively. Its storage, save and update code is carefully hardened; the biggest gaps are operational: no CI, no Gradle wrapper, a build service that never announces when a long build finishes, and one 2,467-line activity that holds most of the UI.

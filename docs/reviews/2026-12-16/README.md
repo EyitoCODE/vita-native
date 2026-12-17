@@ -27,7 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [December 17 recovery follow-up](../2026-12-17-recovery-followup.md) for patched-play cancellation, damaged patch-plan repair, per-object cache recovery, and interrupted-build review. It separates source fixes and host evidence from pending Android checks.
 - The interrupted patched-game copy, save-only Vita3K setup, and unsafe save-tree replacement findings already have fixes on `develop/v0.15.0`. The release runner now covers more host suites and supports an isolated QA package. The current v0.15 updater also filters out prereleases; the older review describes a different baseline.
 - Keep temporary-file cleanup separate from save backup retention. Saves, backup copies, DLC, firmware, and playable outputs are not temporary files. Do not treat compiler work left by a killed service as abandoned without reliable evidence it is no longer in use.
 - The development branch includes [source CI](../../../TESTING.md#source-checks), [opt-in background build-result alerts](../../build-result-alerts.md), and [explicit local automatic-backup review](../../automatic-save-backups.md). These are separate from the signed Android upgrade gate.
-- The release still needs a production-signed upgrade on a spare device, checking save and backup restoration, linked folders, settings, existing builds, and game launch. An isolated QA APK is not production-upgrade evidence. No benchmark claims are implied by the reviews.
+- The parked production-signed upgrade on a spare device remains unverified, checking save and backup restoration, linked folders, settings, existing builds, and game launch. An isolated QA APK is not production-upgrade evidence. No benchmark claims are implied by the reviews.

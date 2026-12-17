@@ -19,6 +19,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 - Hardened the Android-packaged analyzer so it rejects invalid module table boundaries instead of reading past them.
 
+- Interrupted patch verification returns to the library. The patch menu can back up a broken local plan and clear its selection without changing saves or starting a game.
+
 ### Achievements and Vita3K
 
 - Added a local Achievements view with trophy art, counts by grade, and explicit reveal for hidden details. Earned trophies get grade-colored toasts and a built-in, muted, or custom per-profile WAV chime.
@@ -31,10 +33,12 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 - Added **Settings → Library → Space** cleanup for individual or all listed temporary files and rebuildable caches, with warnings before deletion. It keeps playable builds, current saves, backups, DLC, firmware, and unverified or active compiler workspaces out of cleanup.
 - Added a separate [review and confirmation for older local automatic backups](docs/automatic-save-backups.md). It replaces silent pruning and keeps the newest five recognized backups, recent copies, manual backups, and external copies.
 
+- A corrupt or unreadable compiler cache entry is rebuilt individually. The build queue can show interrupted jobs without automatically resuming or reusing old inputs.
+
 ### Verification
 
 - Added source CI for app compilation and host regression tests, expanded the release runner's isolated QA coverage, and added opt-in guest frame-time export separate from Android display presentation timing.
-- A production-signed in-place upgrade is still pending. See the [release checklist](TESTING.md) and [upgrade gate](docs/releasing.md#0150-upgrade-gate).
+- The production-signed in-place upgrade is parked and remains unverified. See the [release checklist](TESTING.md) and [upgrade gate](docs/releasing.md#0150-upgrade-gate).
 
 ### Contributor credits
 

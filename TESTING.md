@@ -14,6 +14,15 @@ python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:
 
 Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
 
+## Recovery checks for the development candidate
+
+Use synthetic patch packs and disposable game/save data in a separately authorized QA profile. Compare stock and patched save hashes before and after each case. The production-signed upgrade is a separate check and is parked.
+
+- **Patched Play:** press Home during verification, then return. The canceled verification screen should not remain open. Retry from the title and verify a fresh preparation; after successful dispatch, the game should still receive its one-use ticket.
+- **Local patch recovery:** on a disposable profile, open the patch menu with a truncated synthetic pack or stale selection. Cancel must preserve the original state. Confirmed recovery must preserve the damaged file and original selection as private recovery copies, leave other profiles alone, and require a fresh selection and verification before any patched launch. Confirm stock Play is still available.
+- **Compiler cache:** keep an untouched completed cache entry beside a damaged test entry. The valid object should be reused, only the invalid object rebuilt, and the build should still report an unrelated real failure without an automatic second link attempt.
+- **Interrupted queue:** queue two disposable jobs, then stop only the QA app with one waiting and one active. Reopen the app, inspect recovery in the build queue, and confirm no work restarts by itself. Reopen the explicit setup or patch-selection path; confirm a removed or completed job is not offered as interrupted work.
+
 ## Evidence to collect
 
 Record the candidate revision and APK hash, runtime and builder versions, device, OS, driver revision, game region and update, settings, scene, observations and unresolved failures. Keep sensitive logs local. Mark unavailable devices unverified.
