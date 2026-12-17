@@ -1,9 +1,11 @@
 import csv
+from argparse import Namespace
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -12,6 +14,21 @@ import release_checks
 
 
 class ReleaseChecksTest(unittest.TestCase):
+    def test_device_batch_initializes_with_separate_qa_evidence_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "test.apk"
+            artifact.write_bytes(b"signed-test-artifact")
+            args = Namespace(apk=artifact, host_only=False, serial="test", user=11, title="PCSE99995",
+                             phase=3, build_tools=None, adb="adb", qa_package="dev.vitanative.auditqa")
+            with patch.object(release_checks, "ROOT", root), patch.object(
+                    release_checks, "snapshot", return_value=("revision", "sources")):
+                qa = release_checks.Batch(args, root)
+                args.qa_package = None
+                production = release_checks.Batch(args, root)
+            self.assertEqual(qa.package, "dev.vitanative.auditqa")
+            self.assertNotEqual(qa.out, production.out)
+
     def test_qapackage_cannot_target_regular_apk_or_production_upgrade(self):
         runner = Path(release_checks.__file__)
         for phase, package in [(1, "dev.vitanative.library"), (6, "dev.vitanative.auditqa")]:

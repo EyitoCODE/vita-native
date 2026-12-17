@@ -94,6 +94,7 @@ def save_presented_frames(path, intervals):
 class Batch:
     def __init__(self, args, tmp):
         self.a, self.tmp = args, tmp
+        self.package = args.qa_package or PRODUCTION_PKG
         self.sha = digest(args.apk)
         self.rev, self.source = snapshot()
         device_key = (f"host-only-{time.time_ns()}" if args.host_only
@@ -101,7 +102,6 @@ class Batch:
         self.out = ROOT / "build/release-checks" / self.sha / self.source / device_key / args.title
         self.out.mkdir(parents=True, exist_ok=True)
         self.rows = []
-        self.package = args.qa_package or PRODUCTION_PKG
         self.phase = args.phase
         self.bt = args.build_tools
         self.adb = [args.adb, "-s", args.serial]
