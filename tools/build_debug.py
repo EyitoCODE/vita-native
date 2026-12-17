@@ -150,7 +150,8 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         # The plain launcher uses only app resources. Hosted builds add generated activities and native assets.
         if muramasa or profile:
             if profile:
-                assets, native, features, title, label, module = hosted_android.stage_builder(tmp, split, builder, profile)
+                assets, native, features, title, label, module = hosted_android.stage_builder(
+                    tmp, split, builder, profile, release_unsigned=release_unsigned)
             else:
                 from legacy import muramasa_export
 

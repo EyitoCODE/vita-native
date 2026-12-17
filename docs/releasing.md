@@ -34,6 +34,8 @@ apksigner verify --verbose --print-certs build/vita-native-release.apk
 
 ## 0.15.0 upgrade gate
 
+The production Muramasa profile must retain the installed stock module name `libvitanative_muramasa.so`. An isolated profile with the title-ID-based module name is not interchangeable, even if the game-data stamp matches. Production assembly now rejects that mismatch.
+
 Follow the [release handoff and recovery runbook](release-recovery.md) for evidence to retain, when to stop, and how to recover without removing installed saves.
 
 Verify the frozen production APK and its signer against the exact previous APK you intend to upgrade. Use a genuinely spare device with a disposable save, linked game folder, non-default setting and existing playable build. A second Android profile does not isolate the production APK version. Record the before/after hashes and confirm the existing game launches and loads the disposable save after upgrading. If the release key or spare device is unavailable, leave this gate unverified. Source checks or a separately signed QA APK cannot verify a production update.

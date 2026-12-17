@@ -66,13 +66,25 @@ def exporter_revision(exporter):
     return None
 
 
-def stage_builder(staging, runtime, toolkit, profile):
+def profile_module(info, *, release_unsigned=False):
+    title = info['title_id']
+    # The production stock profile's module is an on-device filename contract.
+    # Test profiles and experimental per-title builds can still use a title-ID name.
+    expected = 'libvitanative_muramasa.so' if release_unsigned and title == 'PCSE00240' else None
+    module = info.get('module', expected or f'libvitanative_{title.lower()}.so')
+    if expected and module != expected:
+        raise ValueError(f'Production hosted profile {title} must keep module {expected} for in-place upgrades; '
+                         f'the supplied profile uses {module}.')
+    return module
+
+
+def stage_builder(staging, runtime, toolkit, profile, *, release_unsigned=False):
     """Assemble a shared runtime and tool bundle without copying any compiled game module."""
     import json
     info = json.loads((profile / 'title.json').read_text(encoding='utf-8'))
     title = info['title_id']
     label = info['label']
-    module = info.get('module', f'libvitanative_{title.lower()}.so')
+    module = profile_module(info, release_unsigned=release_unsigned)
     features = info['features']
     if (not re.fullmatch(r'PCS[A-I][0-9]{5}', title)
             or not re.fullmatch(r'libvitanative_[a-z0-9_]+\.so', module)
