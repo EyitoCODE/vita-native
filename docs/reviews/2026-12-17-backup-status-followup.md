@@ -1,0 +1,7 @@
+# December 17 review follow-up: automatic backup status
+
+This addresses the visibility portion of the v0.15 [Saves backlog](2026-12-16/vita-015-review.md#engineering-backlog). The hosted title's Saves screen shows the latest recognized automatic backup, whether another request is pending, and where to restore the local copy. The row refreshes on opening the screen and on returning to it. English and German text are provided.
+
+The status reader runs off the main thread. It only scans the selected title's private backup directory, with the same limits and marker checks as retention. It inspects candidates newest first, distinguishing an app-marked ZIP from a manual or old unmarked snapshot. It does not treat the ZIP marker as verification of every saved file. It never locks or reads live save data, retries a backup, prunes an archive, or inspects linked destinations. No backup policy or restore behavior was changed. Pending status is based on the actual saved request; it does not guess why a previous attempt did not finish.
+
+PC fixtures cover an absent title, pending under an active game lock, a completed request with no save data, a newer manual backup, an existing automatic backup with another request pending, a newly published backup, an unreadable newer archive, and title isolation. Existing backup/restore and retention cases still run. On-device text layout and the real exit-to-library refresh are unverified. Restore diff previews and linked-copy status remain open.

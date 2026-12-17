@@ -158,6 +158,25 @@ public final class HostedSaves {
         }
     }
 
+    record AutomaticBackupStatus(Instant latest, boolean pending) {}
+
+    AutomaticBackupStatus automaticBackupStatus() throws IOException {
+        for (Path folder : List.of(root.getParent(), root)) {
+            if (!localDirectory(folder)) return new AutomaticBackupStatus(null, false);
+        }
+        boolean pending;
+        try {
+            var attrs = Files.readAttributes(root.resolve(".auto-pending"), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile()) throw new IOException("The automatic backup status is unavailable.");
+            pending = true;
+        } catch (NoSuchFileException missing) {
+            pending = false;
+        }
+        Instant latest = localDirectory(backups) ? AutoSaveRetention.latest(backups, title) : null;
+        return new AutomaticBackupStatus(latest, pending);
+    }
+
     List<AutoSaveRetention.Item> reviewAutomaticBackups() throws IOException {
         return reviewAutomaticBackups(Instant.now());
     }
@@ -181,14 +200,19 @@ public final class HostedSaves {
     // Only inspect the app-private backup directory: never follow a redirected title or backup folder.
     private boolean localBackupFolder() throws IOException {
         for (Path folder : List.of(root.getParent(), root, backups)) {
-            try {
-                var attrs = Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (!attrs.isDirectory()) throw new IOException("The local backup folder is unavailable.");
-            } catch (NoSuchFileException missing) {
-                return false;
-            }
+            if (!localDirectory(folder)) return false;
         }
         return true;
+    }
+
+    private static boolean localDirectory(Path folder) throws IOException {
+        try {
+            var attrs = Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isDirectory()) throw new IOException("The local backup folder is unavailable.");
+            return true;
+        } catch (NoSuchFileException missing) {
+            return false;
+        }
     }
 
     String backup() throws IOException {

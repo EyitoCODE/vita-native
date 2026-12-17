@@ -323,6 +323,10 @@ public final class LibraryActivity extends Activity {
                 catch (IOException failure) { android.util.Log.w("VitaNative", "Backup deferred until next resume", failure); }
             }
         });
+        if (active == Tab.SETTINGS && section == Section.SAVES && editingGame != null
+                && getWindow().getDecorView().findViewWithTag("save.auto.status") instanceof TextView row) {
+            showAutomaticBackupStatus(row, hostedSaves(editingGame));
+        }
         hostedBuilds.clear();
         continueSetupTrophies();
         if (setupStep != null) {
@@ -1994,6 +1998,9 @@ public final class LibraryActivity extends Activity {
             autoPrefs.edit().putBoolean(game.titleId(), !auto).apply();
             refreshSettings(false);
         });
+        var autoStatus = heading(page, getString(R.string.save_auto_checking), 14, SUBTLE);
+        autoStatus.setTag("save.auto.status");
+        showAutomaticBackupStatus(autoStatus, saves);
         settingRow(page, getString(R.string.back_up_saves), "Keep a local copy and optionally export a ZIP",
                 () -> runSaveTask(() -> {
                     String name = saves.backup();
@@ -2029,6 +2036,27 @@ public final class LibraryActivity extends Activity {
                     saves.delete();
                     return "Save data deleted. A backup is available under Restore saves.";
                 }, this::saveResult)));
+    }
+
+    private void showAutomaticBackupStatus(TextView row, HostedSaves saves) {
+        SAVE_WORKER.execute(() -> {
+            HostedSaves.AutomaticBackupStatus result;
+            try { result = saves.automaticBackupStatus(); }
+            catch (IOException | RuntimeException unavailable) { result = null; }
+            var status = result;
+            runOnUiThread(() -> {
+                if (!row.isAttachedToWindow() || isFinishing() || isDestroyed()) return;
+                if (status == null) {
+                    row.setText(R.string.save_auto_unavailable);
+                    return;
+                }
+                String latest = status.latest() == null ? getString(R.string.save_auto_no_marked)
+                        : getString(R.string.save_auto_latest, java.text.DateFormat.getDateTimeInstance()
+                                .format(java.util.Date.from(status.latest())));
+                row.setText(getString(R.string.save_auto_local_detail, latest,
+                        getString(status.pending() ? R.string.save_auto_pending : R.string.save_auto_not_pending)));
+            });
+        });
     }
 
     private void chooseVita3kSave(Game game, LibraryFiles files, String app) {

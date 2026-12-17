@@ -221,4 +221,12 @@
         <item quantity="one">%1$d nicht lesbare oder geänderte Patch-Datei blockiert diesen Plan.</item>
         <item quantity="other">%1$d nicht lesbare oder geänderte Patch-Dateien blockieren diesen Plan.</item>
     </plurals>
+
+    <string name="save_auto_checking">Lokale automatische Sicherungen werden geprüft…</string>
+    <string name="save_auto_unavailable">Lokale automatische Sicherungen konnten nicht geprüft werden.</string>
+    <string name="save_auto_no_marked">Noch keine bestätigte automatische Sicherung. Ältere Kopien können unter „Spielstände wiederherstellen“ verfügbar sein.</string>
+    <string name="save_auto_latest">Letzte bestätigte automatische Sicherung: %1$s</string>
+    <string name="save_auto_pending">Sicherung ausstehend. Beende das Spiel und kehre zur Bibliothek zurück, um die Sicherung abzuschließen oder erneut zu versuchen.</string>
+    <string name="save_auto_not_pending">Es steht keine automatische Sicherung aus.</string>
+    <string name="save_auto_local_detail">%1$s\n%2$s\nSpeicherort: auf diesem Gerät unter „Spielstände wiederherstellen“.</string>
 </resources>

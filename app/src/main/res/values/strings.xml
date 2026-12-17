@@ -221,4 +221,12 @@
         <item quantity="one">%1$d unreadable or changed patch file is blocking this plan.</item>
         <item quantity="other">%1$d unreadable or changed patch files are blocking this plan.</item>
     </plurals>
+
+    <string name="save_auto_checking">Checking local automatic backups…</string>
+    <string name="save_auto_unavailable">Could not check local automatic backups.</string>
+    <string name="save_auto_no_marked">No confirmed automatic backup yet. Older copies may still appear under Restore saves.</string>
+    <string name="save_auto_latest">Last confirmed automatic backup: %1$s</string>
+    <string name="save_auto_pending">Backup pending. Quit the game and return to the library to finish or retry it.</string>
+    <string name="save_auto_not_pending">No automatic backup is pending.</string>
+    <string name="save_auto_local_detail">%1$s\n%2$s\nLocation: on this device, under Restore saves.</string>
 </resources>

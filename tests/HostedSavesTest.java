@@ -115,6 +115,7 @@ public final class HostedSavesTest {
             check(Files.readString(futureBuild.location().resolve(".slot1")).equals("native slot"),
                     "automatic import preserves a supplied native slot");
             automaticRetention(root);
+            automaticBackupStatus(root);
             oversizedExistingSave(root);
             stagedTreeLimits(root);
             System.out.println("Hosted save tests passed.");
@@ -175,6 +176,44 @@ public final class HostedSavesTest {
         check(Files.readString(live).equals("live"), "marked backups still restore through the normal ZIP path");
         check(saves.backups().stream().anyMatch(name -> name.contains("_before-restore_")),
                 "safety backup from restoring remains available");
+    }
+
+    private static void automaticBackupStatus(Path root) throws Exception {
+        var files = root.resolve("backup-status");
+        var saves = new HostedSaves(files.toFile(), TITLE);
+        var never = saves.automaticBackupStatus();
+        check(never.latest() == null && !never.pending(), "fresh title reports no automatic backup");
+        check(Files.notExists(files), "reading status does not create folders or take a save lock");
+        var old = java.time.Instant.parse("2026-12-01T00:00:00Z");
+        var recent = old.plusSeconds(100);
+        try (var game = saves.openSession()) {
+            saves.requestAutomaticBackup();
+            var queued = saves.automaticBackupStatus();
+            check(queued.latest() == null && queued.pending(), "pending is visible without the game's lock");
+        }
+        saves.finishAutomaticBackup(old);
+        check(!saves.automaticBackupStatus().pending() && saves.automaticBackupStatus().latest() == null,
+                "no save data clears the request without inventing a successful backup");
+        Path live = Files.createDirectories(saves.location()).resolve(SAVE);
+        Files.writeString(live, "unchanged");
+        saves.requestAutomaticBackup();
+        saves.finishAutomaticBackup(old);
+        saves.backup(); // A newer manual backup is not an automatic success.
+        saves.requestAutomaticBackup();
+        var queuedAgain = saves.automaticBackupStatus();
+        check(old.equals(queuedAgain.latest()) && queuedAgain.pending(),
+                "show the previous completed backup alongside a pending request");
+        saves.finishAutomaticBackup(recent);
+        var complete = saves.automaticBackupStatus();
+        check(recent.equals(complete.latest()) && !complete.pending(),
+                "last completed automatic backup uses its recorded timestamp");
+        String newest = saves.backups().stream().filter(name -> name.contains("automatic_v1-" + recent.toEpochMilli()))
+                .findFirst().orElseThrow();
+        Files.writeString(saves.backupFile(newest), "damaged archive");
+        check(old.equals(saves.automaticBackupStatus().latest()), "unrecognized newest archive is not reported");
+        check(Files.readString(live).equals("unchanged"), "status leaves the live save unchanged");
+        var other = new HostedSaves(files.toFile(), "PCSF00016").automaticBackupStatus();
+        check(other.latest() == null && !other.pending(), "status is scoped to the selected title");
     }
 
     private static void oversizedExistingSave(Path root) throws Exception {

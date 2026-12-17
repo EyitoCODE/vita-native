@@ -33,6 +33,7 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 - Added clearer build-stage errors and [opt-in background alerts](docs/build-result-alerts.md) for completed or failed builds. Retrying an interrupted patched launch can reclaim incomplete game-data staging.
 - Hardened save import and restore so an incomplete scan or a backup tree that exceeds safe limits cannot replace live saves.
 - Added **Settings → Library → Space** cleanup for individual or all listed temporary files and rebuildable caches, with warnings before deletion. It keeps playable builds, current saves, backups, DLC, firmware, and unverified or active compiler workspaces out of cleanup.
+- Hosted game Saves settings show the last confirmed local automatic backup and whether a new one is pending.
 - Added a separate [review and confirmation for older local automatic backups](docs/automatic-save-backups.md). It replaces silent pruning and keeps the newest five recognized backups, recent copies, manual backups, and external copies.
 
 - A corrupt or unreadable compiler cache entry is rebuilt individually. The build queue can show interrupted jobs without automatically resuming or reusing old inputs.
