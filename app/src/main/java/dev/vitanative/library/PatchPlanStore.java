@@ -119,9 +119,14 @@ final class PatchPlanStore {
                 throw new IOException("The patch files or selection changed. Review the repair again.");
             Path backup = Files.createTempDirectory(directory, ".patch-recovery-");
             // Clear the saved mix first. Even a partial repair cannot launch a reduced old mix.
-            if (approved.selectionPresent()) quarantine("selected.txt", backup);
-            for (String name : approved.damaged()) quarantine(name, backup);
-            return load();
+            try {
+                if (approved.selectionPresent()) quarantine("selected.txt", backup);
+                for (String name : approved.damaged()) quarantine(name, backup);
+                return load();
+            } catch (IOException incomplete) {
+                throw new IOException("Repair did not finish. Original files were preserved in place or in the "
+                        + "private recovery folder. Reopen the patch plan to review its current state.", incomplete);
+            }
         }
     }
 
