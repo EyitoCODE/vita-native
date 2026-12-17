@@ -1,0 +1,36 @@
+# Changelog
+
+## 0.15.0 (unreleased)
+
+Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/vita-native/tree/af40f549df2d2e4dd487528ffa884efca011d5f7). This is a source changelog, not a record of a published APK.
+
+### Library, controls, and setup
+
+- Added a persistent **Add / Build a game** entry, including for an empty library, with checks for game files and build readiness before compiling. Checks can use game ZIPs picked through Android document providers, even when the provider only streams the file.
+- Added an adaptive portrait library grid with D-pad focus navigation, plus the optional per-profile **My games only** catalog filter.
+- Updated in-game Android styling and added an explicit **Touch** mode in compatible runtimes. A debug-only DualSense test can check what Android reports; the touchpad is not mapped to Vita touch.
+
+### Game patches
+
+- Added a [regional patch catalog](patches/SUPPORT.md) with exact game-build targets, contributors, and evidence levels. The offline desktop wizard and CLI can author, verify, export, and independently select patches from multiple packs.
+- Added an [Android patch-plan preview](docs/android-patch-plan-preview.md) for eligible hosted builds. Preview and verify the selected mix before compiling or launching it. Patched builds and saves stay separate from stock **Play**. Catalog entries are not automatically enabled; compatibility still depends on the exact game version and device.
+
+### Achievements and Vita3K
+
+- Added a local Achievements view with trophy art, counts by grade, and explicit reveal for hidden details. Earned trophies get grade-colored toasts and a built-in, muted, or custom per-profile WAV chime.
+- Added [Vita3K trophy import](docs/vita3k-trophy-import.md) during setup and from Achievements for matching sets. Setup previews what is linked, copied, or merged. Imports leave emulator files untouched, retain existing unlocks, and no longer wait for trophies when the selected user has only saves.
+
+### Builds, saves, and storage
+
+- Added clearer build-stage errors and [opt-in background alerts](docs/build-result-alerts.md) for completed or failed builds. Retrying an interrupted patched launch can reclaim incomplete game-data staging.
+- Hardened save import and restore so an incomplete scan or a backup tree that exceeds safe limits cannot replace live saves.
+- Added **Settings → Library → Space** cleanup for individual or all listed temporary files and rebuildable caches, with warnings before deletion. It keeps playable builds, current saves, backups, DLC, firmware, and unverified or active compiler workspaces out of cleanup.
+- Added a separate [review and confirmation for older local automatic backups](docs/automatic-save-backups.md). It replaces silent pruning and keeps the newest five recognized backups, recent copies, manual backups, and external copies.
+
+### Verification
+
+- Added source CI for app compilation and host regression tests, expanded the release runner's isolated QA coverage, and added opt-in guest frame-time export separate from Android display presentation timing.
+- A production-signed in-place upgrade is still pending. See the [release checklist](TESTING.md) and [upgrade gate](docs/releasing.md#0150-upgrade-gate).
+
+<!-- Integration note: add @stiben7 and describe only the changes actually carried forward from
+https://github.com/EyitoCODE/vita-native/pull/7 and https://github.com/EyitoCODE/vita-native/pull/8. -->
