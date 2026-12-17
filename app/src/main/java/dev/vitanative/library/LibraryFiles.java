@@ -674,6 +674,15 @@ final class LibraryFiles {
             }
         }
         includeInstalledExperiments(games);
+        // Keep a built-in title only when its source, a complete hosted build, or a standalone port exists.
+        Set<String> found = new HashSet<>();
+        for (Item item : scan.items()) found.add(item.titleId());
+        games.keySet().removeIf(id -> {
+            if (Game.find(id) == null || found.contains(id)) return false;
+            if (new HostedBuild(context, id).ready()) return false;
+            Game game = Game.find(id);
+            return context.getPackageManager().getLaunchIntentForPackage(game.nativePackage()) == null;
+        });
         patches.entrySet().removeIf(pair -> {
             Entry base = games.get(pair.getKey());
             return base == null || versionNumber(base.game().version()) < 0 ||
