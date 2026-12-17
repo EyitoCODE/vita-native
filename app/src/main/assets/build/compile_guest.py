@@ -4,6 +4,7 @@ import argparse
 import errno
 import hashlib
 import shutil
+import stat
 import os
 from pathlib import Path
 import re
@@ -491,23 +492,99 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
 
 
 
-def link_or_copy_object(src, dest):
-    """Android may deny hard links between an app's data and cache directories."""
+OBJECT_MAGIC = b"VITAOBJ2"
+OBJECT_MAX = 128 * MIB
+OBJECT_HEADER = 48
+
+
+class ObjectCacheWorkError(Exception):
+    """A staging/output failure is a build failure, not a corrupt cache hit."""
+
+
+def object_hash(key):
+    return hashlib.sha256(OBJECT_MAGIC + key.name.encode("ascii") + b"\0")
+
+
+def read_cached_object(item, dest):
+    """Stage only the verified raw object; never give the linker cache paths."""
     try:
-        os.link(src, dest)
+        fd = os.open(item, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as cached:
+        try:
+            attrs = os.fstat(cached.fileno())
+            if not stat.S_ISREG(attrs.st_mode):
+                return False
+            header = cached.read(OBJECT_HEADER)
+            if len(header) != OBJECT_HEADER or header[:8] != OBJECT_MAGIC:
+                return False
+            size = int.from_bytes(header[8:16], "big")
+            if not 0 < size <= OBJECT_MAX or attrs.st_size != OBJECT_HEADER + size:
+                return False
+        except OSError:
+            return False
+        path = None
+        try:
+            digest = object_hash(item)
+            with tempfile.NamedTemporaryFile(prefix=".object-", suffix=".tmp", dir=dest.parent,
+                                             delete=False) as stage:
+                path = Path(stage.name)
+                remaining = size
+                while remaining:
+                    try:
+                        chunk = cached.read(min(MIB, remaining))
+                    except OSError:
+                        return False
+                    if not chunk:
+                        return False
+                    digest.update(chunk)
+                    stage.write(chunk)
+                    remaining -= len(chunk)
+            try:
+                trailing = cached.read(1)
+            except OSError:
+                return False
+            if trailing or digest.digest() != header[16:]:
+                return False
+            os.replace(path, dest)
+            return True
+        except OSError as error:
+            raise ObjectCacheWorkError(f"Could not stage a compiled object: {error.strerror}") from error
+        finally:
+            if path is not None:
+                path.unlink(missing_ok=True)
+
+
+def store_cached_object(obj, item):
+    """One atomic record means interrupted writers cannot split data from its digest."""
+    size = obj.stat().st_size
+    if not 0 < size <= OBJECT_MAX:
         return
-    except OSError as error:
-        if error.errno not in (errno.EACCES, errno.EPERM, errno.EXDEV, errno.EOPNOTSUPP, errno.ENOSYS):
-            raise
-    # A half-copied object must never appear under a cache key or go to the linker.
-    fd, name = tempfile.mkstemp(prefix=".object-", suffix=".tmp", dir=dest.parent)
-    stage = Path(name)
+    path = None
     try:
-        os.close(fd)
-        shutil.copyfile(src, stage)
-        os.replace(stage, dest)
+        digest = object_hash(item)
+        with obj.open("rb") as source, tempfile.NamedTemporaryFile(
+                prefix=".object-", suffix=".tmp", dir=item.parent, delete=False) as stage:
+            path = Path(stage.name)
+            stage.write(bytes(OBJECT_HEADER))
+            remaining = size
+            while remaining:
+                chunk = source.read(min(MIB, remaining))
+                if not chunk:
+                    return
+                digest.update(chunk)
+                stage.write(chunk)
+                remaining -= len(chunk)
+            if source.read(1):
+                return
+            stage.seek(0)
+            stage.write(OBJECT_MAGIC + size.to_bytes(8, "big") + digest.digest())
+        os.replace(path, item)
     finally:
-        stage.unlink(missing_ok=True)
+        if path is not None:
+            path.unlink(missing_ok=True)
 
 
 def incremental(sources, work, command, cpu_count, memory, kit, source, metrics=None):
@@ -566,13 +643,8 @@ def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit,
             digest(path, state)
             item = cache / (state.hexdigest() + ".o")
             keys[path.stem] = item
-            if item.is_file() and item.stat().st_size:
-                obj = work / item.name
-                try:
-                    link_or_copy_object(item, obj)
-                except OSError:
-                    pending.append(path)
-                    continue
+            obj = work / item.name
+            if read_cached_object(item, obj):
                 hits.append((path.stem, obj))
                 try:
                     os.utime(item, None)
@@ -591,7 +663,7 @@ def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit,
             if shutil.disk_usage(cache).free < 2 * 1024 * MIB:
                 break
             try:
-                link_or_copy_object(obj, keys[obj.stem])
+                store_cached_object(obj, keys[obj.stem])
             except OSError:
                 continue  # A single cache write failure must not prevent storing the other objects.
         total = 0

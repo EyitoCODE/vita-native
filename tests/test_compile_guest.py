@@ -278,7 +278,7 @@ class CompilerRssTest(unittest.TestCase):
 
 
 class ObjectCacheTest(unittest.TestCase):
-    def test_second_build_reuses_objects_when_hardlinks_are_denied(self):
+    def test_only_verified_objects_are_reused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, kit, cache, first, second = [root / n for n in ("source", "kit", "cache", "first", "second")]
@@ -306,26 +306,35 @@ class ObjectCacheTest(unittest.TestCase):
                 command = ["zig", "-O2", "-I" + str(source)]
                 original = GUEST.incremental(units, first, command, 2, 6<<30, kit, source, cold)
                 repeated = GUEST.incremental(units, second, command, 2, 6<<30, kit, source, warm)
+                for case in ("changed", "legacy", "short"):
+                    item = next(path for path in cache.glob("*.o") if path.read_bytes().endswith(b"one.c"))
+                    record = item.read_bytes()
+                    invalid = {"changed": record[:-1] + b"!", "legacy": b"legacy:one.c", "short": record[:-4]}
+                    item.write_bytes(invalid[case])
+                    folder = root / case
+                    folder.mkdir()
+                    metrics = {}
+                    repaired = GUEST.incremental(units, folder, command, 2, 6<<30, kit, source, metrics)
+                    self.assertEqual((metrics["cache_hits"], metrics["compiled"]), (1, 1))
+                    self.assertEqual([p.read_bytes() for p in original], [p.read_bytes() for p in repaired])
+                with patch.object(GUEST.os, "replace", side_effect=OSError(errno.ENOSPC, "work disk full")):
+                    with self.assertRaises(GUEST.ObjectCacheWorkError):
+                        GUEST.incremental(units, second, command, 2, 6<<30, kit, source, {})
             self.assertEqual((cold["cache_hits"], cold["compiled"]), (0, 2))
             self.assertEqual((warm["cache_hits"], warm["compiled"]), (2, 0))
             self.assertEqual([p.read_bytes() for p in original], [p.read_bytes() for p in repeated])
             self.assertFalse(list(cache.glob(".object-*.tmp")))
 
-    def test_failed_cache_copy_does_not_publish_partial_object(self):
+    def test_failed_cache_publication_preserves_prior_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, dest = root / "input.o", root / "object.o"
             source.write_bytes(b"new")
             dest.write_bytes(b"prior")
 
-            def partial_copy(src, staged):
-                Path(staged).write_bytes(b"partial")
-                raise OSError(errno.ENOSPC, "test cache is full")
-
-            with patch.object(GUEST.os, "link", side_effect=PermissionError(errno.EPERM, "link denied")), \
-                    patch.object(GUEST.shutil, "copyfile", side_effect=partial_copy):
+            with patch.object(GUEST.os, "replace", side_effect=OSError(errno.ENOSPC, "test cache is full")):
                 with self.assertRaises(OSError):
-                    GUEST.link_or_copy_object(source, dest)
+                    GUEST.store_cached_object(source, dest)
             self.assertEqual(dest.read_bytes(), b"prior")
             self.assertEqual(sorted(p.name for p in root.iterdir()), ["input.o", "object.o"])
 
