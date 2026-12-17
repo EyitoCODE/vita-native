@@ -73,7 +73,7 @@ final class AutoSaveRetention {
             var entry = zip.getEntry(TITLE_MARKER);
             if (entry == null || entry.isDirectory() || entry.getSize() != title.length()) return false;
             try (var input = zip.getInputStream(entry)) {
-                return title.equals(new String(input.readNBytes(title.length() + 1), StandardCharsets.UTF_8));
+                return title.equals(new String(StreamReads.read(input, title.length() + 1), StandardCharsets.UTF_8));
             }
         }
     }
