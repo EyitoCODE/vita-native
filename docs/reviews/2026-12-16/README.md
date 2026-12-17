@@ -27,6 +27,8 @@ Eighteen historical reviews. The v0.15 baseline review identifies commit [`8b449
 
 ## Follow-up status
 
+- See the [isolated v0.15 Android smoke test](../2026-12-17-isolated-v015-android-smoke.md) for setup, save, region, controller-preview and launcher observations. This is not a production upgrade.
+
 - See the [library selection follow-up](../2026-12-17-library-selection-followup.md) for the catalog refactor and PC regression coverage.
 
 - See the [release handoff and recovery runbook](../../release-recovery.md) for freeze evidence, older-updater behavior, and save-preserving recovery.

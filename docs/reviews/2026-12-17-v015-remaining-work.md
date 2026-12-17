@@ -10,7 +10,9 @@ The [consolidated engineering backlog](2026-12-16/vita-015-review.md#engineering
 4. **Distribution (PC work complete):** the [release handoff and recovery runbook](../release-recovery.md) separates freezing, verification, publication, and recovery without uninstalling. Signing and upload are not authorized by these notes.
 5. **App structure (PC work complete):** [library row selection](2026-12-17-library-selection-followup.md) now has regression coverage independent of activity navigation. No additional PC review work is on this shortlist.
 
-## One parked Android candidate pass
+## Isolated smoke completed; production candidate pass still parked
+
+The [Tab S9 QA smoke](2026-12-17-isolated-v015-android-smoke.md) covered setup, region filtering, save export/re-import, controller-preview cancellation using an injected input, and exact cold/warm launcher links. It used only the separately signed test package.
 
 Thirteen workstreams now have substantial local code or a PC-verified slice: saves, updates, patch UX, build diagnostics, settings, runtime templates, runtime integration, diagnostics, caches, trophies, frontends, accessibility, and compatibility. This does not mean every suggestion in those rows is done. Group the affected checks on one candidate when approved, following [the test handoff](../../TESTING.md). Include save/backup byte preservation, storage grants, game launch and patch separation, controller/focus/TalkBack, and the signed upgrade on a spare device. Do not treat the skipped gameplay or signed-upgrade tests as passed.
 

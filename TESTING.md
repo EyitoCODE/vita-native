@@ -1,6 +1,6 @@
 # Release testing handoff
 
-**On hold.** No current candidate has passed. Wait for explicit authorization and the final pre-release window. Run all affected features together on the same candidate. Repeat affected checks if it changes.
+**Production gate on hold.** No production candidate has passed. See the [isolated Tab S9 smoke test](docs/reviews/2026-12-17-isolated-v015-android-smoke.md) for verified QA results and their limits. Wait for explicit authorization and the final pre-release window. Run all affected features together on the same candidate. Repeat affected checks if it changes.
 
 For an authorized candidate, fill out the [release handoff and recovery runbook](docs/release-recovery.md) before any signing or publication checks. Do not clear app data, uninstall a production package, or force a downgrade to test recovery.
 
