@@ -344,6 +344,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
     @Override
     public void onPause() {{
         if (gameHud != null) gameHud.setForeground(false);
+        vitaQuickResume = false;
         vitaHoldGame(true);
         if (vitaCapture != null) vitaCapture.pause();
         if (playtime != null) playtime.pause();
@@ -396,10 +397,15 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
     }""")
     java = trace.replace("game-sidebar-actions", java, '"Pause game"};',
                    '"Pause game", "Export session logs", "Export performance CSV", '
-                   '"Screenshot to gallery", "Start / stop silent clip (5 min)", "Export guest frame times"};')
-    java = trace.replace("game-sidebar-with-pause", java, 'new int[]{0, 5, 1, 2, 3, 4}', 'new int[]{0, 5, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
-    java = trace.replace("game-sidebar-without-pause", java, 'new int[]{0, 1, 2, 3, 4}', 'new int[]{0, 1, 2, 3, 6, 7, 10, 8, 9, 4}')
+                   '"Screenshot to gallery", "Start / stop silent clip (5 min)", "Export guest frame times", '
+                   '"Capture & diagnostics", "Back to game session"};')
+    java = trace.replace("game-sidebar-with-pause", java, 'new int[]{0, 5, 1, 2, 3, 4}', 'new int[]{0, 5, 1, 2, 11, 4}')
+    java = trace.replace("game-sidebar-without-pause", java, 'new int[]{0, 1, 2, 3, 4}', 'new int[]{0, 1, 2, 11, 4}')
+    java = trace.replace("game-sidebar-diagnostics", java, 'int[] actions = vitaHostedPauseEnabled()',
+                         'int[] actions = diagnostics ? (saveSession == null ? new int[]{12, 3, 8, 9} : new int[]{12, 3, 8, 9, 6, 7, 10}) : vitaHostedPauseEnabled()')
     java = trace.replace("game-export-actions", java, '                else if (action == 4) new android.app.AlertDialog.Builder(this)',
+                   '                else if (action == 11) showVitaPanel(true);\n'
+                   '                else if (action == 12) showVitaPanel();\n'
                    '                else if (action == 6) exportSessionLogs();\n'
                    '                else if (action == 7 && gameHud != null) gameHud.export(EXPORT_HUD);\n'
                    '                else if (action == 10 && gameHud != null) gameHud.exportGuestFrames(EXPORT_GUEST_FRAMES);\n'
@@ -462,6 +468,64 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
 }
 '''
     # A restored game task may have no library task underneath it.
+    java = trace.replace("game-quick-settings", java, """    private void vitaOpenQuickSettings() {
+        vitaKey(android.view.KeyEvent.KEYCODE_F10);
+    }""", """    private boolean vitaQuickDialog, vitaQuickResume, vitaRestartPending;
+    private int vitaMenuPadHeld, vitaMenuPadConsumed, vitaMenuPadDevice = -1;
+
+    // Preserve the separate game buttons; intercept only the same-controller chord.
+    private boolean vitaQuickMenuPad(android.view.KeyEvent event) {
+        int gamepad = android.view.InputDevice.SOURCE_GAMEPAD;
+        if ((event.getSource() & gamepad) != gamepad) return false;
+        int code = event.getKeyCode(), bit = code == android.view.KeyEvent.KEYCODE_BUTTON_SELECT ? 1
+                : code == android.view.KeyEvent.KEYCODE_BUTTON_START ? 2 : 0;
+        if (bit == 0) return false;
+        int device = event.getDeviceId();
+        if (device != vitaMenuPadDevice) {
+            if (vitaMenuPadHeld != 0 || vitaMenuPadConsumed != 0) return false;
+            vitaMenuPadDevice = device;
+        }
+        if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+            boolean skip = (vitaMenuPadConsumed & bit) != 0;
+            vitaMenuPadConsumed &= ~bit;
+            vitaMenuPadHeld &= ~bit;
+            return skip;
+        }
+        if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
+        if ((vitaMenuPadConsumed & bit) != 0) return true;
+        if (event.getRepeatCount() != 0 || vitaSessionHolding() || vitaQuickDialog || gameHud == null) return false;
+        int first = vitaMenuPadHeld & ~bit;
+        if (first == 0) { vitaMenuPadHeld |= bit; return false; }
+        int firstKey = first == 1 ? android.view.KeyEvent.KEYCODE_BUTTON_SELECT : android.view.KeyEvent.KEYCODE_BUTTON_START;
+        super.dispatchKeyEvent(new android.view.KeyEvent(event.getDownTime(), event.getEventTime(),
+                android.view.KeyEvent.ACTION_UP, firstKey, 0, event.getMetaState(), device, 0,
+                android.view.KeyEvent.FLAG_CANCELED, event.getSource()));
+        vitaMenuPadConsumed |= first | bit;
+        vitaMenuPadHeld = 0;
+        vitaOpenQuickSettings();
+        return true;
+    }
+
+    private void vitaOpenQuickSettings() {
+        if (gameHud == null || vitaQuickDialog || vitaExitPending || isFinishing() || isDestroyed()) return;
+        vitaQuickDialog = true;
+        vitaQuickResume = !vitaSessionHolding();
+        vitaHoldGame(true);
+        dev.vitanative.library.GameQuickSettings.show(this, gameHud, hostedTitle(), () -> {
+            if (!vitaExitPending) {
+                vitaRestartPending = true;
+                vitaExitPending = true;
+                vitaExitWhenIdle(android.os.SystemClock.uptimeMillis() + 3000);
+            }
+        }, () -> {
+            vitaQuickDialog = false;
+            vitaMenuPadHeld = vitaMenuPadConsumed = 0;
+            getWindow().getDecorView().post(() -> {
+                if (vitaQuickResume && !vitaQuickDialog && !vitaExitPending && !isFinishing()) vitaHoldGame(false);
+                vitaQuickResume = false;
+            });
+        });
+    }""")
     java = trace.replace("game-exit-to-library", java, '''                            android.content.Intent library = getPackageManager()
                                     .getLaunchIntentForPackage("dev.vitanative.library");
                             if (library != null) startActivity(library);
@@ -475,6 +539,8 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
     private static native boolean vitaParkWindow(boolean cancel);
     private boolean vitaExitPending;
 
+    private void vitaRestartIdentity(android.content.Intent restart) {}
+
     private void vitaExitWhenIdle(long deadline) {
         if (isFinishing() || isDestroyed()) return;
         boolean timeout = android.os.SystemClock.uptimeMillis() >= deadline;
@@ -482,6 +548,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
             if (!vitaParkWindow(timeout)) {
                 if (timeout) {
                     vitaExitPending = false;
+                    vitaRestartPending = false;
                     Log.w(TAG, "Window thread did not acknowledge exit");
                     Toast.makeText(this, "Game is busy. Try exiting again.", Toast.LENGTH_SHORT).show();
                 } else {
@@ -492,6 +559,17 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
             Log.i(TAG, "Renderer parked before exit");
         } catch (UnsatisfiedLinkError legacy) {
             Log.w(TAG, "Older runtime lacks the window exit handshake");
+        }
+        if (vitaRestartPending) {
+            android.content.Intent restart = new android.content.Intent()
+                    .setClassName(getPackageName(), "dev.vitanative.library.GameRestartActivity")
+                    .putExtra("title_id", hostedTitle()).putExtra("old_pid", android.os.Process.myPid())
+                    .putExtra("origin", ":game")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            vitaRestartIdentity(restart);
+            startActivity(restart);
+            finish();
+            return;
         }
         android.content.Intent library = new android.content.Intent("dev.vitanative.library.RETURN_TO_LIBRARY")
                                     .setClassName(getPackageName(), "dev.vitanative.library.LibraryActivity")
@@ -521,6 +599,9 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
     private void prepareDriver() {''')
     java = trace.replace("game-hud-toggle", java, 'else if (action == 2) vitaKey(android.view.KeyEvent.KEYCODE_F1);',
                    'else if (action == 2 && gameHud != null) gameHud.cycle();')
+    java = trace.replace("game-touch-hud", java,
+                   'private boolean vitaOverlayTouch(android.view.MotionEvent event) { return false; }',
+                   'private boolean vitaOverlayTouch(android.view.MotionEvent event) { return gameHud != null && gameHud.containsTouch(event); }')
     java = trace.replace("game-disable-native-overlay", java, 'applyChoice(options, "fps_overlay", "RECOMP_OSD", "0", "1", "2");',
                    'Os.setenv("RECOMP_OSD", "0", true);')
     import re as capture_re
@@ -531,6 +612,15 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
         java = java[:at] + f'''
         if (({event}.getKeyCode() == android.view.KeyEvent.KEYCODE_F9 || {event}.getKeyCode() == android.view.KeyEvent.KEYCODE_F10)
                 && captureTools().key({event})) return true;
+        if (vitaQuickMenuPad({event})) return true;
+        if ({event}.getKeyCode() == android.view.KeyEvent.KEYCODE_F10
+                || {event}.getKeyCode() == android.view.KeyEvent.KEYCODE_F1) {{
+            if ({event}.getAction() == android.view.KeyEvent.ACTION_UP) {{
+                if ({event}.getKeyCode() == android.view.KeyEvent.KEYCODE_F10) vitaOpenQuickSettings();
+                else if (gameHud != null) gameHud.cycle();
+            }}
+            return true;
+        }}
 ''' + java[at:]
     else:
         java = java.rstrip()[:-1] + '''
@@ -541,6 +631,15 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
     }
 }'''
     if split:
+        java = trace.replace("patch-quick-hold", java, "return saveSession != null;",
+                             "return saveSession != null || patchedGame != null;")
+        java = trace.replace("patch-restart-identity", java, "private void vitaRestartIdentity(android.content.Intent restart) {}",
+                             """private void vitaRestartIdentity(android.content.Intent restart) {
+        if (patchedGame == null) return;
+        restart.putExtra("origin", ":patchgame")
+               .putExtra("profile", patchedGame.profile())
+               .putExtra("selection", patchedGame.selection());
+    }""")
         java = trace.replace("patch-ticket-before-native", java, '        try { prepare(); } catch (Exception e)', '''        if (this instanceof PatchedNativActivity) {
             patchedGame = dev.vitanative.library.PatchPlayActivity.take(getIntent().getStringExtra(
                     dev.vitanative.library.PatchPlayActivity.TICKET));
@@ -557,6 +656,8 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
                 Toast.makeText(this, "Patch launch expired or could not start. Choose Play patched again.",
                         Toast.LENGTH_LONG).show();
                 finish();
+            } else if (!isFinishing()) {
+                gameHud = new dev.vitanative.library.GameHud(this);
             }
             return;
         }
@@ -661,6 +762,8 @@ def add_activities(manifest, features, *, title, label, builder=False, debuggabl
     app = manifest.find('application')
     app.set(NS + 'debuggable', 'true' if debuggable else 'false')
     app.set(NS + 'extractNativeLibs', 'true')  # AdrenoTools needs a filesystem path for its hooks.
+    ET.SubElement(app, 'activity', {NS + 'name': '.GameRestartActivity', NS + 'exported': 'false',
+                                   NS + 'excludeFromRecents': 'true'})
     common = {'exported': 'false', 'process': ':game', 'screenOrientation': 'sensorLandscape',
               'theme': '@style/VitaNativeFullscreen',
               'taskAffinity': manifest.attrib['package'] + '.' + title.lower()}

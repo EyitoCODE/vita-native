@@ -19,7 +19,7 @@ public final class PatchPlayActivity extends Activity {
     private Thread worker;
     private volatile boolean stopped;
 
-    public record Prepared(PatchLaunchRoute route, PatchLaunchSpec config, String title) implements AutoCloseable {
+    public record Prepared(PatchLaunchRoute route, PatchLaunchSpec config, String title, String profile, String selection) implements AutoCloseable {
         public java.util.List<String> arguments() { return config.arguments(); }
         public java.util.Map<String, String> environment() { return config.environment(); }
         @Override public void close() throws IOException { route.close(); }
@@ -63,7 +63,7 @@ public final class PatchPlayActivity extends Activity {
             var config = route.prepare(this::checkpoint);
             PatchBuildIdentity.selected(this, profile, title, selection);
             checkpoint();
-            var prepared = new Prepared(route, config, title);
+            var prepared = new Prepared(route, config, title, profile, selection);
             // The worker owns the route until the main looper accepts the handoff.
             if (MAIN.post(() -> dispatch(prepared))) route = null;
         } catch (InterruptedException cancelled) {

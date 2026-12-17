@@ -18,7 +18,7 @@ final class GamePreferences {
             Map.entry("ratio_w",9999), Map.entry("ratio_h",9999),
             Map.entry("output_w",3840), Map.entry("output_h",2160),
             Map.entry("render_scale",6), Map.entry("post_aa",2), Map.entry("exact_half",2),
-            Map.entry("fps_overlay",3), Map.entry("hud_position",4), Map.entry("hud_size",3),
+            Map.entry("fps_overlay",4), Map.entry("hud_position",4), Map.entry("hud_size",3),
             Map.entry("hud_opacity",3), Map.entry("shader_build",3), Map.entry("shader_warmup",3),
             Map.entry("pipelines",3), Map.entry("lsfg",3), Map.entry("adaptive_fg",2),
             Map.entry("dynamic_scale",3), Map.entry("cpu_hint",2), Map.entry("zero_scale",3),

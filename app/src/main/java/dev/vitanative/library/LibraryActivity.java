@@ -86,7 +86,7 @@ public final class LibraryActivity extends Activity {
     private static final String[] RENDER_SCALES = {"Default", "1× · 960 × 544",
             "2× · 1920 × 1088", "3× · 2880 × 1632", "4× · 3840 × 2176", "5× · 4800 × 2720", "6× · 5760 × 3264"};
     private static final String[] GRAPHICS_TOGGLE = {"Default", "Off", "On"};
-    private static final String[] OSD_CHOICES = {"Default", "Off", "Basic", "Full"};
+    private static final String[] OSD_CHOICES = {"Default", "Off", "Basic", "Full", "FPS only"};
     private static final String SHOULDER_NAV = "shoulder_navigation";
     private static final String MY_GAMES_ONLY = "library_my_games_only";
     private static final String STARTUP = "startup";

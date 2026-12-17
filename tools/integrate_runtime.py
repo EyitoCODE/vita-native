@@ -91,7 +91,7 @@ SIDEBAR = r'''
             vitaEdgeX = event.getX();
             vitaEdgeY = event.getY();
             int width = getWindow().getDecorView().getWidth();
-            vitaEdge = vitaQuickOpen() ? 0 : vitaEdgeX < edge ? 1 : vitaEdgeX > width - edge ? -1 : 0;
+            vitaEdge = vitaQuickOpen() || vitaOverlayTouch(event) ? 0 : vitaEdgeX < edge ? 1 : vitaEdgeX > width - edge ? -1 : 0;
         }
         if (vitaSwipeConsumed) return true;
         if (action == android.view.MotionEvent.ACTION_POINTER_DOWN) vitaEdge = 0;
@@ -106,7 +106,7 @@ SIDEBAR = r'''
             super.dispatchTouchEvent(cancel);
             cancel.recycle();
             if (side > 0) showVitaPanel();
-            else vitaKey(android.view.KeyEvent.KEYCODE_F10);
+            else vitaOpenQuickSettings();
             return true;
         }
         if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) vitaEdge = 0;
@@ -135,7 +135,7 @@ SIDEBAR = r'''
         if (code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_BUTTON_MODE) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
                 boolean held = event.getEventTime() - event.getDownTime() >= 500;
-                if (held || vitaQuickOpen()) vitaKey(android.view.KeyEvent.KEYCODE_F10);
+                if (held || vitaQuickOpen()) vitaOpenQuickSettings();
                 else showVitaPanel();
             }
             return true;
@@ -143,12 +143,20 @@ SIDEBAR = r'''
         return super.dispatchKeyEvent(event);
     }
 
+    private void vitaOpenQuickSettings() {
+        vitaKey(android.view.KeyEvent.KEYCODE_F10);
+    }
+
+    private boolean vitaOverlayTouch(android.view.MotionEvent event) { return false; }
+
     private void vitaKey(int key) {
         super.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key));
         super.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, key));
     }
 
-    private void showVitaPanel() {
+    private void showVitaPanel() { showVitaPanel(false); }
+
+    private void showVitaPanel(boolean diagnostics) {
         if (vitaPanel || isFinishing()) return;
         vitaPanel = true;
         android.app.Dialog panel = new android.app.Dialog(this);
@@ -161,7 +169,7 @@ SIDEBAR = r'''
         surface.setCornerRadius(pad);
         box.setBackground(surface);
         android.widget.TextView title = new android.widget.TextView(this);
-        title.setText("Game session");
+        title.setText(diagnostics ? "Capture & diagnostics" : "Game session");
         title.setTextColor(0xFFE8F6FF);
         title.setTextSize(22);
         title.setAccessibilityHeading(true);
@@ -210,7 +218,7 @@ SIDEBAR = r'''
                 panel.dismiss();
                 if (action == 0 && vitaSessionHeld) vitaHoldGame(false);
                 else if (action == 5) vitaHoldGame(true);
-                else if (action == 1) vitaKey(android.view.KeyEvent.KEYCODE_F10);
+                else if (action == 1) vitaOpenQuickSettings();
                 else if (action == 2) vitaKey(android.view.KeyEvent.KEYCODE_F1);
                 else if (action == 3) vitaKey(android.view.KeyEvent.KEYCODE_F12);
                 else if (action == 4) new android.app.AlertDialog.Builder(this)
@@ -230,9 +238,13 @@ SIDEBAR = r'''
         scroll.addView(box);
         panel.setContentView(scroll);
         panel.setOnDismissListener(dialog -> vitaPanel = false);
+        if (diagnostics) panel.setOnCancelListener(dialog -> getWindow().getDecorView().post(this::showVitaPanel));
         panel.setOnKeyListener((dialog, key, event) -> {
             if (key == android.view.KeyEvent.KEYCODE_BUTTON_B || key == android.view.KeyEvent.KEYCODE_BUTTON_MODE) {
-                if (event.getAction() == android.view.KeyEvent.ACTION_UP) panel.dismiss();
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                    panel.dismiss();
+                    if (diagnostics) showVitaPanel();
+                }
                 return true;
             }
             android.view.View focus = panel.getCurrentFocus();
