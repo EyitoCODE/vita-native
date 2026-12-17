@@ -2,6 +2,18 @@
 
 **On hold.** No current candidate has passed. Wait for explicit authorization and the final pre-release window. Run all affected features together on the same candidate. Repeat affected checks if it changes.
 
+## Source checks
+
+The **Check Vita Native source** GitHub workflow runs Python and Java host suites on pull requests to `main` or `develop/v0.15.0` and pushes to the development branch. It compiles app sources and resources against API 35 and checks source version metadata. It uses synthetic fixtures; no APK, release key, game dump, firmware or device is needed.
+
+Run the same checks with Python 3.11+, JDK 17 on PATH, Android SDK platform 35 and build-tools 35.0.0:
+
+```powershell
+python -B tools/host_checks.py --android $env:VN_ANDROID_JAR --build-tools $env:VN_BUILD_TOOLS
+```
+
+Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects skips with `--require-all`. Windows or a machine without a graphical display can report local fixture skips. The updater test is compiled here but run on Android in batch 1. Signing, installation, upgrades and gameplay are separate release gates.
+
 ## Evidence to collect
 
 Record the candidate revision and APK hash, runtime and builder versions, device, OS, driver revision, game region and update, settings, scene, observations and unresolved failures. Keep sensitive logs local. Mark unavailable devices unverified.

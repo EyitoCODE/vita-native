@@ -4,7 +4,7 @@ The public release uses the `dev.vitanative.library` application ID. The RP6 dev
 
 ## Develop on the RP6
 
-1. Make feature changes on a branch based on `main`. Reserve the [host-side tests](../CONTRIBUTING.md#build-and-test-a-change) and device checks below for the authorized final release candidate immediately before pushing a GitHub release. Test affected features together and repeat affected checks after any candidate changes.
+1. Make feature changes on a branch based on `main`. Run [source checks](../TESTING.md#source-checks) before review. Reserve signed package and device checks for the authorized final release candidate. Test affected features together and repeat affected checks after any candidate changes.
 2. Build with the [direct Android builder inputs](building.md#build-on-the-handheld) and add `--rp6-dev` to the command. The output is `build/vita-native-rp6-dev.apk`. Use the same local debug signing key for updates to that dev install.
 3. Install with `adb install -r build/vita-native-rp6-dev.apk`. Verify fresh setup or an in-place update as applicable. Exercise the feature and a relevant existing flow on the RP6.
 4. Open a PR into `main`. Merge the reviewed source after the checks pass. Prepare the release APK separately from the merged commit.
@@ -26,6 +26,10 @@ apksigner verify --verbose --print-certs build/vita-native-release.apk
 6. Test the signed APK on a clean install and over the previous release with `adb install -r`. Before updating, record a linked Vita3K folder, a non-default per-game preference, and a built game with a known save. After updating, verify the same folder opens, the preference survives, the existing game launches, and the save reloads. Export a ZIP before and after when comparing save contents. Test a representative retail game outside the previously tested US titles before making regional compatibility claims.
 7. Draft the GitHub prerelease against the tested commit. Use a tag such as `v0.1.0` and the matching signed attachment `vita-native-0.1.0.apk`. Attach its SHA-256 checksum and applicable notice or source files. The in-app checker reads published releases, including experimental prereleases, and requires the GitHub APK asset digest. Publish after the owner signs off on the license, artifact, and repository visibility.
 8. Attach the root [`recompa.json`](../recompa.json) alongside the signed APK on every public release. Validate changes against the [Recompa schema](https://recompa.app/schema/recompa.json). Keep the `recompa` repository topic so the catalog can discover the release. [Recompa publishing guide](https://recompa.app/sdk/)
+
+## 0.15.0 upgrade gate
+
+Verify the frozen production APK and its signer against the exact previous APK you intend to upgrade. Use a genuinely spare device with a disposable save, linked game folder, non-default setting and existing playable build. A second Android profile does not isolate the production APK version. Record the before/after hashes and confirm the existing game launches and loads the disposable save after upgrading. If the release key or spare device is unavailable, leave this gate unverified. Source checks or a separately signed QA APK cannot verify a production update.
 
 ## Public 0.13.0 RC4 distribution profile
 

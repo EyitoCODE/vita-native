@@ -108,6 +108,28 @@ def save_presented_frames(path, intervals):
         )
 
 
+def compile_java_tests(t, android, aapt, cmd, *, all_app=False):
+    """Compile real app resources and Java tests against the installed SDK."""
+    manifest = (APP / "AndroidManifest.xml").read_text(encoding="utf8")
+    (t / "AndroidManifest.xml").write_text(manifest.replace("<manifest ", f'<manifest package="{JAVA_PKG}" ', 1)
+                                           .replace("$" + "{applicationId}", JAVA_PKG), encoding="utf8")
+    cmd(aapt, "compile", "--dir", APP / "res", "-o", t / "res.zip")
+    cmd(aapt, "link", "-I", android, "--manifest", t / "AndroidManifest.xml",
+        "--java", t, "-o", t / "resources.apk", t / "res.zip")
+    classes = t / "classes"
+    classes.mkdir()
+    resources = list(t.rglob("R.java"))
+    require(resources, "aapt2 did not generate R.java")
+    sources = [*resources, *(ROOT / "tests" / (name + ".java") for name in TESTS)]
+    if all_app:
+        sources.extend(sorted((APP / "java").rglob("*.java")))
+    args = t / "sources.txt"
+    args.write_text("".join(f'"{path.as_posix()}"\n' for path in sources), encoding="utf8")
+    cmd("javac", "--release", "17", "-encoding", "UTF-8", "-cp", android,
+        "-sourcepath", APP / "java", "-d", classes, "@" + str(args))
+    return classes
+
+
 class Batch:
     def __init__(self, args, tmp):
         self.a, self.tmp = args, tmp
@@ -242,19 +264,7 @@ class Batch:
             self.shell("rm", "-f", remote)
 
     def java_classes(self):
-        t = self.tmp
-        manifest = (APP / "AndroidManifest.xml").read_text(encoding="utf8")
-        (t / "AndroidManifest.xml").write_text(manifest.replace("<manifest ", f'<manifest package="{JAVA_PKG}" ', 1)
-                                               .replace("$" + "{applicationId}", JAVA_PKG), encoding="utf8")
-        self.cmd(self.build_tool("aapt2"), "compile", "--dir", APP / "res", "-o", t / "res.zip")
-        self.cmd(self.build_tool("aapt2"), "link", "-I", self.a.android, "--manifest", t / "AndroidManifest.xml",
-                 "--java", t, "-o", t / "resources.apk", t / "res.zip")
-        classes = t / "classes"
-        classes.mkdir()
-        self.cmd("javac", "--release", "17", "-encoding", "UTF-8", "-cp", self.a.android,
-                 "-sourcepath", APP / "java", "-d", classes, *t.rglob("R.java"),
-                 *(ROOT / "tests" / (name + ".java") for name in TESTS))
-        return classes
+        return compile_java_tests(self.tmp, self.a.android, self.build_tool("aapt2"), self.cmd)
 
     def java_host_test(self, name, *fixture_paths):
         self.cmd("java", "-ea", "-cp", os.pathsep.join(map(str, [self.tmp / "classes", self.a.android])),

@@ -1,0 +1,33 @@
+name: Check Vita Native source
+on:
+  pull_request:
+    branches: [main, 'develop/v0.15.0']
+  push:
+    branches: ['develop/v0.15.0']
+permissions:
+  contents: read
+concurrency:
+  group: source-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    name: Host regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up headless UI test prerequisites
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null || ! /usr/bin/python3 -c 'import tkinter'; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y xvfb xauth python3-tk
+          fi
+      - name: Compile app sources and run synthetic host fixtures
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          xvfb-run -a /usr/bin/python3 -B tools/host_checks.py --require-all \
+            --android "$ANDROID_HOME/platforms/android-35-ext15/android.jar" \
+            --build-tools "$ANDROID_HOME/build-tools/35.0.0"
