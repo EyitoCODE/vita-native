@@ -157,14 +157,6 @@ public final class GameHud extends View {
         if (level > 0 && isAttachedToWindow() && getWindowVisibility() == VISIBLE) post(tick);
     }
 
-    private double lowRate(int divisor) {
-        int n = count / divisor;
-        if (n == 0) return 0;
-        double sum = 0;
-        for (int i = count - n; i < count; i++) sum += sorted[i];
-        return 1000*n/sum;
-    }
-
     private void sample() {
         long flips;
         try { flips = snapshot(times); }
@@ -207,13 +199,14 @@ public final class GameHud extends View {
             frame = rate == 0 ? "—" : String.format(Locale.US, "%.1f ms", ms);
             System.arraycopy(history, 0, sorted, 0, count);
             Arrays.sort(sorted, 0, count);
-            double one = lowRate(100);
-            low = count < 100 ? "—" : Long.toString(Math.round(one));
+            double one = HudPercentiles.lowRate(sorted, count, 100);
+            low = Double.isFinite(one) ? Long.toString(Math.round(one)) : "—";
             slow = one > 0 && one < rate * 0.85;
             if (recording.size() == 1800) recording.removeFirst();
-            recording.addLast(String.format(Locale.US, "%d,%.2f,%s,%s,%.2f,%.2f,%.2f,%d,%s,%s\n",
+            recording.addLast(String.format(Locale.US, "%d,%.2f,%s,%s,%.2f,%s,%s,%d,%s,%s\n",
                     now, rate, valid ? Math.round(extra) : "", valid ? Math.round(output) : "",
-                    ms, one, lowRate(1000), hitches, fg == null ? "Off" : FrameGeneration.engineName(),
+                    ms, HudPercentiles.csvValue(one),
+                    HudPercentiles.csvValue(HudPercentiles.lowRate(sorted, count, 1000)), hitches, fg == null ? "Off" : FrameGeneration.engineName(),
                     shaderColumns() + "," + pipelineColumns()));
             last = now;
         }

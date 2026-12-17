@@ -25,7 +25,7 @@ PRODUCTION_PKG = JAVA_PKG
 HOST_TESTS = ("BuildArchiveTest", "HostedSavesTest", "GameUpdateRecoveryTest", "HostedBuildPublicationTest", "StorageCopyTest", "VitaDumpTest", "FirmwareArchiveTest",
               "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "BuildPreflightTest", "BuildSourceInfoTest", "LibraryGridTest", "LibraryVisibilityTest", "DualSenseSignalsTest", "SettingsValuesTest", "TrophyCatalogTest", "OnlineLaunchTest",
               "AchievementChimePcmTest", "CpuTemperatureTest", "PatchPlansTest",
-              "Vita3kTrophyImportTest", "SetupTrophyDiscoveryTest", "GuestFrameTraceTest", "FreeSpaceFilesTest", "BuildResultPolicyTest", "BuildQueueRecoveryTest", "UpdateCheckScheduleTest", "CompatibilityReportTextTest")
+              "Vita3kTrophyImportTest", "SetupTrophyDiscoveryTest", "GuestFrameTraceTest", "FreeSpaceFilesTest", "BuildResultPolicyTest", "BuildQueueRecoveryTest", "UpdateCheckScheduleTest", "CompatibilityReportTextTest", "HudPercentilesTest")
 TESTS = (*HOST_TESTS, "UpdateReleaseTest")
 
 
