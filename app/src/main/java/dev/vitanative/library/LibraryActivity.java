@@ -663,7 +663,15 @@ public final class LibraryActivity extends Activity {
                 .setMessage(link + "\n\n" + actions
                         + "\n\nGames and DLC are not copied or built here. Emulator settings, caches and online account data are not copied. The source is never changed.")
                 .setNegativeButton("Cancel", null);
-        review.setPositiveButton(users.size() > 1 ? "Choose source user" : "Link and continue", (d, which) -> {
+        if (users.size() == 1) {
+            // Games, DLC and licenses do not require a save/trophy import.
+            // Keep that choice available even when the source has only one user.
+            review.setNeutralButton("Link without user data",
+                    (dialog, index) -> confirmVita3kSetup(files, tree, source, null));
+        }
+        String linkAction = users.size() > 1 ? "Choose source user"
+                : users.isEmpty() ? "Link and continue" : "Link and import user data";
+        review.setPositiveButton(linkAction, (d, which) -> {
             if (users.size() > 1) {
                 String[] names = users.stream().map(user -> "User " + user.name() + " · "
                         + (user.saveDirectory() == null ? "trophies only" : user.hasTrophies() ? "saves and trophies" : "saves only"))

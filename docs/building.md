@@ -159,7 +159,7 @@ A compatible game's session menu can export the current and previous logs via **
 
 Open the existing **Vita Native** or **Vita Native (1)** directory in the Android picker and select **Reuse folder**. For a separate destination, choose a parent and select **Create subfolder**. Sync writes local archives over matching names. Restore any older saves you need before syncing.
 
-Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Choose the storage folder containing `ux0` (such as a Vita folder on an SD card), then open a supported title and choose Build. The app can reuse the linked game folder without selecting its files again. Game data, DLC, and saves are copied when needed. Vita Native writes its changes to its own storage.
+Linking Vita3K or Vita3K Plus grants Vita Native read access to the source. Choose the storage folder containing `ux0` (such as a Vita folder on an SD card), then open a supported title and choose Build. The app can reuse the linked game folder without selecting its files again. Choose **Link without user data** if you only want games, DLC, and matching licenses. Vita Native copies game data when needed and writes its changes to its own storage.
 
 Vita3K can run games whose executable is still encrypted inside a SELF container. A separately configured local build with game-license support can look up the matching base-game license in the linked library and prepare the executable in Vita Native's staged copy. Firmware-only builds cannot decrypt those executables. Neither path edits the original Vita3K folder or guarantees every title can be recompiled and played.
 
