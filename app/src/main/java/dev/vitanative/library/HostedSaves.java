@@ -145,19 +145,50 @@ public final class HostedSaves {
     }
 
     void finishAutomaticBackup() throws IOException {
+        finishAutomaticBackup(Instant.now());
+    }
+
+    void finishAutomaticBackup(Instant now) throws IOException {
         Path pending = root.resolve(".auto-pending");
         if (!Files.isRegularFile(pending)) return;
         try (var session = openSession(3500)) {
             if (!Files.isRegularFile(pending)) return;
-            String saved = snapshot("automatic");
+            snapshot("automatic", now);
             Files.deleteIfExists(pending);
-            if (saved == null) return;
-            int keep = 4;
-            for (String name : backups()) {
-                if (!name.equals(saved) && name.contains("_" + title + "_automatic_") && keep-- <= 0)
-                    Files.deleteIfExists(backupFile(name));
+        }
+    }
+
+    List<AutoSaveRetention.Item> reviewAutomaticBackups() throws IOException {
+        return reviewAutomaticBackups(Instant.now());
+    }
+
+    List<AutoSaveRetention.Item> reviewAutomaticBackups(Instant now) throws IOException {
+        if (!localBackupFolder()) return List.of();
+        try (var session = acquireSession(0, false)) {
+            return AutoSaveRetention.review(backups, title, now);
+        }
+    }
+
+    AutoSaveRetention.Result removeReviewedAutomaticBackups(List<AutoSaveRetention.Item> approved,
+                                                             Instant now) throws IOException {
+        if (approved.isEmpty()) return new AutoSaveRetention.Result(0, 0, 0);
+        if (!localBackupFolder()) return new AutoSaveRetention.Result(0, approved.size(), 0);
+        try (var session = acquireSession(0, false)) {
+            return AutoSaveRetention.remove(backups, title, now, List.copyOf(approved));
+        }
+    }
+
+    // Only inspect the app-private backup directory: never follow a redirected title or backup folder.
+    private boolean localBackupFolder() throws IOException {
+        for (Path folder : List.of(root.getParent(), root, backups)) {
+            try {
+                var attrs = Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!attrs.isDirectory()) throw new IOException("The local backup folder is unavailable.");
+            } catch (NoSuchFileException missing) {
+                return false;
             }
         }
+        return true;
     }
 
     String backup() throws IOException {
@@ -291,9 +322,14 @@ public final class HostedSaves {
 
     // The caller holds the session lock so a title cannot change these files during export.
     void writeSnapshot(java.io.OutputStream output, List<Path> entries) throws IOException {
+        writeSnapshot(output, entries, null);
+    }
+
+    private void writeSnapshot(java.io.OutputStream output, List<Path> entries, String comment) throws IOException {
         try (var zip = new ZipOutputStream(new java.io.FilterOutputStream(output) {
             @Override public void close() throws IOException { flush(); }
         })) {
+            if (comment != null) zip.setComment(comment);
             zip.putNextEntry(new ZipEntry(TITLE_MARKER));
             zip.write(title.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
@@ -309,15 +345,22 @@ public final class HostedSaves {
     }
 
     private String snapshot(String reason) throws IOException {
+        return snapshot(reason, Instant.now());
+    }
+
+    private String snapshot(String reason, Instant now) throws IOException {
         List<Path> entries = snapshotEntries();
         if (entries.isEmpty()) return null;
         Files.createDirectories(backups);
-        String name = BACKUP_TIME.format(Instant.now()) + "_" + title + "_" + reason
-                + "_" + UUID.randomUUID().toString().substring(0, 8) + ".zip";
+        boolean automatic = "automatic".equals(reason);
+        String suffix = automatic
+                ? "v1-" + now.toEpochMilli() + "-" + UUID.randomUUID()
+                : UUID.randomUUID().toString().substring(0, 8);
+        String name = BACKUP_TIME.format(now) + "_" + title + "_" + reason + "_" + suffix + ".zip";
         Path temporary = Files.createTempFile(backups, ".backup-", ".part");
         try {
             try (FileOutputStream output = new FileOutputStream(temporary.toFile())) {
-                writeSnapshot(output, entries);
+                writeSnapshot(output, entries, automatic ? AutoSaveRetention.marker(name) : null);
                 output.getFD().sync();
             }
             move(temporary, backupFile(name));

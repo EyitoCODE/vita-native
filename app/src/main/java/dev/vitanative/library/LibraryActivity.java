@@ -1899,7 +1899,7 @@ public final class LibraryActivity extends Activity {
         heading(page, "Back up", 18, TEXT);
         var autoPrefs = getSharedPreferences("automatic-backups", MODE_PRIVATE);
         boolean auto = autoPrefs.getBoolean(game.titleId(), false);
-        settingRow(page, "Automatic backups", auto ? "On · keep five local copies after returning to the library" : "Off", () -> {
+        settingRow(page, "Automatic backups", auto ? "On: make a local copy after returning to the library" : "Off", () -> {
             autoPrefs.edit().putBoolean(game.titleId(), !auto).apply();
             refreshSettings(false);
         });
@@ -1915,6 +1915,9 @@ public final class LibraryActivity extends Activity {
                             .setPositiveButton("Export ZIP", (dialog, which) -> openSavePicker(game, name))
                             .show();
                 }));
+        settingRow(page, "Review older automatic backups",
+                "Remove eligible local restore points after reviewing them.",
+                () -> reviewAutomaticSaveBackups(game, saves));
         heading(page, "Restore", 18, TEXT);
         settingRow(page, getString(R.string.restore_saves), "Replace the current save with a local backup",
                 () -> runSaveTask(saves::backups, names -> chooseSaveBackup(game, saves, names)));
@@ -2041,6 +2044,45 @@ public final class LibraryActivity extends Activity {
                 ? "Vita Native private storage" : "Standalone app storage", () -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Save location", path));
         }).setContentDescription("Copy save path for " + game.name());
+    }
+
+    private void reviewAutomaticSaveBackups(Game game, HostedSaves saves) {
+        runSaveTask(saves::reviewAutomaticBackups, items -> {
+            String policy = "The newest " + AutoSaveRetention.KEEP + " marked automatic backups and those less than "
+                    + AutoSaveRetention.MIN_DAYS + " days old are kept. Current saves, manual backups, safety copies, "
+                    + "older unmarked backups, and external copies are not removed.";
+            var preview = new AlertDialog.Builder(this).setTitle("Older automatic backups")
+                    .setNegativeButton(getString(R.string.cancel), null);
+            if (items.isEmpty()) {
+                preview.setMessage("No automatic backups are eligible for this game.\n\n" + policy).show();
+                return;
+            }
+            var detail = new StringBuilder(game.name()).append("\n\n");
+            for (var item : items) {
+                String date = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(item.createdMillis()));
+                detail.append(date).append("  (")
+                        .append(android.text.format.Formatter.formatFileSize(this, item.bytes())).append(")\n");
+            }
+            detail.append("\n").append(policy)
+                    .append("\n\nDeleting these local copies removes them from Restore saves on this device.");
+            preview.setMessage(detail).setPositiveButton("Delete listed copies", (dialog, which) ->
+                    new AlertDialog.Builder(this).setTitle("Delete these " + items.size() + " local copies?")
+                            .setMessage("You will no longer be able to restore from these local copies. "
+                                    + "Any external copies stay where they are.")
+                            .setNegativeButton(getString(R.string.cancel), null)
+                            .setPositiveButton("Delete copies", (confirmation, action) -> runSaveTask(
+                                    () -> saves.removeReviewedAutomaticBackups(items, java.time.Instant.now()),
+                                    result -> {
+                                        String message = "Removed " + result.removed() + " local automatic backups ("
+                                                + android.text.format.Formatter.formatFileSize(this, result.bytes())
+                                                + ").";
+                                        if (result.skipped() > 0) {
+                                            message += " Skipped " + result.skipped()
+                                                    + " copies that changed or are no longer eligible.";
+                                        }
+                                        saveResult(message);
+                                    })).show()).show();
+        });
     }
 
     private void chooseSaveBackup(Game game, HostedSaves saves, List<String> names) {

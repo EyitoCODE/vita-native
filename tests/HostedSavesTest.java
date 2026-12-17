@@ -114,6 +114,7 @@ public final class HostedSavesTest {
             }), "automatic import stages a save before the title is built");
             check(Files.readString(futureBuild.location().resolve(".slot1")).equals("native slot"),
                     "automatic import preserves a supplied native slot");
+            automaticRetention(root);
             oversizedExistingSave(root);
             stagedTreeLimits(root);
             System.out.println("Hosted save tests passed.");
@@ -122,6 +123,58 @@ public final class HostedSavesTest {
                 for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+    }
+
+    private static void automaticRetention(Path root) throws Exception {
+        var now = java.time.Instant.parse("2026-12-17T00:00:00Z");
+        var saves = new HostedSaves(root.resolve("retention").toFile(), TITLE);
+        Path live = Files.createDirectories(saves.location()).resolve(SAVE);
+        Files.writeString(live, "live");
+        check(saves.reviewAutomaticBackups(now).isEmpty(), "no backup folder, no cleanup");
+        String manual = saves.backup();
+        Path manualFile = saves.backupFile(manual);
+        Path local = manualFile.getParent();
+        Path legacy = local.resolve("2024-12-01_00-00-00_" + TITLE + "_automatic_aabb2233.zip");
+        Files.copy(manualFile, legacy);
+        Path forged = local.resolve("2024-12-01_00-00-00_" + TITLE
+                + "_automatic_v1-1733011200000-12345678-1234-1234-1234-123456789abc.zip");
+        Files.copy(manualFile, forged); // A filename alone is never enough.
+        var automatic = new java.util.ArrayList<String>();
+        for (int age : new int[]{90, 89, 88, 87, 86, 85, 84, 5}) {
+            saves.requestAutomaticBackup();
+            var created = now.minus(age, java.time.temporal.ChronoUnit.DAYS);
+            saves.finishAutomaticBackup(created);
+            String name = saves.backups().stream().filter(file -> file.contains("_automatic_v1-" + created.toEpochMilli()))
+                    .findFirst().orElseThrow();
+            automatic.add(name);
+            Files.setLastModifiedTime(saves.backupFile(name), java.nio.file.attribute.FileTime.from(created));
+            if (automatic.size() <= 5)
+                check(saves.reviewAutomaticBackups(now).isEmpty(), "five or fewer backups must not be offered");
+        }
+        check(saves.backups().containsAll(automatic), "automatic snapshot creation never prunes");
+        var preview = saves.reviewAutomaticBackups(now);
+        check(preview.size() == 3, "only three older marked snapshots are eligible");
+        check(preview.stream().allMatch(item -> Files.exists(local.resolve(item.name()))), "review does not delete");
+        Path first = saves.backupFile(automatic.get(0));
+        Path second = saves.backupFile(automatic.get(1));
+        Path mirror = Files.copy(first, root.resolve("external-copy.zip"));
+        byte[] externalBytes = Files.readAllBytes(mirror);
+        Files.setLastModifiedTime(second, java.nio.file.attribute.FileTime.from(now));
+        try (var busy = saves.openSession()) {
+            expectFailure(() -> saves.removeReviewedAutomaticBackups(preview, now));
+        }
+        var result = saves.removeReviewedAutomaticBackups(preview, now);
+        check(result.removed() == 2 && result.skipped() == 1, "only unchanged approved items removed");
+        check(Files.notExists(first) && Files.exists(second), "leave changed backup intact");
+        check(Files.exists(manualFile) && Files.exists(legacy) && Files.exists(forged), "manual, legacy, ambiguous kept");
+        check(java.util.Arrays.equals(Files.readAllBytes(mirror), externalBytes), "external copied backup is unchanged");
+        check(Files.readString(live).equals("live"), "live save untouched");
+        check(automatic.subList(3, 8).stream().allMatch(savesFile -> Files.exists(local.resolve(savesFile))),
+                "keep five newest marked backups");
+        saves.restore(automatic.get(7));
+        check(Files.readString(live).equals("live"), "marked backups still restore through the normal ZIP path");
+        check(saves.backups().stream().anyMatch(name -> name.contains("_before-restore_")),
+                "safety backup from restoring remains available");
     }
 
     private static void oversizedExistingSave(Path root) throws Exception {
