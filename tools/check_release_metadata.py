@@ -8,10 +8,11 @@ import re
 import subprocess
 import sys
 
+from android_version import RELEASE_VERSION, require_newer
+
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCTION_ID = "dev.vitanative.library"
-STABLE = re.compile(r"v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 
 
 def digest(path):
@@ -23,7 +24,7 @@ def digest(path):
 
 
 def check(args):
-    if not STABLE.fullmatch(args.tag):
+    if not args.tag.startswith("v") or not RELEASE_VERSION.fullmatch(args.tag[1:]):
         raise ValueError("Use a stable three-part tag, for example v0.13.0.")
     version = args.tag[1:]
     expected_name = f"vita-native-{version}.apk"
@@ -44,8 +45,7 @@ def check(args):
     if fields.get("versionName") != version:
         raise ValueError(f"APK versionName must be {version}; do not rename an older APK.")
     code = int(fields["versionCode"])
-    if min(args.previous_version_code) < 1 or code <= max(args.previous_version_code):
-        raise ValueError("APK versionCode must be higher than every supplied upgrade baseline.")
+    require_newer(code, args.previous_version_code)
 
     actual = digest(args.apk)
     if args.sha256 and actual != args.sha256.lower():

@@ -126,7 +126,11 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
     return set(expected)
 
 
-def verify_apk(aapt, apk, **expected):
+def read_apk_manifest(aapt, apk):
     tree = subprocess.check_output([str(aapt), "dump", "xmltree", str(apk), "--file", "AndroidManifest.xml"],
                                    encoding="utf-8", timeout=30)
-    return verify(parse_xmltree(tree), **expected)
+    return parse_xmltree(tree)
+
+
+def verify_apk(aapt, apk, **expected):
+    return verify(read_apk_manifest(aapt, apk), **expected)

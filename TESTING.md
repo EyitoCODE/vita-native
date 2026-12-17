@@ -16,7 +16,7 @@ Linux CI uses a C compiler and a virtual display for the Tk fixtures and rejects
 
 ## Packaged APK manifest
 
-The PC packager reads the generated binary AndroidManifest.xml and stops before signing if the app ID, launcher/provider, private gameplay components, or build service do not match the chosen variant. It also checks that each declared class compiled. The manifest tests cover launcher-only, hosted, builder, and release-shaped configurations, including wrong process and exported-state fixtures. See the [generated manifest review](docs/reviews/2026-12-17-packaged-manifest-followup.md). This is not an Android launch or upgrade test.
+The PC packager reads the generated binary AndroidManifest.xml and stops before signing if the app ID, version, launcher/provider, private gameplay components, or build service do not match the chosen variant. Production unsigned assembly also requires an explicit list of upgrade baseline codes. See the [APK version follow-up](docs/reviews/2026-12-17-version-metadata-followup.md). It also checks that each declared class compiled. The manifest tests cover launcher-only, hosted, builder, and release-shaped configurations, including wrong process and exported-state fixtures. See the [generated manifest review](docs/reviews/2026-12-17-packaged-manifest-followup.md). This is not an Android launch or upgrade test.
 
 ## Recovery checks for the development candidate
 

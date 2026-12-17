@@ -6,26 +6,13 @@ import re
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 
+from android_version import source_version
 from release_checks import APP, JAVA_PKG, HOST_TESTS, ROOT, compile_java_tests
 
 
 def command(*args):
     subprocess.run(args, cwd=ROOT, check=True, timeout=180)
-
-
-def check_identity():
-    android = "{http://schemas.android.com/apk/res/android}"
-    manifest = ET.parse(APP / "AndroidManifest.xml").getroot()
-    gradle = (ROOT / "app/build.gradle").read_text(encoding="utf8")
-    for key, pattern in (
-        ("versionCode", r"^\s*versionCode\s+(\d+)\s*$"),
-        ("versionName", r"""^\s*versionName\s+['"]([^'"]+)['"]\s*$"""),
-    ):
-        values = re.findall(pattern, gradle, re.M)
-        if values != [manifest.get(android + key)]:
-            raise ValueError(f"{key} differs between Gradle and AndroidManifest.xml")
 
 
 def main():
@@ -47,7 +34,7 @@ def main():
     count = re.search(r"^Ran ([1-9]\d*) tests?\b", result.stdout, re.M)
     if result.returncode or not count or (args.require_all and re.search(r"\bskipped=\d+", result.stdout)):
         raise ValueError("Python suite failed, ran no cases, or skipped a required case")
-    check_identity()
+    source_version(APP / "AndroidManifest.xml", ROOT / "app/build.gradle")
     print("PASS Source version metadata", flush=True)
     with tempfile.TemporaryDirectory(prefix="vitanative-host-") as temp:
         classes = compile_java_tests(Path(temp), android, aapt, command, all_app=True)

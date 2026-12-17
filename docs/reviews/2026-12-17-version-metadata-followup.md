@@ -1,0 +1,7 @@
+# December 17 review follow-up: APK version metadata
+
+This addresses the version-drift portion of [baseline finding 12](2026-12-16/vita-015-review.md). Gradle and the direct AAPT2 packaging path still have their existing version declarations. Their values must agree before assembly starts. Source CI, APK assembly, and the final stable release checker now share the version rules, and assembly verifies both expected version fields directly against the generated binary manifest before signing. No version was bumped.
+
+Unsigned production packaging requires an explicit Android version code for each supported installed baseline, and the candidate code must exceed the highest supplied code. The gate does not discover those baselines or assert that the list supplied by the operator is complete. A later signed Android upgrade test must still confirm the exact previous artifact, signer, and behavior. The stable-release checker still separately verifies the matching tag, filename, package ID and optional pinned checksum.
+
+PC tests include mismatching source declarations, a duplicate declaration, wrong packaged version name or code, invalid codes, and rejection of equal or newer installed baselines. The release-mode rejection is exercised before SDK access. Only a separately named debug APK was assembled for verification; no production APK was signed or installed. The signed upgrade remains parked. Patch workflow trigger coverage is outside this change.

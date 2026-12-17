@@ -9,6 +9,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
+import android_version
 import apk_manifest_contract
 import hosted_android
 
@@ -74,7 +75,12 @@ def check_firmware_preview(builder, application_id, release_unsigned):
 
 def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None, builder=None,
           profile=None, application_id=PRODUCTION_ID, keystore=None, *, rp6_dev=False, release_unsigned=False,
-          test_game_patches=False, firmware_preview=False):
+          test_game_patches=False, firmware_preview=False, previous_version_codes=()):
+    version = android_version.source_version(APP / "AndroidManifest.xml", ROOT / "app/build.gradle")
+    if release_unsigned:
+        android_version.require_newer(version.code, previous_version_codes)
+    elif previous_version_codes:
+        raise ValueError("Upgrade baselines are only used with --release-unsigned.")
     if rp6_dev:
         if application_id != PRODUCTION_ID or release_unsigned:
             raise ValueError("The RP6 dev variant has a dedicated application ID")
@@ -164,8 +170,10 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         generated.mkdir()
         run(aapt, "link", "-I", android, "--manifest", manifest_path, "-A", assets,
             "--java", generated, "--custom-package", PRODUCTION_ID, "-o", unsigned, compiled)
-        registered = apk_manifest_contract.verify_apk(
-            aapt, unsigned, package=application_id, hosted_title=title,
+        packaged_manifest = apk_manifest_contract.read_apk_manifest(aapt, unsigned)
+        android_version.verify_packaged_version(packaged_manifest, version)
+        registered = apk_manifest_contract.verify(
+            packaged_manifest, package=application_id, hosted_title=title,
             builder=bool((muramasa or profile) and builder is not None),
             debuggable=not release_unsigned and title is not None,
         )
@@ -231,7 +239,13 @@ if __name__ == "__main__":
     variant.add_argument("--rp6-dev", action="store_true", help="Update the isolated RP6 dev package")
     variant.add_argument("--release-unsigned", action="store_true", help="Build an aligned production APK for separate signing")
     parser.add_argument("--keystore", type=Path, help="Existing Android debug keystore for an in-place update")
+    parser.add_argument("--previous-version-code", type=int, action="append", default=[],
+                        help="Known production upgrade baseline; repeat for each supported APK")
     args = parser.parse_args()
+    if args.release_unsigned and not args.previous_version_code:
+        parser.error("--release-unsigned requires --previous-version-code for every supported production baseline")
+    if args.previous_version_code and not args.release_unsigned:
+        parser.error("--previous-version-code requires --release-unsigned")
     if args.application_id and (args.rp6_dev or args.release_unsigned):
         parser.error("--application-id is only available for custom debug installs")
     if args.release_unsigned and (args.keystore or args.muramasa):
@@ -256,4 +270,4 @@ if __name__ == "__main__":
                 profile=args.profile.resolve() if args.profile else None, application_id=args.application_id or PRODUCTION_ID,
                 keystore=args.keystore.resolve() if args.keystore else None,
                 rp6_dev=args.rp6_dev, release_unsigned=args.release_unsigned, test_game_patches=args.test_game_patches,
-                firmware_preview=args.firmware_preview))
+                firmware_preview=args.firmware_preview, previous_version_codes=args.previous_version_code))
