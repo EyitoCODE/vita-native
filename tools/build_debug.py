@@ -9,6 +9,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
+import apk_manifest_contract
 import hosted_android
 
 
@@ -123,6 +124,7 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         sources = sorted((APP / "java").rglob("*.java"))
         assets = tmp / "app-assets"
         native = None
+        title = None
         # The plain launcher uses only app resources. Hosted builds add generated activities and native assets.
         if muramasa or profile:
             if profile:
@@ -162,8 +164,16 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
         generated.mkdir()
         run(aapt, "link", "-I", android, "--manifest", manifest_path, "-A", assets,
             "--java", generated, "--custom-package", PRODUCTION_ID, "-o", unsigned, compiled)
+        registered = apk_manifest_contract.verify_apk(
+            aapt, unsigned, package=application_id, hosted_title=title,
+            builder=bool((muramasa or profile) and builder is not None),
+            debuggable=not release_unsigned and title is not None,
+        )
         run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
             "-d", classes, *sources, *sorted(generated.rglob("*.java")))
+        for component in sorted(registered):
+            if not (classes / (component.replace(".", "/") + ".class")).is_file():
+                raise ValueError(f"Packaged manifest component did not compile: {component}")
         # Pass a single archive so Windows' CreateProcess length limit cannot truncate a large build.
         class_archive = tmp / "classes.jar"
         with zipfile.ZipFile(class_archive, "w", compression=zipfile.ZIP_DEFLATED) as archive:
