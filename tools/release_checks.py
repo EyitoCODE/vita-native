@@ -62,6 +62,23 @@ def verify_save_export(path, title, expected):
         require(archive.read("savedata0/fixture.dat") == expected, "Save bytes mismatch")
 
 
+def presentation_layers(output, package):
+    identity = re.compile(r"(?<![\w.])" + re.escape(package) + r"(?![\w.])")
+    layers = []
+    for line in output.splitlines():
+        name = line.strip()
+        if name.startswith("RequestedLayerState{"):
+            match = re.fullmatch(r"RequestedLayerState\{\S+ (.*?)(?: (?:parentId|relativeParentId|z)=.*)?\}", name)
+            if not match:
+                continue
+            name = match[1]
+        if ("SurfaceView" in name and identity.search(name)
+                and not name.startswith("Background for ") and name not in layers):
+            layers.append(name)
+    buffers = [name for name in layers if re.search(r"\(BLAST\)(?:#\d+)?$", name)]
+    return buffers or layers
+
+
 def presentation_sample(old, output):
     new = {int(p[1]) for line in output.splitlines() for p in [line.split()]
            if len(p) == 3 and p[1].isascii() and p[1].isdigit()
@@ -354,8 +371,7 @@ class Batch:
         self.manual("Cold/warm shaders, scaling, overlay, heat, battery and driver fallback")
 
     def frames(self, mode):
-        names = [s for s in self.shell("dumpsys", "SurfaceFlinger", "--list").splitlines()
-                 if re.search(r"(?<![\w.])" + re.escape(self.package) + r"(?![\w.])", s) and "SurfaceView" in s]
+        names = presentation_layers(self.shell("dumpsys", "SurfaceFlinger", "--list"), self.package)
         require(names, "No candidate SurfaceView")
         if len(names) > 1:
             print(*enumerate(names), sep="\n")

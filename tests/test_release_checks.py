@@ -53,6 +53,20 @@ class ReleaseChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Title mismatch"):
                 release_checks.verify_save_export(export, "PCSE99994", b"backup B")
 
+    def test_surface_layers_pick_buffer_not_container_or_background(self):
+        name = "SurfaceView[dev.vitanative.auditqa/Main]@0"
+        output = "\n".join([
+            f"RequestedLayerState{{abc {name}#12 parentId=11 z=-2}}",
+            f"RequestedLayerState{{abc {name}(BLAST)#13 parentId=12}}",
+            f"RequestedLayerState{{Background for abc {name}#14 parentId=12}}",
+            "SurfaceView[dev.vitanative.auditqa.other/Main]@0(BLAST)#15",
+        ])
+        self.assertEqual(release_checks.presentation_layers(output, "dev.vitanative.auditqa"),
+                         [name + "(BLAST)#13"])
+        self.assertEqual(release_checks.presentation_layers(name, "dev.vitanative.auditqa"), [name])
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            release_checks.presentation_sample(set(), "8333333")
+
     def test_presentation_overlap_and_ordered_trace_keep_stall(self):
         old, _ = release_checks.presentation_sample(set(), "period\n0 10000000 0\n0 20000000 0")
         new, added = release_checks.presentation_sample(
