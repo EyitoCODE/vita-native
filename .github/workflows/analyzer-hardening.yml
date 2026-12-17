@@ -1,0 +1,23 @@
+name: Validate Android analyzer hardening
+
+on:
+  pull_request:
+    paths:
+      - 'tools/package_android_builder.py'
+      - 'tests/test_analyzer_hardening.py'
+      - '.github/workflows/analyzer-hardening.yml'
+  push:
+    branches: ['fix/analyzer-bounds-and-memory']
+
+permissions:
+  contents: read
+
+jobs:
+  analyzer-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run analyzer hardening regression tests
+        run: python3 -B -m unittest tests/test_analyzer_hardening.py
