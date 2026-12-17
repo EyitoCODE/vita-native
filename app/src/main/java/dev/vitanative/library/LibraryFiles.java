@@ -673,7 +673,7 @@ final class LibraryFiles {
                 scores.put(item.titleId(), score);
             }
         }
-        includeInstalledExperiments(games);
+        includeHostedExperiments(games);
         patches.entrySet().removeIf(pair -> {
             Entry base = games.get(pair.getKey());
             return base == null || versionNumber(base.game().version()) < 0 ||
@@ -690,7 +690,7 @@ final class LibraryFiles {
         return title.replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
     }
 
-    private void includeInstalledExperiments(Map<String, Entry> games) {
+    private void includeHostedExperiments(Map<String, Entry> games) {
         if (!HostedBuild.experimentalEnabled(context)) return;
         var titles = new java.io.File(context.getFilesDir(), "games").listFiles(java.io.File::isDirectory);
         if (titles == null) return;
@@ -698,11 +698,15 @@ final class LibraryFiles {
             String id = titleDirectory.getName();
             if (!HostedBuild.validTitle(id)) continue;
             var build = new HostedBuild(context, id);
-            if (build.experimental() && GameDataStorage.unavailable(build) && build.completeModule(build.modules)) {
-                games.putIfAbsent(id, new Entry(Game.restore(id, id, ""), null));
-                continue;
-            }
-            if (!build.experimental() || !build.ready()) continue;
+            if (!build.experimental()) continue;
+            boolean prepared = build.hasData();
+            boolean disconnected = GameDataStorage.unavailable(build);
+            boolean stamped = disconnected && (prepared || build.hasImportStamp());
+            boolean completeBuild = disconnected && !stamped && build.completeModule(build.modules);
+            if (!LibraryVisibility.includeHostedExperiment(prepared, disconnected, stamped, completeBuild)) continue;
+            // A prior import can still be listed for Build or reconnect, even if a module is not ready.
+            games.putIfAbsent(id, new Entry(Game.restore(id, null, ""), null));
+            if (!prepared) continue;
             var metadata = new java.io.File(titleDirectory, "fs/app0/sce_sys/param.sfo");
             try (var input = new java.io.FileInputStream(metadata)) {
                 byte[] sfo = StreamReads.read(input, 128 * 1024);

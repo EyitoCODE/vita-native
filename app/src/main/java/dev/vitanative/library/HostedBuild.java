@@ -154,7 +154,10 @@ public final class HostedBuild {
 
     // The import stamp identifies a packaged profile's expected data or ties experimental data to the title ID.
     boolean hasData() {
-        if (!Files.isRegularFile(fs.resolve("app0/eboot.bin"))) return false;
+        return Files.isRegularFile(fs.resolve("app0/eboot.bin")) && hasImportStamp();
+    }
+
+    boolean hasImportStamp() {
         try {
             try (var stamp = Files.newInputStream(fs.resolve("app0.id"))) {
                 String id = new String(StreamReads.read(stamp, 80), StandardCharsets.UTF_8).trim();

@@ -47,6 +47,8 @@ public final class AndroidBuildService extends Service {
     static volatile long startedAt;
     static volatile long stageStartedAt;
     private static volatile String activeTitle = "";
+    // Main-thread display identity only. Do not retain a picker URI in the library.
+    private static Game activeLibraryGame;
     private static final Map<String, Job> queue = new LinkedHashMap<>();
     private static final Map<String, String> results = new LinkedHashMap<>();
     private static final Map<String, String> patchResults = new LinkedHashMap<>();
@@ -153,6 +155,17 @@ public final class AndroidBuildService extends Service {
     static int pendingCount() { return queue.size() + (running ? 1 : 0); }
 
     /** Read-only display snapshot. Call on the main thread, like other queue operations. */
+    static java.util.List<Game> pendingLibraryGames() {
+        var games = new java.util.ArrayList<Game>();
+        if (activeLibraryGame != null) games.add(activeLibraryGame);
+        for (Job job : queue.values()) {
+            HostedBuild target = job.target();
+            games.add(new Game(target.titleId, target.gameName, target.gameVersion));
+        }
+        return java.util.List.copyOf(games);
+    }
+
+    /** Read-only display summary, also called on the main thread. */
     static String queueSummary() {
         int waiting = queue.size();
         String queued = waiting == 1 ? "1 build queued" : waiting + " builds queued";
@@ -303,6 +316,7 @@ public final class AndroidBuildService extends Service {
             pauseMarker = null;
         }
         activeTitle = target.titleId;
+        activeLibraryGame = new Game(target.titleId, target.gameName, target.gameVersion);
         activePatch = job.patch();
         running = true;
         cancelled = false;
@@ -381,6 +395,7 @@ public final class AndroidBuildService extends Service {
                     }
                     activePatch = null;
                     activeTitle = "";
+                    activeLibraryGame = null;
                     running = false;
                     BuildResultNotifications.post(this, target.titleId, job.patch() != null, completed, reused);
                     startNext();

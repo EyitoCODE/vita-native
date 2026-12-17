@@ -979,11 +979,12 @@ public final class LibraryActivity extends Activity {
             }
         }
         if (unavailableLocations > 0) {
-            heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or check Settings → Library → Folders.", 15, SUBTLE);
+            heading(page, unavailableLocations + " library locations unavailable. Reconnect storage or relink it below.", 15, SUBTLE);
+            action(page, "Open folder settings", false, this::openLibraryFolders).setTag("library.reconnect");
         }
-        List<LibraryFiles.Entry> visible = libraryEntries.stream()
+        List<LibraryFiles.Entry> visible = libraryCandidates().stream()
                 .filter(entry -> matchesFilter(entry.game()))
-                .filter(entry -> !myGamesOnly || isMyGame(entry))
+                .filter(entry -> LibraryVisibility.showEntry(myGamesOnly, () -> isMyGame(entry)))
                 .collect(java.util.stream.Collectors.toList());
         if (!catalogLoaded) {
             heading(page, "Loading your library...", 16, SUBTLE);
@@ -1127,6 +1128,25 @@ public final class LibraryActivity extends Activity {
             if (key != KeyEvent.KEYCODE_DPAD_DOWN || event.getAction() != KeyEvent.ACTION_DOWN) return false;
             return cardButtons.get(LibraryGrid.selection(visibleIds, selected.titleId())).requestFocus();
         });
+    }
+
+    private List<LibraryFiles.Entry> libraryCandidates() {
+        var candidates = new java.util.LinkedHashMap<String, LibraryFiles.Entry>();
+        for (var entry : libraryEntries) candidates.put(entry.game().titleId(), entry);
+        for (var game : AndroidBuildService.pendingLibraryGames()) {
+            candidates.putIfAbsent(game.titleId(), new LibraryFiles.Entry(game, null));
+        }
+        return List.copyOf(candidates.values());
+    }
+
+    private void openLibraryFolders() {
+        boolean controller = !getWindow().getDecorView().isInTouchMode();
+        section = Section.LIBRARY;
+        settingsPage = 0;
+        librarySettings.selectFolders();
+        switchTab(Tab.SETTINGS, false);
+        View selectedTab = getWindow().getDecorView().findViewWithTag("library-tab-0");
+        if (controller && selectedTab != null) selectedTab.requestFocusFromTouch();
     }
 
     private void setMyGamesOnly(boolean value) {

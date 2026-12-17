@@ -92,6 +92,11 @@ final class LibrarySettings {
     }
 
 
+    void selectFolders() {
+        tab = 0;
+        message = "";
+    }
+
     void show(LinearLayout parent, Runnable reset) {
         LinearLayout tabs = new LinearLayout(activity);
         parent.addView(tabs);
