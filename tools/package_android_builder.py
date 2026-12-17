@@ -317,11 +317,60 @@ static inline VitaF{n} vita_fz{n}(VitaF{n} input) {{
 ''' for n in (2, 4)) + '#endif\n'
 
 
+def harden_analyzer(code):
+    """Check module-table geometry at the boundary used by the bundled analyzer."""
+    old_tables = '''    def tables(self, at):
+        """the module info's export (at 0x24) or import (at 0x2c) table entries, as (size, file offset)"""
+        seg = self.loads[0]
+        top, end = struct.unpack_from("<II", self.b, self.mi + at)
+        o, out = seg[1] + top, []
+        while o < seg[1] + end:
+            size = struct.unpack_from("<H", self.b, o)[0]
+            if not size:
+                break
+            out.append((size, o))
+            o += size
+        return out
+'''
+    new_tables = '''    def tables(self, at):
+        """Return validated module export/import entries as (size, file offset)."""
+        if not self.loads:
+            raise ValueError("ELF module tables require a loadable segment")
+        segment_start, segment_size = self.loads[0][1], self.loads[0][4]
+        segment_end = min(segment_start + segment_size, len(self.b))
+        meta = self.mi + at
+        if not 0 <= segment_start <= meta or meta + 8 > segment_end:
+            raise ValueError("Invalid ELF module table metadata")
+        top, end = struct.unpack_from("<II", self.b, meta)
+        start, stop = segment_start + top, segment_start + end
+        if start > stop or stop > segment_end:
+            raise ValueError("Invalid ELF module table range")
+        # The export reader uses a 0x20-byte prefix; short imports use 0x24.
+        minimum = 0x20 if at == 0x24 else 0x24
+        o, out = start, []
+        while o < stop:
+            if o + 2 > stop:
+                raise ValueError("Incomplete ELF module table entry")
+            size = struct.unpack_from("<H", self.b, o)[0]
+            if not size:
+                break
+            if size < minimum or o + size > stop:
+                raise ValueError("Invalid ELF module table entry size")
+            out.append((size, o))
+            o += size
+        return out
+'''
+    if code.count(old_tables) != 1:
+        raise ValueError("Review the pinned analyzer's Module.tables() before applying ELF bounds checks")
+    return code.replace(old_tables, new_tables)
+
+
 def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=None, firmware_crypto=None,
             game_license=False):
     """Package tool inputs and write APK markers for the capabilities they provide."""
     if game_license and not firmware_crypto:
         raise ValueError('--game-license requires --firmware-crypto')
+    analyzer = harden_analyzer((nativ / 'recompiler/analyze.py').read_text(encoding='utf-8'))
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(zig / 'zig', output / 'libvita_zig.so')
     shutil.copyfile(runner, output / 'libvita_python.so')
@@ -349,6 +398,8 @@ def package(output, zig, runner, python, capstone, nativ, packs, kit, titles=Non
                     destination = target + '/' + relative.as_posix()
                     if destination == 'nativ/recompiler/recomp.py':
                         archive.writestr(destination, optimize_recompiler(item.read_text(encoding='utf-8')))
+                    elif destination == 'nativ/recompiler/analyze.py':
+                        archive.writestr(destination, analyzer)
                     elif destination == 'nativ/recompiler/rt.h':
                         header = item.read_text(encoding='utf-8').replace('#define ENTER(c, a) ((void)0)', '''
 #ifdef VITA_TRAIN
