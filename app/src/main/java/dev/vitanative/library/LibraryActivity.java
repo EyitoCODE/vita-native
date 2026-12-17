@@ -963,6 +963,8 @@ public final class LibraryActivity extends Activity {
         header.setBaselineAligned(false);
         page.addView(header);
         Button add = action(header, "Add / Build a game", false, this::chooseGameInput);
+        add.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.vn_add, 0, 0, 0);
+        add.setCompoundDrawablePadding(dp(6));
         add.setTag("library.addBuild");
         Button scope = action(header, myGamesOnly ? "My games only" : "Full catalog", myGamesOnly,
                 () -> setMyGamesOnly(!myGamesOnly));
