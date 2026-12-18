@@ -27,6 +27,10 @@ python -m zipfile -c vita-firmware.zip extracted-firmware/vs0/sys/external/libc.
 
 If you already have the four supported decrypted modules, select the files themselves when creating a ZIP so they are directly at its root.
 
+## Before packaging
+
+Run the [pre-APK checks](pre-apk-checks.md) on Linux or WSL to catch native setup, indirect-call, shader and movie regressions before assembling an app.
+
 ## Build on the handheld
 
 The builder-enabled APK needs a compatible shared Android runtime, local title metadata, and a tool bundle. Assemble it on a computer before building games on Android.

@@ -417,7 +417,8 @@ static void vn_av_change(Cpu *c,int req) {
         if (event) { cb=p->callback; user=p->user; }
     }
     pthread_mutex_unlock(&vn_av_lock);
-    if(event) vn_av_event(c,cb,user,(unsigned)event); RET(ok?0:VN_AV_ERROR);
+    if (event) vn_av_event(c,cb,user,(unsigned)event);
+    RET(ok?0:VN_AV_ERROR);
 }
 static void h_avplayer_start(Cpu *c) { vn_av_change(c,3); }
 static void h_avplayer_pause(Cpu *c) { vn_av_change(c,4); }

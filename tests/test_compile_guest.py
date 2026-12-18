@@ -107,6 +107,53 @@ Path(output).touch()
             self.assertEqual(metrics, {"compiled": 3, "peak_workers": 2})
 
 
+    @unittest.skipUnless(os.name == "posix", "requires POSIX child termination")
+    def test_failing_compiler_reaps_other_worker_and_never_starts_pending_work(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            compiler = work / "worker.py"
+            compiler.write_text("""
+import sys
+import time
+from pathlib import Path
+source = Path(sys.argv[2])
+if source.stem == "bad":
+    deadline = time.monotonic() + 4
+    while not source.with_name("sibling-started").exists():
+        if time.monotonic() > deadline:
+            sys.exit(29)
+        time.sleep(.01)
+    sys.exit(17)
+if source.stem == "sibling":
+    source.with_name("sibling-started").touch()
+    time.sleep(5)
+else:
+    source.with_name("pending-started").touch()
+""", encoding="utf-8")
+            files = [work / (name + ".c") for name in ("bad", "sibling", "pending")]
+            for source in files:
+                source.touch()
+            real_popen = subprocess.Popen
+            children = []
+
+            def record(*args, **kwargs):
+                child = real_popen(*args, **kwargs)
+                children.append(child)
+                return child
+
+            memory = 6 * 1024 * GUEST.MIB
+            metrics = {}
+            with patch.dict(os.environ, {"VITA_QA_WORKER_CAP": "0", "VITA_QA_COLD_PROFILE": "0",
+                                         "VITA_COMPILER_CONTROL_FILE": ""}), patch.object(
+                    GUEST, "available_memory", return_value=memory), patch.object(
+                    GUEST.subprocess, "Popen", side_effect=record):
+                with self.assertRaisesRegex(RuntimeError, r"Could not compile bad\.c \(exit 17\)"):
+                    GUEST.compile_objects(files, work, [sys.executable, str(compiler)], 2, memory, metrics)
+            self.assertEqual([child.poll() for child in children], [17, -9])
+            self.assertFalse((work / "pending-started").exists())
+            self.assertEqual(metrics, {})
+
+
 class WorkerAuditTest(unittest.TestCase):
     def measure(self, cap, memory_values, profile="0", count=4):
         class Fixture:
