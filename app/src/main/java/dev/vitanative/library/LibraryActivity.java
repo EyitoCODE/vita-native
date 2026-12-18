@@ -890,8 +890,21 @@ public final class LibraryActivity extends Activity {
         menu.getMenu().add(0, R.string.library, 0, R.string.library).setIcon(R.drawable.vn_library);
         menu.getMenu().add(0, R.string.builds, 1, R.string.builds).setIcon(R.drawable.vn_build);
         menu.getMenu().add(0, R.string.storage, 2, R.string.storage).setIcon(R.drawable.vn_storage);
+        menu.getMenu().add(1, R.string.library_build_all, 3, R.string.library_build_all)
+                .setIcon(R.drawable.vn_build).setEnabled(catalogLoaded);
+        menu.getMenu().add(1, R.string.library_build_queue, 4, R.string.library_build_queue)
+                .setIcon(R.drawable.vn_queue);
+        menu.getMenu().setGroupDividerEnabled(true);
         menu.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
+            if (id == R.string.library_build_all) {
+                reviewBuildAll();
+                return true;
+            }
+            if (id == R.string.library_build_queue) {
+                openLibraryBuildQueue();
+                return true;
+            }
             Tab tab;
             if (id == R.string.library) tab = Tab.LIBRARY;
             else if (id == R.string.builds) tab = Tab.BUILDS;
@@ -1068,10 +1081,19 @@ public final class LibraryActivity extends Activity {
         boolean carousel = layout == LibraryPresentation.Layout.CAROUSEL;
         LinearLayout cards = new LinearLayout(this);
         cards.setOrientation(grid ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        int carouselWidth = Math.max(150, Math.min(310, size.screenWidthDp * 56 / 100));
+        int carouselWidth = Math.max(150, Math.min(290, size.screenWidthDp * 54 / 100));
+        int railWidth = carousel ? carouselWidth : compact ? 156 : 190;
+        int densitySide = Math.round(sidePadding / getResources().getDisplayMetrics().density);
+        int tileInset = compactRows ? 6 : 4;
+        int tileGap = size.screenWidthDp < 480 ? 8 : 12;
+        int contentWidth = size.screenWidthDp - densitySide * 2;
+        int coverHeight = compactRows ? 54 : grid
+                ? Math.min(largeText && !covers ? 148 : 232,
+                        LibraryPresentation.coverEdge(contentWidth, columns, tileGap, tileInset))
+                : Math.min(carousel ? 224 : 200, railWidth - tileInset * 2);
         int inset = carousel ? Math.max(0, (size.screenWidthDp - carouselWidth) / 2
-                - Math.round(sidePadding / getResources().getDisplayMetrics().density)) : 0;
-        cards.setPadding(dp(inset), dp(compact ? 4 : 10), dp(inset), dp(compact ? 4 : 12));
+                - densitySide) : 0;
+        cards.setPadding(dp(inset), dp(4), dp(inset), dp(12));
         if (grid) {
             page.addView(cards);
         } else {
@@ -1101,7 +1123,7 @@ public final class LibraryActivity extends Activity {
             tile.setGravity(compactRows ? Gravity.CENTER_VERTICAL : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             tile.setTag("game." + game.titleId());
             tile.setFocusable(true);
-            tile.setPadding(dp(6), dp(5), dp(6), dp(5));
+            tile.setPadding(dp(tileInset), dp(4), dp(tileInset), dp(4));
             StateListDrawable cardBackground = new StateListDrawable();
             cardBackground.addState(new int[]{android.R.attr.state_focused}, shape(SURFACE, true));
             cardBackground.addState(new int[]{android.R.attr.state_pressed}, shape(SURFACE, true));
@@ -1123,35 +1145,44 @@ public final class LibraryActivity extends Activity {
                                     getString(R.string.game_settings)));
                 }
             });
+            var cover = new android.widget.FrameLayout(this);
+            var coverBackground = shape(SURFACE, false);
+            coverBackground.setCornerRadius(dp(compactRows ? 10 : 16));
+            cover.setBackground(coverBackground);
+            cover.setClipToOutline(true);
+            cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            tile.addView(cover, new LinearLayout.LayoutParams(compactRows ? dp(coverHeight) : -1, dp(coverHeight)));
             var art = new android.widget.ImageView(this);
-            art.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            art.setScaleType(entry.artwork() == null ? android.widget.ImageView.ScaleType.CENTER_INSIDE
+                    : android.widget.ImageView.ScaleType.FIT_CENTER);
             art.setImageDrawable(libraryArt(entry));
-            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            int artSize = compactRows ? 48 : carousel ? (compact ? 112 : 160)
-                    : covers ? (compact ? 82 : 115) : (compact ? 76 : 104);
-            tile.addView(art, new LinearLayout.LayoutParams(compactRows ? dp(48) : -1, dp(artSize)));
+            cover.addView(art, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            if (state.equals("Ready to play") || state.equals("Build needed")) {
+                var badge = new android.widget.ImageView(this);
+                var badgeBackground = new GradientDrawable();
+                badgeBackground.setShape(GradientDrawable.OVAL);
+                badgeBackground.setColor(state.equals("Ready to play") ? 0xff9bebaf : 0xffffd97e);
+                badgeBackground.setStroke(dp(1), BACKGROUND);
+                badge.setBackground(badgeBackground);
+                badge.setPadding(dp(3), dp(3), dp(3), dp(3));
+                badge.setImageResource(R.drawable.vn_check);
+                badge.setColorFilter(BACKGROUND);
+                int edge = dp(compactRows ? 17 : 22);
+                var badgeSlot = new android.widget.FrameLayout.LayoutParams(edge, edge, Gravity.TOP | Gravity.END);
+                badgeSlot.topMargin = dp(compactRows ? 3 : 6);
+                badgeSlot.setMarginEnd(dp(compactRows ? 3 : 6));
+                cover.addView(badge, badgeSlot);
+            }
             if (!covers) {
-                LinearLayout caption = new LinearLayout(this);
-                caption.setGravity(Gravity.CENTER_VERTICAL);
-                caption.setPadding(dp(6), dp(3), dp(6), 0);
-                caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                tile.addView(caption, compactRows ? new LinearLayout.LayoutParams(0, -2, 1)
+                TextView label = heading(tile, name, compact ? 14 : 15, TEXT);
+                label.setPadding(compactRows ? dp(10) : 0, compactRows ? 0 : dp(6), 0, 0);
+                label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                label.setLayoutParams(compactRows ? new LinearLayout.LayoutParams(0, -2, 1)
                         : new LinearLayout.LayoutParams(-1, -2));
-                TextView label = heading(caption, name, compact ? 15 : 16, TEXT);
-                label.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
                 if (!largeText) {
                     label.setLines(compactRows ? 1 : 2);
                     label.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 }
-                var indicator = new android.widget.ImageView(this);
-                if (state.equals("Ready to play") || state.equals("Build needed")) {
-                    indicator.setImageResource(R.drawable.vn_check);
-                    indicator.setColorFilter(state.equals("Ready to play") ? 0xff70e6a3 : 0xffffcf68);
-                    indicator.setContentDescription(state);
-                } else {
-                    indicator.setVisibility(View.INVISIBLE);
-                }
-                caption.addView(indicator, new LinearLayout.LayoutParams(dp(20), dp(20)));
             }
             tile.setOnFocusChangeListener((view, focused) -> {
                 if (!focused) return;
@@ -1192,15 +1223,16 @@ public final class LibraryActivity extends Activity {
             LinearLayout.LayoutParams slot;
             if (grid && columns > 1) slot = new LinearLayout.LayoutParams(0, -2, 1);
             else if (grid) slot = new LinearLayout.LayoutParams(-1, -2);
-            else slot = new LinearLayout.LayoutParams(dp(carousel ? carouselWidth : compact ? 144 : 194), -2);
-            slot.setMarginEnd(dp(grid ? 4 : 8));
-            if (grid) slot.bottomMargin = dp(6);
+            else slot = new LinearLayout.LayoutParams(dp(railWidth), -2);
+            if (grid ? index % columns != columns - 1 : index < visible.size() - 1)
+                slot.setMarginEnd(dp(tileGap));
+            if (grid) slot.bottomMargin = dp(8);
             row.addView(tile, slot);
         }
         if (grid && visible.size() % columns != 0) {
             for (int i = visible.size() % columns; i < columns; i++) {
                 LinearLayout.LayoutParams blank = new LinearLayout.LayoutParams(0, 1, 1);
-                blank.setMarginEnd(dp(4));
+                if (i < columns - 1) blank.setMarginEnd(dp(tileGap));
                 row.addView(new View(this), blank);
             }
         }
@@ -1250,12 +1282,13 @@ public final class LibraryActivity extends Activity {
     private void buildLibraryToolbar(LinearLayout root, int sidePadding) {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(sidePadding, dp(4), sidePadding, dp(3));
+        header.setPadding(sidePadding, dp(8), sidePadding, dp(8));
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout headerRow = new LinearLayout(this);
         boolean stacked = getResources().getConfiguration().screenWidthDp < 550
                 || LibraryGrid.stackForText(getResources().getConfiguration().fontScale);
         headerRow.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout brand = new LinearLayout(this);
         brand.setGravity(Gravity.CENTER_VERTICAL);
@@ -1267,22 +1300,35 @@ public final class LibraryActivity extends Activity {
         brand.addView(logo, new LinearLayout.LayoutParams(dp(38), dp(38)));
         LinearLayout lettering = new LinearLayout(this);
         lettering.setOrientation(LinearLayout.VERTICAL);
-        lettering.setPadding(dp(6), 0, dp(5), 0);
+        lettering.setPadding(dp(9), 0, dp(8), 0);
         brand.addView(lettering, new LinearLayout.LayoutParams(0, -2, 1));
         heading(lettering, "Vita Native", 19, TEXT).setAccessibilityHeading(true);
         String installed = version();
         if (installed != null && !installed.isBlank()) heading(lettering, "Version " + installed, 12, SUBTLE);
 
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        var group = new LinearLayout(this);
+        group.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        var groupBackground = shape(SURFACE, false);
+        groupBackground.setCornerRadius(dp(24));
+        group.setBackground(groupBackground);
+        group.setPadding(dp(3), 0, dp(3), 0);
+        var groupSlot = new LinearLayout.LayoutParams(-2, -2);
+        groupSlot.gravity = Gravity.END;
+        groupSlot.topMargin = stacked ? dp(6) : 0;
+        headerRow.addView(group, groupSlot);
+
+        var toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
         if (stacked) {
+            // Only the tools scroll on very narrow displays. Navigation stays at the right edge.
             var actions = new HorizontalScrollView(this);
-            actions.setFillViewport(true);
             actions.setHorizontalScrollBarEnabled(false);
             actions.setFocusable(false);
             actions.addView(toolbar, new android.widget.FrameLayout.LayoutParams(-2, -2));
-            headerRow.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        } else headerRow.addView(toolbar, new LinearLayout.LayoutParams(-2, -2));
+            int width = Math.min(dp(48 * 6), Math.max(dp(48),
+                    dp(getResources().getConfiguration().screenWidthDp) - sidePadding * 2 - dp(54)));
+            group.addView(actions, new LinearLayout.LayoutParams(width, dp(48)));
+        } else group.addView(toolbar, new LinearLayout.LayoutParams(-2, -2));
         headerAction(toolbar, R.drawable.vn_settings, getString(R.string.settings), "settings", false,
                 () -> switchTab(Tab.SETTINGS, false));
         headerAction(toolbar, R.drawable.vn_add, "Add / Build a game", "library.addBuild", false, this::chooseGameInput);
@@ -1292,43 +1338,40 @@ public final class LibraryActivity extends Activity {
         headerAction(toolbar, R.drawable.vn_search, "Search games", "library.search", !librarySearch.isBlank(),
                 this::chooseLibrarySearch);
         headerAction(toolbar, R.drawable.vn_view, "Change library view", "library.view", false, this::chooseLibraryLayout);
-        var nav = toolbarIcon(R.drawable.vn_library, R.string.launcher_navigation, false);
+        headerAction(toolbar, R.drawable.vn_book, getString(R.string.library_github_guides), "library.guides",
+                false, () -> openWeb(PROJECT + "/tree/main/docs"));
+        var nav = groupedLibraryIcon(R.drawable.vn_library, getString(R.string.launcher_navigation), false);
         nav.setTag("library.navigation");
         nav.setOnClickListener(this::showLibraryNavigation);
-        toolbar.addView(nav, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        group.addView(nav, new LinearLayout.LayoutParams(dp(48), dp(48)));
         linkHeaderToSelection(nav);
-
-        var shortcuts = new LinearLayout(this);
-        boolean stackShortcuts = getResources().getConfiguration().screenWidthDp < 390
-                || LibraryGrid.stackForText(getResources().getConfiguration().fontScale);
-        shortcuts.setOrientation(stackShortcuts ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        shortcuts.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        header.addView(shortcuts, new LinearLayout.LayoutParams(-1, -2));
-        var buildActions = new LinearLayout(this);
-        buildActions.setOrientation(stackShortcuts ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        shortcuts.addView(buildActions);
-        Button all = action(buildActions, "Build All", false, this::reviewBuildAll);
-        all.setTag("library.buildAll");
-        all.setEnabled(catalogLoaded);
-        linkHeaderToSelection(all);
-        Button queueButton = action(buildActions, "Build Queue", false, this::openLibraryBuildQueue);
-        queueButton.setTag("library.buildQueue");
-        linkHeaderToSelection(queueButton);
 
         LibraryFiles.Entry next = latestPlayable();
         if (next != null) {
-            Button resume = button("Continue", false);
+            String name = LibraryPresentation.visibleName(next.game().name());
+            String lead = getString(R.string.library_continue);
+            var title = new android.text.SpannableString(lead + "\n" + name);
+            title.setSpan(new android.text.style.RelativeSizeSpan(0.80f), 0, lead.length(), 0);
+            title.setSpan(new android.text.style.ForegroundColorSpan(SUBTLE), 0, lead.length(), 0);
+            title.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                    lead.length() + 1, title.length(), 0);
+            Button resume = button("", false);
+            resume.setText(title);
+            resume.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            resume.setMaxWidth(dp(Math.min(300, getResources().getConfiguration().screenWidthDp - 32)));
+            resume.setMaxLines(3);
+            resume.setEllipsize(android.text.TextUtils.TruncateAt.END);
             resume.setTag("library.continue");
-            resume.setContentDescription("Continue " + LibraryPresentation.visibleName(next.game().name()));
+            resume.setContentDescription(lead + " " + name);
             Drawable art = libraryArt(next);
-            art.setBounds(0, 0, dp(30), dp(30));
+            art.setBounds(0, 0, dp(36), dp(36));
             resume.setCompoundDrawablesRelative(null, null, art, null);
-            resume.setCompoundDrawablePadding(dp(8));
-            resume.setPadding(dp(12), dp(4), dp(8), dp(4));
+            resume.setCompoundDrawablePadding(dp(12));
+            resume.setPadding(dp(14), dp(5), dp(9), dp(5));
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, -2);
             slot.gravity = Gravity.END;
-            slot.topMargin = dp(4);
-            shortcuts.addView(resume, slot);
+            slot.topMargin = dp(8);
+            header.addView(resume, slot);
             resume.setMinHeight(dp(48));
             linkHeaderToSelection(resume);
             resume.setOnClickListener(view -> {
@@ -1352,11 +1395,21 @@ public final class LibraryActivity extends Activity {
 
     private void headerAction(LinearLayout toolbar, int resource, String label, String tag,
                               boolean selected, Runnable action) {
-        var icon = toolbarIcon(resource, label, selected);
+        var icon = groupedLibraryIcon(resource, label, selected);
         icon.setTag(tag);
         icon.setOnClickListener(view -> action.run());
         toolbar.addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
         linkHeaderToSelection(icon);
+    }
+
+    private android.widget.ImageButton groupedLibraryIcon(int resource, String label, boolean selected) {
+        var icon = toolbarIcon(resource, label, selected);
+        var states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, shape(ACCENT, true));
+        states.addState(new int[]{android.R.attr.state_pressed}, shape(ACCENT, true));
+        states.addState(new int[0], shape(selected ? ACCENT : android.graphics.Color.TRANSPARENT, false));
+        icon.setBackground(states);
+        return icon;
     }
 
     private void linkHeaderToSelection(View item) {

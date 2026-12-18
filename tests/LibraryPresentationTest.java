@@ -23,6 +23,10 @@ public final class LibraryPresentationTest {
         check(LibraryPresentation.Layout.GRID.columns(700,1.0f) > 1);
         check(LibraryPresentation.Layout.COVERS.columns(700,1.0f) > LibraryPresentation.Layout.GRID.columns(700,1.0f));
         check(LibraryPresentation.Layout.GRID.columns(700,1.5f) == 1);
+        check(LibraryPresentation.Layout.GRID.columns(850,1.0f) == 4);
+        check(LibraryPresentation.Layout.GRID.columns(320,1.0f) == 2);
+        check(LibraryPresentation.coverEdge(800,4,12,4) == 183);
+        check(LibraryPresentation.coverEdge(296,2,8,4) == 136);
         check(LibraryPresentation.Layout.restore(null) == LibraryPresentation.Layout.GRID);
         check(LibraryPresentation.Sort.restore("removed") == LibraryPresentation.Sort.NAME);
     }

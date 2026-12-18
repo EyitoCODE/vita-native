@@ -16,12 +16,19 @@ final class LibraryPresentation {
         int columns(int width, float fontScale) {
             if (this == ROW || this == CAROUSEL) return 0;
             if (this == COMPACT || LibraryGrid.stackForText(fontScale)) return 1;
-            return Math.max(1, Math.min(6, width / (this == COVERS ? 105 : 154)));
+            int pitch = this == COVERS ? 105 : width < 550 ? 145 : 178;
+            return Math.max(1, Math.min(6, width / pitch));
         }
 
         static Layout restore(String value) {
             try { return valueOf(value); } catch (IllegalArgumentException | NullPointerException error) { return GRID; }
         }
+    }
+
+    /** Use the same gutters as the row weights so square covers align with the captions. */
+    static int coverEdge(int width, int columns, int gap, int inset) {
+        int count = Math.max(1, columns);
+        return Math.max(1, (width - (count - 1) * gap) / count - 2 * inset);
     }
 
     enum Sort {
