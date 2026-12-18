@@ -615,6 +615,30 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
                                             | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                             | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(library);
+        finishExitedGameTask();
+    }
+
+    private void finishExitedGameTask() {
+        // A hosted game can also be launched in a shared task (e.g. patched Play).
+        // Remove only this exact task and only if it was rooted in hosted gameplay.
+        int gameTaskId = getTaskId();
+        try {
+            android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+            if (manager != null) for (android.app.ActivityManager.AppTask task : manager.getAppTasks()) {
+                android.app.ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+                if (info.taskId != gameTaskId || info.baseIntent == null) continue;
+                android.content.ComponentName root = info.baseIntent.getComponent();
+                if (root != null && getPackageName().equals(root.getPackageName())
+                        && ("org.projectnativ.app.SetupActivity".equals(root.getClassName())
+                            || "org.projectnativ.app.NativActivity".equals(root.getClassName()))) {
+                    task.finishAndRemoveTask();
+                    return;
+                }
+                break;
+            }
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "Could not remove closed game task from Recents", unavailable);
+        }
         finish();
     }
 }
