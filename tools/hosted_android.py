@@ -352,7 +352,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
         if (gameHud != null) gameHud.setForeground(true);
         if (saveSession != null) {{
             if (playtime == null) playtime = new dev.vitanative.library.HostedPlaytime(this, hostedTitle());
-            if (!vitaSessionHolding()) playtime.resume();
+            if (!vitaSessionHolding() && !vitaProjectMenuTracked) playtime.resume();
         }}
     }}
 
@@ -403,10 +403,11 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
     java = trace.replace("game-pause-support", java, 'protected boolean vitaHostedPauseEnabled() { return false; }',
                    'protected boolean vitaHostedPauseEnabled() { return saveSession != null; }')
     java = trace.replace("game-pause-callback", java, 'protected void vitaPauseChanged(boolean held) {}', """protected void vitaPauseChanged(boolean held) {
-        if (gameHud != null) gameHud.setSessionHeld(held);
-        if (held && vitaCapture != null) vitaCapture.pause();
+        boolean paused = held || vitaProjectMenuTracked;
+        if (gameHud != null) gameHud.setSessionHeld(paused);
+        if (paused && vitaCapture != null) vitaCapture.pause();
         if (playtime != null) {
-            if (held) playtime.pause();
+            if (paused) playtime.pause();
             else playtime.resume();
         }
     }""")
@@ -519,8 +520,31 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
         return true;
     }
 
+    private int vitaProjectMenuWatch;
+    private boolean vitaProjectMenuTracked;
+
+    private void watchProjectMenu(int generation, int remaining) {
+        if (generation != vitaProjectMenuWatch || vitaExitPending || isFinishing() || isDestroyed()) return;
+        boolean open = vitaQuickOpen();
+        if (!open && !vitaProjectMenuTracked && remaining <= 0) return;
+        if (vitaProjectMenuTracked != open) {
+            vitaProjectMenuTracked = open;
+            vitaPauseChanged(open || vitaSessionHolding() || !hasWindowFocus());
+            if (!open) return;
+        }
+        getWindow().getDecorView().postDelayed(() -> watchProjectMenu(generation, remaining - 1), 60);
+    }
+
     private void vitaOpenQuickSettings() {
         if (gameHud == null || vitaQuickDialog || vitaExitPending || isFinishing() || isDestroyed()) return;
+        if ("1".equals(Os.getenv("VITA_NATIVE_PROJECT_MENU"))) {
+            // The upstream menu handles its own pause and controller focus.
+            vitaKey(android.view.KeyEvent.KEYCODE_F10);
+            int generation = ++vitaProjectMenuWatch;
+            getWindow().getDecorView().postDelayed(() -> watchProjectMenu(generation, 12), 60);
+            return;
+        }
+        // The isolated patch route must keep its verified launch settings.
         vitaQuickDialog = true;
         vitaQuickResume = !vitaSessionHolding();
         vitaHoldGame(true);
@@ -597,6 +621,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
 '''
     java = trace.replace("game-rendering-setup", java, '        prepareDriver();', '''        try { dev.vitanative.library.GameFrameRates.apply(this, rateVariant); }
         catch (Exception error) { Log.w(TAG, "Could not apply the game frame rate", error); }
+        configureProjectMenu();
         prepareDriver();
         if (Log.isLoggable("VitaPace", Log.DEBUG)) {
             try { Os.setenv("VITA_PACE_LOG", "1", true); }
@@ -604,6 +629,25 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
         }
         dev.vitanative.library.ShaderCache.configure(this, hostedTitle());''')
     java = trace.replace("game-frame-rate-field", java, '    private void prepareDriver() {', '''    private dev.vitanative.library.GameFrameRates.Variant rateVariant;
+
+    private void configureProjectMenu() {
+        if (getIntent().hasExtra(dev.vitanative.library.PatchPlayActivity.TICKET)) return;
+        try {
+            String profile = getIntent().getStringExtra("vita_profile");
+            if (profile == null) profile = "default";
+            if (!profile.matches("default|[a-f0-9-]{36}") || !hostedTitle().matches("PCS[A-I][0-9]{5}"))
+                throw new java.io.IOException("Missing settings identity");
+            File directory = "default".equals(profile) ? new File(getFilesDir(), "games/" + hostedTitle())
+                    : new File(getFilesDir(), "nativ-menu/" + profile);
+            if (!directory.isDirectory() && !directory.mkdirs())
+                throw new java.io.IOException("Could not create game settings folder");
+            String config = "default".equals(profile) ? "settings.ini" : hostedTitle() + ".ini";
+            Os.setenv("RECOMP_SETTINGS", new File(directory, config).getAbsolutePath(), true);
+            Os.setenv("VITA_NATIVE_PROJECT_MENU", "1", true);
+        } catch (Exception unavailable) {
+            Log.w(TAG, "Project Nativ menu preferences unavailable", unavailable);
+        }
+    }
 
     private void prepareDriver() {''')
     java = trace.replace("game-hud-create", java, '        super.onCreate(state);', '''        super.onCreate(state);

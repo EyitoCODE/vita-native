@@ -63,7 +63,11 @@ C_APPLY = r'''
                 char *eq = strchr(line, '=');
                 if (!eq) continue;
                 *eq = 0;
-                if (strlen(line) < 32 && strlen(eq + 1) < 96) put(line, eq + 1, GAME, 0);
+                /* An explicit choice saved in the native game menu belongs to
+                 * this profile/title. The launcher seeds any remaining options. */
+                if (strlen(line) < 32 && strlen(eq + 1) < 96 &&
+                        (!getenv("VITA_NATIVE_PROJECT_MENU") || find(line, GAME) < 0))
+                    put(line, eq + 1, GAME, 0);
             }
             free(copy);
         }

@@ -60,6 +60,44 @@ static const char *const vita_capture_label = "foot.capture";
                        ("bar.cycle", "F2"), ("bar.cycle", "F1")):
         source = source.replace(f'MenuItem(ui_tr("{label}"), "{key}")',
                                 f'MenuItem(ui_tr("{label}"), vita_menu_shortcut("{key}"))')
+    outside = '''    // Consume taps on the dimmed game as resume, not as a guest touch.
+#ifdef __ANDROID__
+    if (std::getenv("VITA_NATIVE_PROJECT_MENU") && open_frames >= 2
+            && !g_modal_open && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)
+            && ImGui::IsMouseReleased(0)
+            && !menu_win->Rect().Contains(io.MouseClickedPos[0])
+            && !menu_win->Rect().Contains(io.MousePos)) overlay_close();
+#endif
+'''
+    # At this point ImGui is back in the menu root after closing its scroll child.
+    anchor = 'tabs_had_focus = menu_tab_focused(tab_ids, TAB_N);'
+    if source.count(anchor) != 1:
+        raise ValueError("Unsupported native menu tap-outside anchor")
+    source = source.replace(anchor, outside + "\t" + anchor).replace("\t" + anchor, "\t" + anchor)
+    page = 'ImGuiWindow *page_win = ImGui::GetCurrentWindow();'
+    touch_scroll = '''
+#ifdef __ANDROID__
+    // ImGui's SDL touch mouse can tap controls, but needs a content drag to scroll.
+    const ImVec2 touch_drag = ImGui::GetMouseDragDelta(0, 0.0f);
+    if (std::getenv("VITA_NATIVE_PROJECT_MENU") && io.MouseSource == ImGuiMouseSource_TouchScreen
+            && io.MouseDown[0] && !g_modal_open && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)
+            && page_win->InnerRect.Contains(io.MouseClickedPos[0])
+            && fabsf(touch_drag.y) > em * 0.45f && fabsf(touch_drag.y) > fabsf(touch_drag.x)) {
+        ImGui::ClearActiveID();
+        ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
+    }
+#endif
+'''
+    if source.count(page) != 1:
+        raise ValueError("Unsupported native menu touch-scroll anchor")
+    source = source.replace(page, page + touch_scroll)
+    first = source.index('\tui::row(ui_tr("perf.osd"),')
+    end = source.index('\tui::row("Record a performance log"', first)
+    source = source[:first] + """#ifdef __ANDROID__
+    if (!std::getenv("VITA_NATIVE_PROJECT_MENU"))
+#endif
+    {
+""" + source[first:end] + "    }\n" + source[end:]
     path.write_text(source, encoding="utf-8")
 
 
