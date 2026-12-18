@@ -18,7 +18,7 @@ public final class LibraryPresentationTest {
         check(LibraryPresentation.visibleName("Experimental: Game").equals("Game"));
         check(LibraryPresentation.Layout.restore("ROW").columns(400,1.0f) == 0);
         check(LibraryPresentation.Layout.CAROUSEL.columns(700,1.0f) == 0);
-        check(LibraryPresentation.Layout.COLUMN.columns(700,1.0f) == 1);
+        check(LibraryPresentation.Layout.restore("COLUMN") == LibraryPresentation.Layout.GRID);
         check(LibraryPresentation.Layout.COMPACT.columns(700,1.0f) == 1);
         check(LibraryPresentation.Layout.GRID.columns(700,1.0f) > 1);
         check(LibraryPresentation.Layout.COVERS.columns(700,1.0f) > LibraryPresentation.Layout.GRID.columns(700,1.0f));

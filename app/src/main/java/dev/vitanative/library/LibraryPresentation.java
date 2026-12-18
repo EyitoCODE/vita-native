@@ -8,14 +8,14 @@ final class LibraryPresentation {
     private static final Pattern EXPERIMENTAL_TAG = Pattern.compile("(?i)[\\[(]\\s*experimental\\s*[\\])]");
     private static final Pattern EXPERIMENTAL_WORD = Pattern.compile("(?i)\\bexperimental\\b\\s*[:\\-]?\\s*");
     enum Layout {
-        GRID("Grid"), ROW("Row"), COLUMN("Column"), COMPACT("Compact"),
+        GRID("Grid"), ROW("Row"), COMPACT("Compact"),
         CAROUSEL("Carousel"), COVERS("Covers only");
         final String label;
         Layout(String label) { this.label = label; }
 
         int columns(int width, float fontScale) {
             if (this == ROW || this == CAROUSEL) return 0;
-            if (this == COLUMN || this == COMPACT || LibraryGrid.stackForText(fontScale)) return 1;
+            if (this == COMPACT || LibraryGrid.stackForText(fontScale)) return 1;
             return Math.max(1, Math.min(6, width / (this == COVERS ? 105 : 154)));
         }
 

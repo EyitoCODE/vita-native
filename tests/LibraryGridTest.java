@@ -26,10 +26,10 @@ public final class LibraryGridTest {
         move(3, 5, 2, Direction.RIGHT, LibraryGrid.STAY);
         move(3, 5, 2, Direction.DOWN, 4);
         move(4, 5, 2, Direction.UP, 2);
-        move(4, 5, 2, Direction.DOWN, LibraryGrid.ACTIONS);
+        move(4, 5, 2, Direction.DOWN, LibraryGrid.STAY);
         move(4, 5, 2, Direction.RIGHT, LibraryGrid.STAY);
-        move(0, 1, 1, Direction.DOWN, LibraryGrid.ACTIONS);
-        move(3, 5, 5, Direction.DOWN, LibraryGrid.ACTIONS);
+        move(0, 1, 1, Direction.DOWN, LibraryGrid.STAY);
+        move(3, 5, 5, Direction.DOWN, LibraryGrid.STAY);
         move(0, 0, 2, Direction.DOWN, LibraryGrid.STAY);
         System.out.println("Library layout and controller navigation tests passed.");
     }

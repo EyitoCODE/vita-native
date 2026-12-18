@@ -4,7 +4,7 @@ import java.util.List;
 
 /** Pure layout and D-pad rules for the portrait library, independent of Android views. */
 final class LibraryGrid {
-    static final int STAY = -1, ADD = -2, ACTIONS = -3;
+    static final int STAY = -1, ADD = -2;
     enum Direction { LEFT, RIGHT, UP, DOWN }
 
     private LibraryGrid() {}
@@ -33,7 +33,7 @@ final class LibraryGrid {
             case LEFT -> column == 0 ? STAY : index - 1;
             case RIGHT -> column == columns - 1 || index == count - 1 ? STAY : index + 1;
             case UP -> row == 0 ? ADD : index - columns;
-            case DOWN -> (row + 1) * columns >= count ? ACTIONS : Math.min(count - 1, index + columns);
+            case DOWN -> (row + 1) * columns >= count ? STAY : Math.min(count - 1, index + columns);
         };
     }
 }
