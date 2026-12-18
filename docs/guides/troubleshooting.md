@@ -1,37 +1,38 @@
 # Troubleshoot Vita Native by stage
 
-**Public v0.12.0.** Start with the first thing that failed. A rejected input, a compiler error, and a crash after a successful build need different checks.
+Pick the first thing that failed. A firmware error, a compiler crash, and a black screen after a successful build need different checks.
 
-## Android won't install the APK
+| What you see | Start here |
+| --- | --- |
+| Android says the APK can't install or update | [Install and update](#1-android-wont-install-or-update) |
+| Firmware is missing or rejected | [Firmware](#2-firmware-is-missing-or-rejected) |
+| A title is missing, input is rejected, or the compiler fails | [Library and build](#3-a-game-is-missing-or-wont-build) |
+| A save or trophy seems missing | [Saves and trophies](#4-a-save-or-trophy-does-not-appear) |
+| A built title crashes, has a black screen, or feels slow | [Play and performance](#5-a-built-game-wont-play-or-runs-poorly) |
 
-- Check **Android 13 or later** and **ARM64**. A 64-bit-capable chipset alone is not proof the installed Android build can run ARM64 apps. Android 11 and 12 are not supported by this release.
-- Download **vita-native-0.12.0.apk** from the [official release assets](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0), not the source ZIP, a developer archive, or a mirror. Retry the download if it may have been incomplete.
-- For an update, use the official APK over your existing official install. A copy signed with a different key can't be updated in place with the official APK. **Don't uninstall or clear storage to work around this until you have an independent save backup.** [Android app signing](https://developer.android.com/studio/publish/app-signing#considerations)
+## 1. Android won't install or update
 
-## Firmware is missing, rejected, or won't download
+Use the signed **vita-native-0.15.0.apk** from [official GitHub Releases](https://github.com/EyitoCODE/vita-native/releases/latest), not the source archive. Check ARM64, Android version and free internal space. If you downloaded an APK from elsewhere or used a dev build, a signer mismatch can block an in-place update. Don't uninstall or clear storage as a workaround. See [safe direct upgrade](upgrade.md).
 
-- In **Firmware setup**, try **Download official firmware** on a working connection. If it won't complete, import Sony's official **3.74 PUP** using the app. A prepared firmware ZIP is a different file type; renaming a PUP or zipping it doesn't make a prepared ZIP.
-- If you're importing from Vita3K, confirm the app can read the root containing the firmware, not only the **ux0** game-data directory.
-- If you already selected firmware but the checklist does not say it's ready, check the message on the Firmware screen. Don't keep changing game files to troubleshoot a firmware error. See [Prepare firmware](setup-and-firmware.md#4-prepare-firmware-once-on-the-android-device).
+## 2. Firmware is missing or rejected
 
-## The game doesn't appear, or Build is unavailable
+In **Firmware setup**, try the official downloader on a working connection where available. If it fails, use a [supported firmware input](setup-and-firmware.md#4-prepare-firmware-once-on-the-android-device). Renaming an official PUP to ZIP doesn't turn it into a prepared firmware archive. If using a linked emulator root for firmware, make sure you're not choosing only its game-data directory. Check the visible firmware error before changing game files.
 
-1. Check the Library filter. A ready-only view won't show games that still need building.
-2. Reselect the source folder if it moved, the SD card changed, or Android revoked access. The selected game folder should contain **eboot.bin** and **sce_sys/param.sfo** at the correct level, not just a parent directory with several games inside it.
-3. For a **wrong title ID** message, pick files for the exact edition the build screen expects. Renaming the folder doesn't change the title ID.
-4. For **Vita SELF container**, the app found a Vita executable container but needs a matching decrypted **ARM ELF** in the public builder. Use your own game input with a suitable **eboot.bin** or **eboot.bin.elf**. A game can work in Vita3K while its installed folder still contains a SELF executable. Renaming the file or linking a license directory alone doesn't turn SELF into ELF.
-5. For **missing eboot.bin** or **missing metadata**, inspect the chosen folder or archive layout. Don't mix different editions, DLC, update files, or firmware into the base-game input.
+## 3. A game is missing or won't build
 
-Catalog listings are not compatibility guarantees. An unavailable button can also mean the app doesn't include a build route for that title or that the APK doesn't include the on-device builder.
+- **Missing game or folder access:** check filters and reconnect the same drive. If the folder moved, reselect it via Android's picker. Don't delete the old copy or rebuild to fix a missing permission.
+- **Wrong title, missing metadata, or missing executable:** pick the exact base-game edition, not its parent directory, DLC, or update. In an extracted folder, check that the executable and **sce_sys/param.sfo** are at the expected levels.
+- **SELF / ARM ELF error:** the app found a Vita executable container the selected builder cannot use as supplied. Use compatible files for your own exact game edition and the format named in the checklist. Renaming the file or adding a standalone license folder does not convert the executable.
+- **Waiting or paused:** open Navigation → **Build Queue**. Check whether the job is paused, waiting for charger power, outside the start window, or queued behind another title.
+- **Out of space or stuck at the same percentage:** check internal storage, even with an SD card. A stage can stay at one percentage while active. Check the current stage and recent progress before restarting. An interrupted build is not proof Android ran out of memory.
+- **Compile or final-link error:** record the failed stage, exact message and last progress. **Copy error summary**, where offered, is a good first report. A final-link **SIGSEGV** is a build failure, not a startup crash. Don't keep changing unrelated settings or rebuilding indefinitely.
 
-## Compilation is queued, stops halfway, or fails at the final link
+## 4. A save or trophy does not appear
 
-- **Waiting:** Check **Settings → Library → Builds** for charging or overnight limits. A queued game isn't necessarily stuck.
-- **Out of space:** Free room **internally**, even if your game data is on SD. The startup minimum isn't the total needed. Keep the selected drive connected and let the same build finish without force-closing the app.
-- **Repeated failure, especially in compile or link:** Record the last stage and exact error. A native linker crash such as **SIGSEGV** during final link is not the same as an interrupted download, an unavailable installer, or a crash when playing. An issue report alone doesn't establish a general fix. Use **Export build log** if available and review it before sharing. Don't keep rebuilding or changing unrelated settings if the same error returns.
+Check the active profile, exact edition, and whether you launched stock or a separate patched build. For Vita3K imports, confirm the source user and matching trophy set. An emulator save state isn't an in-game save. Back up any surviving data and review the restore preview before replacing anything. [Saves and trophies](saves-and-storage.md).
 
-## The game built successfully but crashes or shows a black screen
+## 5. A built game won't play or runs poorly
 
-Treat this as a **launch** issue, not a build error. If your build exposes graphics settings, try once with the default/system driver, native render scale, and optional patches or frame generation disabled. Save a copy of your original settings if you need to restore them. If the same problem returns, note when it happens, such as before the title screen, after an intro, or when loading a save. A build completing successfully doesn't guarantee the game can run on that device.
+First distinguish an install/build failure from a crash **after** a successful build. For a black screen or missing graphics, try once with the system driver, default or native render scale, and optional patches and frame generation off. Note whether the game can reach its title screen and whether sound or input is still working. For slow motion, uneven frames, or crackling audio, note what changed, how long it took, and whether the overlay shows a frame-rate drop. A larger FPS number doesn't prove the game runs at the right speed.
 
-Do not delete your saved game or clear app data as a first step. See [how to report the issue](report-a-problem.md).
+If the issue persists, [report it with the exact stage and steps](report-a-problem.md). Keep your saves and original game data.

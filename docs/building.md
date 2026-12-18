@@ -1,14 +1,14 @@
 # Building Vita Native
 
-This guide covers local builds. For the launcher, device requirements, and first-run steps, see the [README](../README.md#build-and-use-the-app). For the RP6 dev app, production signing, and public release process, see [Releasing Vita Native](releasing.md).
+This guide covers local builds. For the launcher, device requirements, and first-run steps, see the [README](../README.md#get-started). For the RP6 dev app, production signing, and public release process, see [Releasing Vita Native](releasing.md).
 
 ## Prepare firmware for the public APK
 
-In the firmware-enabled 0.13.0 candidate, choose **Firmware setup** then **Download official firmware**. Vita Native verifies and prepares Sony's PS Vita 3.74 system update on Android, saving one firmware ZIP for later builds. You can also import an official PUP or a prepared ZIP, or link a folder with matching modules.
+In a firmware-enabled production APK, choose **Firmware setup** then **Download official firmware**. Vita Native verifies and prepares Sony's PS Vita 3.74 system update on Android, saving one firmware ZIP for later builds. You can also import an official PUP or a prepared ZIP, or link a folder with matching modules.
 
 ### Manual ZIP preparation
 
-Vita Native also accepts a ZIP with the four required decrypted firmware modules at its root. In 0.13 and later, a ZIP previously prepared by Vita Native can be imported again, including its supported optional modules. The app checks that the modules match recognized 3.74 files.
+Vita Native also accepts a ZIP with the four required decrypted firmware modules at its root. A ZIP previously prepared by Vita Native can be imported again if it contains the required matching modules. The app checks that the modules match recognized 3.74 files.
 
 1. Download PS Vita system software **3.74** from [PlayStation Support](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) and save it as `PSVUPDAT.PUP`.
 2. On a computer with Python 3, use the `decrypt` folder from the matching [nativ-SP source revision](https://github.com/Luufen/nativ-SP/tree/93bf3631a779ec239e2b83d6b92bc3b54a9053b6/decrypt). Place `PSVUPDAT.PUP` in that folder and run the commands below from there.
@@ -32,7 +32,7 @@ If you already have the four supported decrypted modules, select the files thems
 The builder-enabled APK needs a compatible shared Android runtime, local title metadata, and a tool bundle. Assemble it on a computer before building games on Android.
 
 1. Use matching Project Nativ and nativ-SP sources and Android tools. The original prototype used nativ-SP commit `93bf3631a779ec239e2b83d6b92bc3b54a9053b6` and the SDL3 3.4.16 source archive. Run `tools/integrate_runtime.py` on the local exporter and then `tools/split_android_runtime.py` to enable a separately loaded guest. Build the runtime with `TARGET=android-arm64` and `VITANATIVE_SPLIT_DIR` pointing to your output directory. The builder needs `libmain.so`, `libSDL3.so`, and the Vulkan and driver helper libraries from the matching Android toolchain.
-2. Use `tools/package_android_builder.py` to assemble the ARM64 Zig toolchain, the Android CPython runner and libraries, Capstone, the selected Project Nativ sources and pack files, and the local Android compiler kit. Run it with `--help` for the required input paths. For the firmware-enabled 0.13.0 build, use a fresh output directory and the reviewed `--firmware-crypto` inputs with `--no-game-license`. This enables firmware preparation without game-package, PFS or license processing. Game-package input modes below apply only to separately configured local builds.
+2. Use `tools/package_android_builder.py` to assemble the ARM64 Zig toolchain, the Android CPython runner and libraries, Capstone, the selected Project Nativ sources and pack files, and the local Android compiler kit. Run it with `--help` for the required input paths. For the proposed v0.15.0 firmware-only production profile, use a fresh toolkit directory with the reviewed firmware preparation inputs and without optional game-license tooling. See the [v0.15.0 packaging profile](releasing.md#0150-production-distribution-profile) for the artifact checks. The local optional input modes below are not public release promises.
 3. Prepare a title-profile directory with `title.json`, `launch.txt`, `stamp.txt`, and `data.txt`. The JSON specifies `title_id`, `label`, `features`, and an optional `module` basename. Use the matching export's `data.txt` with its data ID and size limit, then add an `eboot_sha256` line containing the SHA-256 digest of the decrypted executable. For a named guest library, set `VITANATIVE_GUEST_NAME` when producing the split runtime so the name matches the profile.
 4. Replace the example paths below to build and install the APK.
 
@@ -52,12 +52,14 @@ For an isolated RP6 dev install, add `--rp6-dev` and install `build/vita-native-
 
 From the Library, use **Add / Build a game** and select a decrypted game folder or ZIP. Confirm the detected title and choose **Continue to build**. This opens firmware and build setup without starting compilation or replacing a ready build. The build checklist shows game input, firmware, build folder access, and the 2.0 GB internal space minimum. A source that can only stream is checked during import before the compiler starts. If a cloud provider cannot open a ZIP for inspection, copy it to your device and select the local file.
 
-- Supply a matching base-game PKG, game ZIP or extracted folder. Builders without license support require decrypted game data and an ARM ELF named `eboot.bin` or `eboot.bin.elf`.
-- Follow the [firmware preparation steps](#prepare-firmware-for-the-public-apk). Packaging with `--firmware-crypto` enables firmware preparation. Only separately configured local builds opt in to game-package, PFS, and game-license support with `--game-license`; the default and public firmware-only workflow use `--no-game-license`.
-- Keep at least 2 GB of internal space free before starting. Larger builds can need more. The builder keeps generated code, images, and native modules with the title's app-private data.
-- For PKG and PFS support, repackage the toolkit with the upstream `pkg.py`, `pfs.py` and `rif.py` modules. Leave space internally for a temporary package copy and on the game drive for both encrypted and decrypted files. The original input stays untouched.
-- Choose **Build → Choose PKG or ZIP** or **Choose game folder**. Use **Choose game license** to supply a matching base-game `.rif` or `work.bin` if automatic lookup fails. Update and DLC packages cannot be used as the base game.
-- Package all upstream packs or use a title filter to include the matching regional family. See [regional profiles](#regional-profiles).
+- For the ordinary public workflow, choose your own matching base-game extracted folder or supported ZIP, with compatible game data and an ARM ELF executable named eboot.bin or eboot.bin.elf. The source folder or ZIP is not an update or DLC package.
+- Firmware preparation is independent of game inputs. Follow the [firmware setup](#prepare-firmware-for-the-public-apk). Linking an emulator root can discover games, but a linked title is not proof every executable or package there can be built.
+- Leave internal compiler space even if game data is on SD. The preflight minimum is not an estimate for the whole build. See [player storage and cleanup](guides/storage.md).
+
+### Optional local builders
+
+Developer builds can be configured with optional game-package, PFS, and game-license processing. These are not part of the proposed public firmware-only scope. Don't use a local debug or experimental builder as the evidence for public inputs. See [Releasing Vita Native](releasing.md#0150-production-distribution-profile).
+
 
 ## Regional profiles
 
@@ -70,7 +72,7 @@ The library retains separate title IDs, versions, builds, saves, settings and re
 - The Android compiler reuses unchanged objects in the app cache. Keys include the compiler, compile flags, headers and generated source. Linking still runs for every build. The cache retains up to 512 MiB after pruning. Clearing the Android app cache removes these objects without touching saves.
 - To start a queued build only while charging or overnight, use **Settings → Library → Builds**. To diagnose a failure, export the build log from the build screen.
 
-## Build failures in v0.14
+## Build failure diagnostics
 
 The build screen reports the failed step, a next action, and the tool's numeric exit code when it has one. A cancelled build is not treated as an error. If the app process disappears mid-build, the next visit can report the last recorded step. It names memory pressure only when Android explicitly attributes a matching app-process exit to low memory. An isolated tool exit or generic kill does not establish that cause.
 

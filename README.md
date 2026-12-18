@@ -30,15 +30,15 @@ Vita Native is an experimental game library and on-device builder. It uses Proje
 
 ## Get started
 
-The source on this branch targets **v0.15.0**. Until that release is published, use the latest signed APK and the [guides for the public build](docs/guides/README.md). The new UI pictured in the [v0.15 illustrated preview](docs/guides/preview-v0.15/README.md) is not in v0.12.0.
+**Upgrading from v0.12.0?** [Export your saves and follow the direct upgrade guide](docs/guides/upgrade.md). You don't need to install v0.13 or v0.14 first.
 
 **[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** from the latest public release. Start with an **ARM64 device running Android 13 or later**. Android 11 and 12 are not part of verified coverage.
 
 1. **Link your folders.** On first launch, choose **Vita3K**, **Vita3K Plus**, or **Set up folders manually**. Vita Native reads the linked emulator folder and can copy saves into its own storage. Your emulator files stay untouched.
 2. **Choose Vita Native storage.** Use private internal storage or select your own folder. With Android's optional **All files access**, the app can read extracted game files and DLC directly from an SD card. Compiled code and active saves stay private. See [Vita Native storage](docs/building.md#vita-native-storage).
-3. **Prepare firmware once.** In the v0.12.0 app, open **Firmware setup** to download and prepare the official PS Vita 3.74 update, import the official PUP, or select a prepared firmware ZIP. A compatible linked folder can also supply the required modules. See [firmware setup](docs/building.md#prepare-firmware-for-the-public-apk).
-4. **Choose a game.** Use **Build**, select the matching decrypted game folder or ZIP, then select **Build on this device**. Vita Native checks the title ID and executable header when you choose a folder. Use **Play** when the build is ready.
-5. **Manage settings and saves.** Open **Game settings** for graphics, game options, controls, display, saves, and DLC where supported. Press Android Back or swipe in from the left edge during gameplay for **Quick settings**.
+3. **Prepare firmware once.** In Vita Native, open **Firmware setup** to download and prepare the official PS Vita 3.74 update, import the official PUP, or select a prepared firmware ZIP. A compatible linked folder can also supply the required modules. See [firmware setup](docs/building.md#prepare-firmware-for-the-public-apk).
+4. **Choose a game.** Tap **+**, select the matching game folder or supported ZIP, and review **Build on this device**. A yellow check opens the build checklist. A green check means you can tap the cover to play.
+5. **Manage settings and saves.** Long-press a cover for game settings and saves. On compatible hosted builds, swipe in from the right for **Quick Settings**. Tap **Save** to keep pending changes.
 
 Vita Native follows Android's language settings by default. Setup, the library, and the build screen have English and German text, with English fallback where a translation is unavailable. Game language and in-game menu language have separate overrides.
 
@@ -72,23 +72,15 @@ That build includes the library, setup, and support for compatible standalone po
 
 ## Screenshots
 
-![Vita Native library with All, Built, and Unbuilt filters and a title ready to play](docs/screenshots/library.png)
+![Vita Native library showing Add, Filter, Search, and other toolbar actions](docs/guides/preview-v0.15/assets/originals/guide-preview-library.png)
 
-*Library shown on a Galaxy Tab S9 using a v0.13.0 test build. The latest public APK may look slightly different.*
+![Vita Native Quick Settings Game tab with a Save action visible](docs/guides/preview-v0.15/assets/originals/quick-save-footer-dirty.png)
 
-![Game settings grouped into Play & customize and Game data, with sections for controls, graphics, saves, and build files](docs/screenshots/game-settings.png)
+The screens above are from the v0.15 RP6 test build. See the [illustrated player guides](docs/guides/preview-v0.15/README.md) for steps and callouts.
 
-*Game Settings on the v0.13.0 test build. The refreshed layout groups play options and game data separately.*
+## Compatibility
 
-## Tested hardware and compatibility
-
-The library and settings screenshots show a signed v0.13.0 test build on a Galaxy Tab S9 (Android 16). The gameplay screenshot comes from earlier testing on a [Retroid Pocket 6](https://www.goretroid.com/products/retroid-pocket-6-handheld) running Android 13. It is an overlay example, not a performance benchmark.
-
-![Muramasa Rebirth gameplay in a snowy forest, with Vita Native’s FPS and frame-time overlay visible in the upper left](docs/screenshots/gameplay-fps.png)
-
-*Muramasa Rebirth (US) during gameplay. Open the in-game sidebar and select **Toggle FPS overlay** to show frame rate and frame times.*
-
-RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rush, and Super Meat Boy. The library recognizes regional Vita title IDs. Build success, controls, graphics, and gameplay vary by title, region, version, and device.
+Start with an ARM64 device running Android 13 or newer. Android 11/12 and broad Mali coverage aren't verified. A title being listed or completing a build does not guarantee it will play on a specific device. See [known limitations](docs/guides/known-limitations.md) and the [regional patch support table](patches/SUPPORT.md).
 
 ## Development reviews
 
@@ -97,7 +89,7 @@ RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rus
 ## Community
 
 - [Join Discord](https://discord.gg/zcxVEgkZR) for setup help, release announcements, and compatibility reports.
-- [Report a reproducible bug](https://github.com/EyitoCODE/vita-native/issues) on GitHub.
+- [Report a reproducible bug](https://github.com/EyitoCODE/vita-native/issues/new?template=bug_report.yml) on GitHub.
 - [Read the contributing guide](CONTRIBUTING.md) if you want to help with code, docs, or testing.
 
 ## Support Vita Native

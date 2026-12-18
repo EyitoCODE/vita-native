@@ -1,6 +1,6 @@
 # Release testing handoff
 
-**Production gate on hold.** The [RP6 signed recovery test](docs/reviews/2026-12-17-rp6-signed-upgrade.md) verified existing build startup and data preservation after a packaging fix. A direct v0.14.0 upgrade to the corrected APK and the live updater remain unverified. Also see the [isolated Tab S9 smoke test](docs/reviews/2026-12-17-isolated-v015-android-smoke.md) for verified QA results and their limits. Wait for explicit authorization and the final pre-release window. Run all affected features together on the same candidate. Repeat affected checks if it changes.
+**Production upgrade target: public v0.12.0 (version code 19) → v0.15.0 (version code 25).** The exact signed production APK and direct in-place upgrade must be recorded before publication. The [RP6 signed recovery test](docs/reviews/2026-12-17-rp6-signed-upgrade.md) and [isolated Tab S9 smoke test](docs/reviews/2026-12-17-isolated-v015-android-smoke.md) are QA evidence, not a substitute for that test. Record the live updater separately; CI and ADB installs do not verify the public feed. See the [publication handoff](docs/releases/v0.15.0-handoff.md).
 
 For an authorized candidate, fill out the [release handoff and recovery runbook](docs/release-recovery.md) before any signing or publication checks. Do not clear app data, uninstall a production package, or force a downgrade to test recovery.
 

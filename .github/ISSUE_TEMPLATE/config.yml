@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Player guides and troubleshooting
+    url: https://github.com/EyitoCODE/vita-native/blob/main/docs/guides/README.md
+    about: Start here for install, build, storage, and save questions.

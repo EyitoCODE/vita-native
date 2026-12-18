@@ -1,6 +1,8 @@
 # Quick Settings and Save
 
-**Vita Native v0.15 preview · Android**
+**Vita Native v0.15.0 · Android**
+
+Screenshots show the v0.15 RP6 test build; options can vary by runtime.
 
 These steps show the Project Nativ panel used by regular hosted games in the preview. An isolated patched session may show a smaller set of controls.
 

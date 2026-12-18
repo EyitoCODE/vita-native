@@ -1,6 +1,6 @@
 # Release handoff and recovery
 
-This is a maintainer runbook, not authorization to sign, tag, upload, publish, remove a release, or install anything. The v0.15.0 signed Android pass is still parked. See [Releasing Vita Native](releasing.md) for packaging and [TESTING.md](../TESTING.md) for the candidate test plan.
+This is a maintainer runbook, not authorization to sign, tag, upload, publish, remove a release, or install anything. The production update path is the signed public v0.12.0 APK directly to v0.15.0; the live updater and the signed in-place test are separate checks. See [Releasing Vita Native](releasing.md) for packaging and [TESTING.md](../TESTING.md) for the candidate test plan.
 
 ## Freeze one candidate
 

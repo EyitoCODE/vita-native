@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 326" role="img" aria-labelledby="title desc">
+  <title id="title">Update Vita Native without uninstalling</title>
+  <desc id="desc">Save in game and export a ZIP. Install the official APK over version 0.12. Reopen the same profile. Confirm an existing build and save.</desc>
+  <rect fill="#0f172a" width="860" height="326" rx="20"/>
+  <g fill="#f8fafc" font-family="sans-serif">
+    <text x="34" y="53" font-size="27" font-weight="bold">Update without uninstalling</text>
+    <g fill="#172b46" stroke="#4d80b6" stroke-width="2">
+      <rect x="34" y="80" width="381" height="92" rx="14"/><rect x="445" y="80" width="381" height="92" rx="14"/>
+      <rect x="34" y="196" width="381" height="92" rx="14"/><rect x="445" y="196" width="381" height="92" rx="14"/>
+    </g>
+    <g fill="#bedbff" font-size="22" font-weight="bold">
+      <text x="56" y="115">1. Save and export</text><text x="467" y="115">2. Install over the old app</text>
+      <text x="56" y="231">3. Reopen the same profile</text><text x="467" y="231">4. Load an existing save</text>
+    </g>
+    <g font-size="18">
+      <text x="56" y="145">Keep a ZIP outside the app.</text><text x="467" y="145">Use the official v0.15.0 APK.</text>
+      <text x="56" y="261">Check version and linked folders.</text><text x="467" y="261">Keep the backup until it works.</text>
+    </g>
+  </g>
+</svg>

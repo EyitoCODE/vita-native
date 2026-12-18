@@ -1,8 +1,10 @@
 # Changelog
 
-## 0.15.0 (unreleased)
+## 0.15.0
 
-Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. This changelog describes the source; no v0.15.0 APK has been published.
+Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. See the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest) for the signed APK and the [upgrade guide](docs/guides/upgrade.md) for a direct update.
+
+Highlights: a redesigned library, Build All and live queue, Quick Settings with Save, safer storage and save tools, trophies, and exact-edition patch support.
 
 ### Library, controls, and setup
 
@@ -92,7 +94,7 @@ Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-nat
 - APK assembly checks the packaged version, manifest, and compiled components, including separate private processes for stock and patched play. Unsigned production builds require a code higher than every supplied upgrade baseline.
 
 - Added source CI for app compilation and host regression tests, aligned source and patch-catalog triggers across the release and integration branches, expanded the release runner's isolated QA coverage, and added opt-in guest frame-time export separate from Android display presentation timing.
-- The production-signed direct upgrade from v0.12.0 to v0.15.0 remains unverified. See the [release checklist](TESTING.md) and [upgrade gate](docs/releasing.md#0150-upgrade-gate).
+- Source checks and Android device verification are tracked separately in [TESTING.md](TESTING.md).
 
 ### Contributor credits
 

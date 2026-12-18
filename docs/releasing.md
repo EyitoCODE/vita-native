@@ -1,6 +1,6 @@
 # Releasing Vita Native
 
-The public release uses the `dev.vitanative.library` application ID. For an explicitly authorized RP6 dev run, use the existing isolated test ID `dev.vitanative.releaseaudit` and appears as **Vita Native Dev**. Android gives each install its own data directory and document permissions. Use the in-app save ZIP tools to copy a save for a test.
+The public release uses the `dev.vitanative.library` application ID. For an explicitly authorized RP6 dev run, use the existing isolated test ID `dev.vitanative.releaseaudit`, which appears as **Vita Native Dev**. Android gives each install its own data directory and document permissions. Use the in-app save ZIP tools to copy a save for a test.
 
 ## Develop on the RP6
 
@@ -13,7 +13,7 @@ The public release uses the `dev.vitanative.library` application ID. For an expl
 
 1. Review the repository history, branches, and GitHub artifacts before changing visibility. GitHub can expose existing Actions logs, so include those in the review if present. Confirm the Vita Native source license with the owner. [GitHub visibility guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
 2. Record the exact versions and source locations of bundled components in the [dependency index](third-party.md). Prepare applicable license notices and corresponding source for the shared runtime and packaged tools, including local patches. Review the enclosed Android toolchain files for redistribution. [Project Nativ licensing](https://github.com/TheLostPantheon/nativ#licence)
-3. Set matching versions in both `app/build.gradle` and `app/src/main/AndroidManifest.xml`. Read the Android version code from each exact production APK that this release must upgrade, and pass each code with a separate `--previous-version-code` flag. Unsigned production assembly refuses a missing baseline or a candidate code that is no higher than the highest supplied code. It also checks the version in the generated APK before signing. This does not discover older releases or verify the signer. Build the distribution profile documented for the candidate, then pass `--release-unsigned` to `tools/build_debug.py` to produce the aligned, non-debuggable APK. The public 0.13.0 RC4 profile is specified below; do not substitute the optional local builder profiles.
+3. Set matching versions in both `app/build.gradle` and `app/src/main/AndroidManifest.xml`. Read the Android version code from each exact production APK that this release must upgrade, and pass each code with a separate `--previous-version-code` flag. Unsigned production assembly refuses a missing baseline or a candidate code that is no higher than the highest supplied code. It also checks the version in the generated APK before signing. This does not discover older releases or verify the signer. Build the distribution profile documented for the candidate, then pass `--release-unsigned` to `tools/build_debug.py` to produce the aligned, non-debuggable APK. Use the [v0.15.0 production distribution profile](#0150-production-distribution-profile), not an old candidate or a debug APK.
 4. Inspect the exact artifact and its nested toolkit archive before signing. Check for bundled games, generated guest modules or images, firmware, license files from game dumps, key material, saves, and local captures. Record the dependency notices with the artifact. On an authorized firmware-only candidate, run the following offline inventory and save its report under a new filename. Omit the firmware-only flag for other documented distribution profiles. The tool flags suspicious member categories and QA markers, but does not replace manual review or license/source checks.
 
 ```sh
@@ -42,22 +42,23 @@ The upgrade baseline is the published [v0.12.0 APK](https://github.com/EyitoCODE
 
 Verify the frozen production APK and its signer against the exact previous APK. Use a genuinely spare device with a disposable save, linked game folder, non-default setting and existing playable build. A second Android profile does not isolate the production APK version. Record the before/after hashes and confirm the existing game launches and loads the disposable save after upgrading. If the release key or spare device is unavailable, leave this gate unverified. Source checks or a separately signed QA APK cannot verify a production update.
 
-## Public 0.13.0 RC4 distribution profile
+## 0.15.0 production distribution profile
 
-RC4 enables official firmware download and preparation. Use the reviewed firmware-only toolkit: pass `--firmware-crypto` and explicitly pass `--no-game-license` in a fresh toolkit directory. Verify the firmware marker and absence of optional PKG/PFS/license handlers before signing. The app downloads the official 3.74 PUP and checks its pinned size and SHA-256 before extraction. Prepared ZIP and linked firmware remain supported. RC3 is the archived ZIP-only fallback and has a different APK checksum. Do not reuse a toolkit built with the older full-input flags.
+**Target, not a verified artifact:** a single ARM64 builder APK named `vita-native-0.15.0.apk`, package `dev.vitanative.library`, version code 25, with the reviewable firmware-only toolkit. Keep the production runtime/profile compatible with existing stock builds. The production updater baseline is the signed v0.12.0 APK, code 19.
 
-The proposed public asset set is the exact signed `vita-native-0.13.0.apk` and its SHA-256 file, `runtime-source-0.13.0.tar.gz`, `capstone-5.0.9-source.tar.gz`, `pycryptodome-3.23.0.tar.gz`, `included-notices.zip`, and the reviewed `recompa.json`. Do not upload staging folders, test APKs, logs, generated signatures, firmware, games or saves. Verify the exact asset set, corresponding source, and redistribution scope for the additional firmware component inputs before attaching it to a draft. The separate firmware QA preview validated the download-to-gameplay path; do not report that as a device test of the signed RC4 APK. Retargeting the draft, pushing or tagging source, attaching assets, and publishing are separate steps; none is implied by a local review.
+| Surface | Target for the public APK |
+| --- | --- |
+| Firmware | Official 3.74 downloader and PUP import, compatible prepared ZIP, and separately verified linked firmware. No bundled PUP or prepared firmware. |
+| Base game inputs | Supported extracted game data / ZIP with a usable ARM ELF from the exact game edition. A linked Vita3K root can discover titles; document what the frozen APK accepts rather than promising every installed Vita3K title works. |
+| Excluded unless separately reviewed and documented | Optional game-package, PFS and local game-license processing, device-only QA flags, and test artifacts. Don't assume local functionality is distributed. |
+| Distribution files | Exact signed APK and SHA-256, `recompa.json`, applicable notices, and corresponding source archives matching the packaged artifact. |
 
-## 0.13.0 stabilization gate
+Build the firmware-only toolkit from a fresh output directory, intentionally exclude optional game-license processing, and inventory both the APK and nested toolkit. Keep the exact signed SHA-256, signer SHA-256, source commit, runtime inputs, packaged dependency versions, and device-validation evidence together. Record the supported input choices from a real clean install. The [publication handoff](releases/v0.15.0-handoff.md) lists the final checks and [third-party.md](third-party.md) records dependency sources.
 
-Freeze the exact source snapshot, native runtime, builder toolkit, and signed APK hash. Keep the public 0.12.0 and private 0.2-r2 baselines distinct. Existing smoke checks are useful diagnostics, not a pass for a different artifact. Do not stage an asset from an unreviewed working tree.
+Validate final release metadata with the production tag and the public baseline:
 
-Before staging the stable release, verify the production package, version, filename, and catalog pattern locally. An APK renamed from 0.2 does not pass. Supply the frozen checksum when it is recorded:
+~~~sh
+python tools/check_release_metadata.py build/vita-native-0.15.0.apk --tag v0.15.0 --previous-version-code 19
+~~~
 
-```sh
-python tools/check_release_metadata.py build/vita-native-0.13.0.apk --tag v0.13.0 --previous-version-code 19 --previous-version-code 20
-```
-
-Also verify the release signer and alignment, and review the nested archive and distribution notices. Use a separate device for the exact 0.12.0 upgrade. A second Android user isolates app data, not versions of the same APK. Check fresh setup and folder-picker cancellation, durable access to an empty test folder, settings navigation, offline startup, and a cold start after upgrading. Compare one recorded non-default preference and existing folder access before and after. Before publication, test 0.12.0 update selection against fixture metadata for the exact signed asset, and verify the installed baseline, version code and signer separately. The unmodified 0.12.0 updater reads the public GitHub feed; a private draft, a fixture result, and an ADB install do not verify the live updater. Run the live smoke test only after separately authorized publication, on a spare device still running the public 0.12.0 APK. On disposable data, cancel the Android install prompt once, then retry and verify the installed APK hash, linked folder, preference, existing build and save. Do not publish a test tag just to exercise the updater.
-
-Run the final [release checks](../TESTING.md) on the frozen signed APK in the authorized pre-release window. If a check fails, fix it and rerun affected checks; if it was not run, say so. Do not claim older Android, Mali, regional compatibility, improved pacing, or save preservation from app-only checks. Do not present an app-only candidate as a stable gameplay release while required runtime checks are deferred.
+The [v0.13.0 candidate notes](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/releasing.md#public-0130-rc4-distribution-profile) are retained for history only. The v0.13 and v0.14 development APKs and source archives are not substitutes for v0.15.0 release assets.

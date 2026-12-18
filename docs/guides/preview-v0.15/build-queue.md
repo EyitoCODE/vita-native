@@ -1,6 +1,8 @@
 # Build All and Build Queue
 
-**Vita Native v0.15 preview · Android**
+**Vita Native v0.15.0 · Android**
+
+Screenshots show the v0.15 RP6 test build; options can vary by runtime.
 
 Use **Build All** when you already have several games ready for build review. Use **Build Queue** any time you just want to see what's building.
 

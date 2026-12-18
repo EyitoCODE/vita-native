@@ -1,6 +1,6 @@
 # Report a problem without sharing private files
 
-Check [Troubleshooting](troubleshooting.md) first. For a repeatable bug, use **Report compatibility** where available or search [GitHub Issues](https://github.com/EyitoCODE/vita-native/issues) before opening a new issue. For setup questions, the [official community Discord](https://discord.gg/zcxVEgkZR) has a **#build-help** forum.
+Check [Troubleshooting](troubleshooting.md) first. For a repeatable bug, use **Report compatibility** where available or search [GitHub Issues](https://github.com/EyitoCODE/vita-native/issues) before [opening the bug-report form](https://github.com/EyitoCODE/vita-native/issues/new?template=bug_report.yml). For setup questions, the [official community Discord](https://discord.gg/zcxVEgkZR) has a **#build-help** forum.
 
 ## What to include
 

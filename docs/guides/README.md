@@ -1,24 +1,25 @@
 # Vita Native player guides
 
-Vita Native runs supported PS Vita titles as native Android builds. It isn't a general-purpose Vita emulator and doesn't include games or firmware.
+These guides cover **v0.15.0**. Check [official GitHub releases](https://github.com/EyitoCODE/vita-native/releases/latest) for the signed APK. Still on v0.12.0? Use the [archived v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
-## Start here: public release
+## Start here
 
-These instructions cover **v0.12.0**. Check [GitHub Releases](https://github.com/EyitoCODE/vita-native/releases/latest) if your installed version is different.
+- [New install: device requirements, folders, and firmware](setup-and-firmware.md)
+- [Updating from v0.12.0: back up, install over the existing app, and verify](upgrade.md)
+- [Build and play your first game](first-build.md)
+- [Storage, SD cards, and clearing temporary files](storage.md)
 
-- [Install, link folders, and prepare firmware](setup-and-firmware.md)
-- [Build and launch your first game](first-build.md)
-- [Internal storage, SD cards, and moving game data](storage.md)
-- [Back up, import, and transfer saves](saves-and-storage.md)
+## While you play
 
-## If you get stuck
+- [Library, queue, and Quick Settings: illustrated walkthroughs](preview-v0.15/README.md)
+- [Save backups, profiles, Vita3K imports, and trophies](saves-and-storage.md)
+- [Playing, controllers, drivers, and performance](playing-and-settings.md)
+- [FAQ: game files, controls, graphics, patches, and updates](faq.md)
 
-- [Find your error by stage](troubleshooting.md): install, firmware, game input, build, or launch.
-- [Frequently asked questions](faq.md): PC requirements, compatibility, Vita3K, and performance.
-- [Report a problem safely](report-a-problem.md): what to include and what to keep private.
+## If something goes wrong
 
-Topics come from the [launch discussion](https://www.reddit.com/r/AndroidNativePorts/comments/1yhai9c/i_released_vita_native_v011_build_supported_ps/) and the [GitHub issue tracker](https://github.com/EyitoCODE/vita-native/issues). The instructions are checked against the public release. A report is not proof that the problem affects every game.
+- [Troubleshoot by symptom or stage](troubleshooting.md)
+- [Known limitations: device, runtime, and input coverage](known-limitations.md)
+- [Report a problem safely](report-a-problem.md)
 
-## v0.15 test build
-
-[Illustrated preview guides](preview-v0.15/README.md) cover the new Library, Build Queue, and Quick Settings. Those controls can look different in v0.12.0.
+Vita Native builds and runs supported PS Vita games on Android. It isn't a general-purpose Vita emulator and does not include games or firmware.

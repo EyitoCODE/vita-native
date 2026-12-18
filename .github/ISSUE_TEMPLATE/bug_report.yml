@@ -1,0 +1,72 @@
+name: Report a Vita Native problem
+description: Report an install, setup, build, launch, save, or gameplay problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/main/docs/guides/troubleshooting.md) and search existing issues first.
+        This report is public. Do not upload games, firmware, keys, licenses, save files, or private paths. Use only short, redacted log excerpts.
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where did it go wrong?
+      options:
+        - APK install or update
+        - Setup or firmware
+        - Library, folder access, or storage
+        - Build queue, preparation, compile, or final link
+        - Launch or gameplay
+        - Controls, graphics, or performance
+        - Saves, profiles, or trophies
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: Vita Native version and APK source
+      description: Copy the version shown in the app and say whether the APK was from Releases or a test build.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device, Android version, and GPU or chipset
+      description: Device model and Android version are enough if you do not know your GPU.
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game edition and version, if relevant
+      description: Include the exact title ID or region if known. Do not attach your game.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce and expected result
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        Expected ...
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened? Include the exact message.
+      description: State the last successful stage and whether this happens every time.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Extra context, if relevant
+      description: Stock or patched, system or custom driver, internal or SD storage, fresh install or upgrade, and a short redacted excerpt if needed.
+  - type: checkboxes
+    id: public_report
+    attributes:
+      label: Public report
+      options:
+        - label: I checked that the report does not contain private files or unredacted details.
+          required: true

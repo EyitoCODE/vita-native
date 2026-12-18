@@ -1,6 +1,6 @@
 # Internal storage, SD cards, and moving game data
 
-**Public v0.12.0**
+**Vita Native v0.15.0**
 
 ## What goes where
 
@@ -27,6 +27,7 @@ Reconnect the same drive and check that Android can read it. If you moved or ren
 ## What can I safely free?
 
 - **Need room for a build?** Free **internal** space first. Space on an SD card doesn't count toward the compiler's internal-space requirement. The initial check isn't an estimate of the total space the build will need.
+- **Delete only disposable files?** Open **Settings → Library → Space**, or a game's **Temporary files and caches** action for just that title. Review the listed items and confirmation before removing one or all. Deleted cache entries may need to be generated again, so a later build can take longer. Normal cleanup doesn't remove your playable build, saves, backups, DLC, or prepared firmware.
 - **Need room back after a build?** **Export build ZIP** copies the compiled build without removing it. **Move build to ZIP** verifies a copy before removing the local compiled files; import the ZIP before playing again. Build ZIPs are tied to the same app installation and aren't a substitute for a save backup.
 - **Deleting a local build isn't deleting your save.** It means you'll need to rebuild or restore the compiled files. Avoid **Clear storage** or uninstalling as a cleanup shortcut. Export saves to a folder outside the app first.
 

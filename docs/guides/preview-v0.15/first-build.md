@@ -1,8 +1,10 @@
 # Build and launch your first game
 
-**Vita Native v0.15 preview · Android**
+**Vita Native v0.15.0 · Android**
 
-Before you start, make sure you have the Vita Native build with on-device building, your own files for a supported title, and enough internal storage for the compiler plus space for your game data. Check the [current-release guides](../README.md) if you aren't using the v0.15 preview.
+Screenshots show the v0.15 RP6 test build; options can vary by runtime.
+
+Before you start, make sure you have the Vita Native build with on-device building, your own files for a supported title, and enough internal storage for the compiler plus space for your game data. Check the [current-release guides](../README.md) if you need to set up or update your app.
 
 ## 1. Tap + in the library
 
@@ -38,6 +40,6 @@ The build can take several minutes. Follow progress on the build screen or in [B
 
 After a successful build, go back to the library and **tap the game cover with the green check**. **Continue** is a shortcut for the last played game; it isn't required to open a newly built one. Long-press a cover to open its settings instead.
 
-![Two separate examples in the library: a green check on Downwell means it is ready; a yellow check on another tile means it needs a build.](assets/first-06-play.svg)
+![Two separate examples in the library: a a green check means the title is ready; a yellow check means it needs a build.](assets/first-06-play.svg)
 
 The build setup screenshots and the ready-to-play tile use different example titles. They show what each screen looks like, not evidence that either game completed a build during this guide capture.
