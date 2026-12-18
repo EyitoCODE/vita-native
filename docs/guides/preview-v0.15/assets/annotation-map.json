@@ -1,0 +1,655 @@
+{
+  "first-01-add": {
+    "original": "originals/guide-preview-library.png",
+    "sha256": "4cf2ec0b3ed5be7f669f85758a7349f50d045712567679ba5bfbb8954734f41b",
+    "title": "Open Add / Build a game",
+    "mark_geometry": [
+      [
+        "circle",
+        1228,
+        128,
+        43
+      ],
+      [
+        "arrow",
+        [
+          [
+            1140,
+            265
+          ],
+          [
+            1228,
+            265
+          ],
+          [
+            1228,
+            184
+          ]
+        ]
+      ],
+      [
+        "label",
+        900,
+        233,
+        "1",
+        "Tap +",
+        239
+      ]
+    ]
+  },
+  "first-02-source": {
+    "original": "originals/guide-preview-source-menu.png",
+    "sha256": "8670403632dff9f3154fca4f57fc43bcaad11a237e391253dcd64862546d44e1",
+    "title": "Choose the game input",
+    "mark_geometry": [
+      [
+        "box",
+        403,
+        472,
+        425,
+        181
+      ],
+      [
+        "arrow",
+        [
+          [
+            1049,
+            502
+          ],
+          [
+            902,
+            502
+          ],
+          [
+            845,
+            520
+          ]
+        ]
+      ],
+      [
+        "label",
+        1041,
+        469,
+        "2",
+        "Choose a folder or ZIP",
+        450
+      ]
+    ]
+  },
+  "first-03-checklist": {
+    "original": "originals/guide-preview-first-build.png",
+    "sha256": "eb099531bf2c59c8f4ac9138571fc31723da97ef363240687db8bfbb6fee67a7",
+    "title": "Review the build checklist",
+    "mark_geometry": [
+      [
+        "box",
+        64,
+        582,
+        740,
+        181
+      ],
+      [
+        "arrow",
+        [
+          [
+            1070,
+            668
+          ],
+          [
+            822,
+            668
+          ]
+        ]
+      ],
+      [
+        "label",
+        1062,
+        635,
+        "3",
+        "Review the checks",
+        391
+      ]
+    ]
+  },
+  "first-04-actions": {
+    "original": "originals/guide-preview-build-actions.png",
+    "sha256": "d98e2eaf4168b0b8f76da9aa5b2737160cf3f2784f0855f584f380b2cf63f05d",
+    "title": "Prepare firmware and open build confirmation",
+    "mark_geometry": [
+      [
+        "box",
+        725,
+        330,
+        466,
+        86
+      ],
+      [
+        "arrow",
+        [
+          [
+            1255,
+            280
+          ],
+          [
+            1212,
+            280
+          ],
+          [
+            1212,
+            371
+          ]
+        ]
+      ],
+      [
+        "label",
+        1247,
+        247,
+        "3",
+        "Firmware, if needed",
+        421
+      ],
+      [
+        "box",
+        755,
+        770,
+        401,
+        78
+      ],
+      [
+        "arrow",
+        [
+          [
+            1242,
+            710
+          ],
+          [
+            1190,
+            710
+          ],
+          [
+            1190,
+            805
+          ],
+          [
+            1173,
+            805
+          ]
+        ]
+      ],
+      [
+        "label",
+        1234,
+        677,
+        "4",
+        "Open build confirmation",
+        475
+      ]
+    ]
+  },
+  "first-05-confirm": {
+    "original": "originals/guide-preview-build-confirm.png",
+    "sha256": "82968a0c51b978b1628fad0e10b3353bec648de1ae57acfbb88253bd2042c729",
+    "title": "Confirm Start build",
+    "mark_geometry": [
+      [
+        "box",
+        1276,
+        924,
+        240,
+        65
+      ],
+      [
+        "arrow",
+        [
+          [
+            1710,
+            836
+          ],
+          [
+            1615,
+            836
+          ],
+          [
+            1615,
+            953
+          ],
+          [
+            1536,
+            953
+          ]
+        ]
+      ],
+      [
+        "label",
+        1571,
+        759,
+        "4",
+        "Start build",
+        314
+      ]
+    ]
+  },
+  "first-06-play": {
+    "original": "originals/guide-preview-library.png",
+    "sha256": "4cf2ec0b3ed5be7f669f85758a7349f50d045712567679ba5bfbb8954734f41b",
+    "title": "Identify a ready-to-play game",
+    "mark_geometry": [
+      [
+        "circle",
+        898,
+        391,
+        35
+      ],
+      [
+        "arrow",
+        [
+          [
+            734,
+            290
+          ],
+          [
+            898,
+            290
+          ],
+          [
+            898,
+            343
+          ]
+        ]
+      ],
+      [
+        "label",
+        634,
+        257,
+        "5",
+        "Green: tap to play",
+        353
+      ],
+      [
+        "circle",
+        448,
+        391,
+        35
+      ],
+      [
+        "arrow",
+        [
+          [
+            226,
+            290
+          ],
+          [
+            448,
+            290
+          ],
+          [
+            448,
+            342
+          ]
+        ]
+      ],
+      [
+        "label",
+        111,
+        257,
+        "",
+        "Yellow: build needed",
+        384
+      ]
+    ]
+  },
+  "queue-01-navigation": {
+    "original": "originals/guide-preview-navigation.png",
+    "sha256": "31afa2cc241dffe1c51c34ae2d707d4df8be6a6ae382dc2de43d544857b34a32",
+    "title": "Find Build All and Build Queue in Navigation",
+    "mark_geometry": [
+      [
+        "circle",
+        1784,
+        129,
+        43
+      ],
+      [
+        "arrow",
+        [
+          [
+            1615,
+            284
+          ],
+          [
+            1765,
+            284
+          ],
+          [
+            1779,
+            184
+          ]
+        ]
+      ],
+      [
+        "label",
+        1213,
+        251,
+        "1",
+        "Open Navigation",
+        405
+      ],
+      [
+        "box",
+        1479,
+        544,
+        412,
+        198
+      ]
+    ]
+  },
+  "queue-02-review": {
+    "original": "originals/guide-preview-build-all.png",
+    "sha256": "864671294eb632cdf49e1e54c285b9ceff7aed2f96396d8381cb816071b8d8a1",
+    "title": "Review and confirm the batch",
+    "mark_geometry": [
+      [
+        "box",
+        412,
+        251,
+        342,
+        66
+      ],
+      [
+        "box",
+        1257,
+        898,
+        269,
+        75
+      ],
+      [
+        "arrow",
+        [
+          [
+            1670,
+            820
+          ],
+          [
+            1596,
+            820
+          ],
+          [
+            1596,
+            936
+          ],
+          [
+            1542,
+            936
+          ]
+        ]
+      ],
+      [
+        "label",
+        1586,
+        748,
+        "2",
+        "Confirm batch",
+        302
+      ]
+    ]
+  },
+  "queue-03-sections": {
+    "original": "originals/guide-preview-queue.png",
+    "sha256": "d762b90fd1a6d23461bfdad75f96e24ed0d2941c6fa33c0f52ea0d920c342595",
+    "title": "Read the Build Queue sections",
+    "mark_geometry": [
+      [
+        "box",
+        402,
+        354,
+        363,
+        123
+      ],
+      [
+        "box",
+        402,
+        506,
+        324,
+        123
+      ],
+      [
+        "box",
+        402,
+        653,
+        344,
+        123
+      ],
+      [
+        "arrow",
+        [
+          [
+            1030,
+            423
+          ],
+          [
+            791,
+            423
+          ]
+        ]
+      ],
+      [
+        "label",
+        1022,
+        390,
+        "3",
+        "Current build",
+        300
+      ],
+      [
+        "arrow",
+        [
+          [
+            1030,
+            570
+          ],
+          [
+            752,
+            570
+          ]
+        ]
+      ],
+      [
+        "label",
+        1022,
+        537,
+        "",
+        "Waiting builds",
+        290
+      ],
+      [
+        "arrow",
+        [
+          [
+            1030,
+            717
+          ],
+          [
+            770,
+            717
+          ]
+        ]
+      ],
+      [
+        "label",
+        1022,
+        684,
+        "",
+        "Recent results",
+        288
+      ]
+    ]
+  },
+  "quick-01-open": {
+    "original": "originals/guide-preview-downwell.png",
+    "sha256": "7da61476ba6eccf62c21001ad63ab7a92d328720d64a18f65f90552f19fdc885",
+    "title": "Swipe in from the right edge",
+    "mark_geometry": [
+      [
+        "circle",
+        1870,
+        664,
+        32
+      ],
+      [
+        "arrow",
+        [
+          [
+            1832,
+            664
+          ],
+          [
+            1490,
+            664
+          ]
+        ]
+      ],
+      [
+        "label",
+        1425,
+        550,
+        "1",
+        "Swipe left from the edge",
+        453
+      ]
+    ]
+  },
+  "quick-02-game": {
+    "original": "originals/quick-save-game-clean.png",
+    "sha256": "7ac5e61d705313a0fbeabd8d0bb99e66e1865bc46e2e316f67c50703cb01acf8",
+    "title": "Edit a Game setting",
+    "mark_geometry": [
+      [
+        "box",
+        791,
+        168,
+        118,
+        63
+      ],
+      [
+        "box",
+        1148,
+        394,
+        528,
+        66
+      ],
+      [
+        "box",
+        1148,
+        482,
+        684,
+        64
+      ],
+      [
+        "arrow",
+        [
+          [
+            1084,
+            632
+          ],
+          [
+            1084,
+            516
+          ],
+          [
+            1132,
+            516
+          ]
+        ]
+      ],
+      [
+        "label",
+        755,
+        599,
+        "2",
+        "Change an option",
+        336
+      ]
+    ]
+  },
+  "quick-03-save": {
+    "original": "originals/quick-save-footer-dirty.png",
+    "sha256": "174e6e766d0ef5a8f20da05219c19e53fae483cf2da017231fd5161b0463000b",
+    "title": "Save your changes",
+    "mark_geometry": [
+      [
+        "box",
+        655,
+        970,
+        153,
+        71
+      ],
+      [
+        "arrow",
+        [
+          [
+            535,
+            905
+          ],
+          [
+            732,
+            905
+          ],
+          [
+            732,
+            955
+          ]
+        ]
+      ],
+      [
+        "label",
+        331,
+        872,
+        "3",
+        "Tap Save",
+        205
+      ]
+    ]
+  },
+  "quick-04-performance": {
+    "original": "originals/quick-save-performance.png",
+    "sha256": "803c84595c6dbdd0779f51b3b4fe10f26748bd11fb54d9bda9f2f847ea9dcd5a",
+    "title": "Pick an on-screen stats mode",
+    "mark_geometry": [
+      [
+        "box",
+        1047,
+        168,
+        201,
+        63
+      ],
+      [
+        "box",
+        1148,
+        307,
+        451,
+        65
+      ],
+      [
+        "arrow",
+        [
+          [
+            1448,
+            250
+          ],
+          [
+            1448,
+            292
+          ]
+        ]
+      ],
+      [
+        "label",
+        1288,
+        224,
+        "4",
+        "Pick the overlay",
+        332
+      ]
+    ]
+  }
+}
