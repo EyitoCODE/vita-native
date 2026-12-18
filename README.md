@@ -28,6 +28,8 @@ Vita Native is an experimental game library and on-device builder. It uses Proje
 > [!NOTE]
 > Vita Native is not a general-purpose Vita emulator. The app does not bundle games or firmware.
 
+**[Play](docs/guides/README.md)** · **[Contribute](docs/contributing/README.md)** · **[Release](docs/releasing.md)** · **[Compatibility evidence](docs/compatibility/README.md)**
+
 ## Get started
 
 > [!NOTE]

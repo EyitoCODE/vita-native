@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "game": "Downwell",
+      "title_id": "PCSE00873",
+      "revision": "US 1.00",
+      "app": "v0.15 QA APK",
+      "environment": "Retroid Pocket 6; Android 13",
+      "stage": "Gameplay smoke test",
+      "level": "device-tested",
+      "observation": "First-level movement and jump worked; measured guest pacing near 60 FPS. No full playthrough, production APK, or other region tested.",
+      "source": "../reviews/2026-12-17-downwell-rp6-layout-pacing.md"
+    },
+    {
+      "game": "Killzone: Mercenary",
+      "title_id": "PCSA00107",
+      "revision": "US 1.00",
+      "app": "Not reported",
+      "environment": "Retroid Pocket 6; Android 13 (reported)",
+      "stage": "Final link",
+      "level": "submitted",
+      "observation": "A user reported a final-link crash. Not reproduced or verified fixed.",
+      "source": "https://github.com/EyitoCODE/vita-native/issues/10"
+    },
+    {
+      "game": "WipEout 2048",
+      "title_id": "PCSA00015",
+      "revision": "US; version not reported",
+      "app": "Not reported",
+      "environment": "Retroid Pocket 6; Android 13 (reported)",
+      "stage": "Launch",
+      "level": "submitted",
+      "observation": "A user reported a crash after a completed build. Not reproduced or verified fixed.",
+      "source": "https://github.com/EyitoCODE/vita-native/issues/11"
+    }
+  ]
+}

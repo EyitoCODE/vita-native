@@ -2,6 +2,8 @@
 
 Vita Native is an Android library and build frontend. Project Nativ supplies the recompilation and game runtime. This repository owns the library, file importers, build orchestration, Android packaging, and the integration between the launcher and the runtime.
 
+Start at the [contributor hub](docs/contributing/README.md) for app work, the [one-game patch workflow](docs/contributing/patch-review.md), and [compatibility reports](docs/contributing/compatibility.md).
+
 ## Code map
 
 | Area | Start here |
@@ -56,7 +58,7 @@ The active profile stores launcher choices and per-game overrides. Runtime optio
 
 Run feature tests together on the final release candidate immediately before pushing a GitHub release. Wait for testing authorization. If the candidate changes, repeat affected checks. Results from earlier builds do not establish release readiness.
 
-Use JDK 17 and Android SDK Platform 35. You can open the project in Android Studio or run the [local APK builder](README.md#build-and-use-the-app). The plain launcher is enough to try navigation and setup. For hosted gameplay and on-device compilation, follow the [builder setup](docs/building.md#build-on-the-handheld) and use your own local inputs. An isolated application ID lets you install a QA build alongside a regular install.
+Use JDK 17 and Android SDK Platform 35. You can open the project in Android Studio or run the [local APK builder](README.md#get-started). The plain launcher is enough to try navigation and setup. For hosted gameplay and on-device compilation, follow the [builder setup](docs/building.md#build-on-the-handheld) and use your own local inputs. An isolated application ID lets you install a QA build alongside a regular install.
 
 The host-side tests use synthetic game and save data. Use JDK 17, Python 3, a C compiler and Android SDK 35 with build tools 35.0.0. Set ANDROID_HOME to the SDK directory. The save recovery code depends on hosted build classes, so generate the resource IDs before compiling the tests.
 

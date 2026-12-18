@@ -14,6 +14,8 @@ On the Retroid Pocket 6 at 1× Vulkan, 50 matching frames in the apple-fall scen
 
 ## Author a patch for review
 
+Read the [one-game patch PR workflow](../docs/contributing/patch-review.md) before submitting. It explains what goes in the PR and how to label test evidence.
+
 **Prefer a window instead of commands?** From the repository root, start the offline patch wizard with:
 
 ```sh

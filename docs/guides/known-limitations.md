@@ -1,6 +1,6 @@
 # Known limitations
 
-This is a list of boundaries, not a game compatibility list. Don't assume that a title runs on every device because it appears in the catalog or finishes building.
+This is a list of boundaries, not a game compatibility list. See the [compatibility evidence table](../compatibility/README.md) for exact test conditions and submitted reports. Don't assume that a title runs on every device because it appears in the catalog or finishes building.
 
 | Area | What to expect |
 | --- | --- |
