@@ -38,6 +38,7 @@ public final class BuildArchiveTest {
                     null, GAME, mac(12)), "changed");
             rejected(() -> HostedBuildArchive.read(new ByteArrayInputStream(rewrite(zip, "../game.img", true)),
                     null, GAME, mac(12)), "intact");
+            checkCompatibility(temp, modules);
             byte[] pup = "SCEUF\0\0".getBytes(StandardCharsets.US_ASCII);
             try (var input = new BufferedInputStream(new ByteArrayInputStream(pup))) {
                 if (!FirmwareArchive.isPup(input) || input.read() != 'S') throw new AssertionError("PUP detection");
@@ -55,6 +56,96 @@ public final class BuildArchiveTest {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+    }
+
+    private static void checkCompatibility(Path temp, Path modules) throws Exception {
+        String title = "PCSE00240";
+        Path game = Files.createDirectory(temp.resolve("game"));
+        Path sfo = Files.createDirectory(game.resolve("sce_sys")).resolve("param.sfo");
+        Path raw = game.resolve("eboot.bin");
+        Path sidecar = game.resolve("eboot.bin.elf");
+        Path runtime = temp.resolve("runtime.so");
+        Files.write(raw, elf(1));
+        Files.write(sidecar, elf(2));
+        Files.write(sfo, sfo(1));
+        Files.writeString(runtime, "runtime A");
+        if (!VitaExecutable.requireElf(null, game).equals(sidecar)) throw new AssertionError("Sidecar not selected");
+        String legacy = BuildArchiveIdentity.legacy(game, title);
+        var original = java.security.MessageDigest.getInstance("SHA-256");
+        original.update(elf(1));
+        original.update(sfo(1));
+        String expectedLegacy = title + "/" + java.util.Base64.getEncoder().encodeToString(original.digest());
+        if (!legacy.equals(expectedLegacy)) throw new AssertionError("Legacy fingerprint changed");
+        String current = identity(game, runtime);
+        byte[] oldZip = archive(modules, legacy);
+        Path marker = modules.resolve(BuildArchiveIdentity.MARKER);
+        Files.writeString(marker, current + "\n");
+        byte[] newZip = archive(modules, current);
+        Path stage = Files.createDirectory(temp.resolve("strict-stage"));
+        var matched = HostedBuildArchive.read(new ByteArrayInputStream(newZip), stage, current, legacy, mac(12));
+        if (!matched.equals(current)) throw new AssertionError("New backup failed with matching inputs");
+        BuildArchiveIdentity.checkMarker(stage, current);
+        if (!HostedBuildArchive.read(new ByteArrayInputStream(oldZip), null, current, legacy, mac(12)).equals(legacy))
+            throw new AssertionError("Legacy backup failed with matching inputs");
+
+        if (!HostedBuildArchive.read(new ByteArrayInputStream(oldZip), null, null, legacy, mac(12)).equals(legacy))
+            throw new AssertionError("Legacy backup incorrectly requires v2 inputs");
+        rejected(() -> HostedBuildArchive.read(new ByteArrayInputStream(newZip), null, null, legacy, mac(12)), "different");
+
+        Files.write(sidecar, elf(3));
+        if (!legacy.equals(BuildArchiveIdentity.legacy(game, title)))
+            throw new AssertionError("Expected legacy sidecar blind spot");
+        rejectMismatch(newZip, game, runtime, legacy);
+        Files.write(sidecar, elf(2));
+        Files.write(sfo, sfo(2));
+        if (legacy.equals(BuildArchiveIdentity.legacy(game, title)))
+            throw new AssertionError("Legacy ignored update metadata");
+        rejectMismatch(newZip, game, runtime, BuildArchiveIdentity.legacy(game, title));
+        Files.write(sfo, sfo(1));
+        Files.writeString(runtime, "runtime B");
+        rejectMismatch(newZip, game, runtime, legacy);
+        Files.writeString(runtime, "runtime A");
+        Files.delete(sidecar);
+        if (!VitaExecutable.requireElf(null, game).equals(raw)) throw new AssertionError("Raw ELF not selected");
+        rejectMismatch(newZip, game, runtime, legacy);
+        rejected(() -> HostedBuildArchive.read(new ByteArrayInputStream(newZip), null, current, legacy, mac(13)), "another");
+        Files.writeString(stage.resolve(BuildArchiveIdentity.MARKER), legacy + "\n");
+        rejected(() -> BuildArchiveIdentity.checkMarker(stage, current), "different");
+    }
+
+    private static String identity(Path game, Path runtime) throws IOException {
+        return BuildArchiveIdentity.current(game, VitaExecutable.requireElf(null, game), runtime, "PCSE00240");
+    }
+
+    private static void rejectMismatch(byte[] zip, Path game, Path runtime, String legacy) throws Exception {
+        rejected(() -> HostedBuildArchive.read(new ByteArrayInputStream(zip), null, identity(game, runtime),
+                legacy, mac(12)), "different");
+    }
+
+    private static byte[] archive(Path modules, String id) throws Exception {
+        var out = new ByteArrayOutputStream();
+        HostedBuildArchive.write(out, modules, id, mac(12));
+        return out.toByteArray();
+    }
+
+    private static byte[] elf(int tail) {
+        byte[] bytes = new byte[53];
+        bytes[0] = 0x7f;
+        bytes[1] = 'E';
+        bytes[2] = 'L';
+        bytes[3] = 'F';
+        bytes[4] = bytes[5] = bytes[6] = 1;
+        bytes[18] = 40;
+        bytes[52] = (byte) tail;
+        return bytes;
+    }
+
+    private static byte[] sfo(int marker) {
+        var b = java.nio.ByteBuffer.allocate(49).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        b.putInt(0, 0x46535000).putInt(8, 36).putInt(12, 45).putInt(16, 1).putInt(24, 3);
+        b.position(36);
+        b.put("CATEGORY\0gp\0".getBytes(StandardCharsets.US_ASCII)).put((byte) marker);
+        return b.array();
     }
 
     private static Mac mac(int fill) throws Exception {

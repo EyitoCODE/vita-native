@@ -32,18 +32,24 @@ final class AppUpdates {
     private static final Set<String> ASSET_HOSTS = Set.of(
             "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com");
     private static final int MAX_FEED_BYTES = 2 * 1024 * 1024;
-    private static final long CHECK_INTERVAL = 24 * 60 * 60 * 1000L;
+    private static final String LAST_ATTEMPT = "last_check";
+    private static final String LAST_SUCCESS = "last_successful_check";
     private static final AtomicBoolean DOWNLOADING = new AtomicBoolean();
     private final Activity activity;
     private final SharedPreferences preferences;
     private final Runnable redraw;
+    private final Runnable checkChanged;
     private boolean checking;
+    private boolean manualCheck;
+    private int checkMessage;
+    private UpdateRelease availableRelease;
     private boolean foreground;
     private int preferenceGeneration;
 
-    AppUpdates(Activity activity, Runnable redraw) {
+    AppUpdates(Activity activity, Runnable redraw, Runnable checkChanged) {
         this.activity = activity;
         this.redraw = redraw;
+        this.checkChanged = checkChanged;
         preferences = activity.getSharedPreferences("release_updates", Activity.MODE_PRIVATE);
         if (preferences.getLong("download_version_code", Long.MAX_VALUE) <= installed().getLongVersionCode()) {
             File downloaded = downloadedFile();
@@ -63,24 +69,40 @@ final class AppUpdates {
     void onResume() {
         foreground = true;
         if (!supported() || !automatic()) return;
-        long last = preferences.getLong("last_check", 0);
-        long now = System.currentTimeMillis();
-        if (now < last || now - last >= CHECK_INTERVAL) check(false);
+        if (UpdateCheckSchedule.due(System.currentTimeMillis(), preferences.getLong(LAST_ATTEMPT, 0),
+                preferences.getLong(LAST_SUCCESS, 0))) check(false);
     }
 
     void onPause() { foreground = false; }
     void checkNow() { check(true); }
 
+    String checkStatus() {
+        if (availableRelease != null) return "Update available: " + availableRelease.version();
+        return checkMessage == 0 ? "No update check yet this session." : activity.getString(checkMessage);
+    }
+
+    boolean hasAvailableRelease() { return availableRelease != null; }
+
+    void reviewAvailableRelease() {
+        if (availableRelease != null && canShow()) showRelease(availableRelease);
+    }
+
     private void check(boolean manual) {
         if (!supported()) return;
         if (checking) {
-            if (manual) toast(R.string.update_checking);
+            manualCheck |= manual;
             return;
         }
         checking = true;
+        manualCheck = manual;
+        availableRelease = null;
+        checkMessage = R.string.update_checking;
         int generation = preferenceGeneration;
-        preferences.edit().putLong("last_check", System.currentTimeMillis()).apply();
-        if (manual) toast(R.string.update_checking);
+        long started = System.currentTimeMillis();
+        var attempt = preferences.edit().putLong(LAST_ATTEMPT, started);
+        if (preferences.getLong(LAST_SUCCESS, 0) > started) attempt.remove(LAST_SUCCESS);
+        attempt.apply();
+        checkChanged.run();
         new Thread(() -> {
             UpdateRelease release = null;
             boolean failed = false;
@@ -93,14 +115,24 @@ final class AppUpdates {
             boolean unavailable = failed;
             activity.runOnUiThread(() -> {
                 checking = false;
-                if (!canShow() || (!manual && (!automatic() || preferenceGeneration != generation))) return;
-                if (unavailable) {
-                    if (manual) toast(R.string.update_check_failed);
-                } else if (result == null) {
-                    if (manual) toast(R.string.update_current);
-                } else {
-                    showRelease(result);
+                // A successful feed with no update still counts. Do not let a late
+                // result reset the cadence for a newer check in another activity.
+                if (!unavailable && preferences.getLong(LAST_ATTEMPT, 0) == started) {
+                    long completed = System.currentTimeMillis();
+                    var success = preferences.edit().putLong(LAST_SUCCESS, completed);
+                    if (completed < started) success.putLong(LAST_ATTEMPT, completed);
+                    success.apply();
                 }
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (!manualCheck && (!automatic() || preferenceGeneration != generation)) {
+                    checkMessage = 0;
+                    checkChanged.run();
+                    return;
+                }
+                availableRelease = result;
+                checkMessage = unavailable ? R.string.update_check_failed : R.string.update_current;
+                checkChanged.run();
+                if (!manualCheck && result != null && canShow()) showRelease(result);
             });
         }, "vita-update-check").start();
     }

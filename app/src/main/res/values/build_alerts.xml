@@ -1,0 +1,16 @@
+<resources>
+    <string name="build_alerts_title">Build result alerts</string>
+    <string name="build_alerts_description">Notify when a new background build finishes or fails. Does not change build progress.</string>
+    <string name="build_alerts_off">Off</string>
+    <string name="build_alerts_on">On</string>
+    <string name="build_alerts_blocked">Blocked</string>
+    <string name="build_alerts_blocked_description">Android is blocking these alerts. You can allow them in Android settings or turn them off here.</string>
+    <string name="build_alerts_android_settings">Android settings</string>
+    <string name="build_alerts_channel">Build results</string>
+    <string name="build_alerts_ready">Game build complete</string>
+    <string name="build_alerts_patch_ready">Patched build complete</string>
+    <string name="build_alerts_failed">Game build failed</string>
+    <string name="build_alerts_patch_failed">Patched build failed</string>
+    <string name="build_alerts_open_ready">%1$s · Open Vita Native</string>
+    <string name="build_alerts_open_failed">%1$s · Open Vita Native for troubleshooting</string>
+</resources>

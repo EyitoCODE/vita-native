@@ -1,0 +1,7 @@
+# Restore Project Nativ Quick Settings for Android play
+
+Regular hosted games open the existing Project Nativ renderer's menu rather than the Android Quick Settings form. The menu retains Vita Native's established Android theme and right-side layout. The separate Quick Menu stays on the left. Isolated patched launches retain their restricted hosted settings so the verified patch configuration cannot be edited through the native menu. No native FPS HUD toggle duplicates Vita Native's existing overlay.
+
+Native options save in the game/profile's settings. The default profile reuses its existing per-title file. Other profiles get distinct per-title files, without shared native defaults being written across profiles. Explicit native choices take precedence for overlapping options, and the launcher seeds the remaining options. Launcher-only options still belong in the launcher. The native menu pauses gameplay; the Android bridge tracks the pause for playtime and the HUD.
+
+**RP6 verification:** Opened via F10, right-edge swipe, and the Quick Menu. Tapped outside to resume and selected a native Picture fit option without a popup. Confirmed Stretch persisted across a cold relaunch, then restored Fit. On the final build, finger-scrolled the native Controls page from Input to Sticks and Motion. The regular app APK was unchanged. Built the native ARM64 runtime and same-debug-signer QA package; nothing published.

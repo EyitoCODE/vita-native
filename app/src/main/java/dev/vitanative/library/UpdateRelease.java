@@ -23,12 +23,12 @@ record UpdateRelease(String version, String notes, URI download, String sha256, 
         Version newestVersion = installed;
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.optJSONObject(i);
-            if (release == null || release.optBoolean("draft")) continue;
+            if (release == null || release.optBoolean("draft") || release.optBoolean("prerelease")) continue;
             String tag = release.optString("tag_name");
             if (!tag.startsWith("v")) continue;
             String version = tag.substring(1);
             Version candidate = Version.parse(version);
-            if (candidate == null || candidate.compareTo(newestVersion) <= 0) continue;
+            if (candidate == null || !candidate.stable() || candidate.compareTo(newestVersion) <= 0) continue;
             UpdateRelease match = findAsset(release, tag, version);
             if (match == null) continue;
             newest = match;
@@ -50,7 +50,7 @@ record UpdateRelease(String version, String notes, URI download, String sha256, 
             String digest = asset.optString("digest");
             long size = asset.optLong("size", -1);
             if (size <= 0 || size > MAX_APK_BYTES || !CHECKSUM.matcher(digest).matches()) continue;
-            String notes = release.optString("body").strip();
+            String notes = release.optString("body").trim();
             if (notes.length() > 16_000) notes = notes.substring(0, 16_000) + "…";
             return new UpdateRelease(version, notes, URI.create(expectedUrl), digest.substring(7), size);
         }
@@ -60,6 +60,8 @@ record UpdateRelease(String version, String notes, URI download, String sha256, 
     private record Version(int major, int minor, int patch, int stage, int iteration) implements Comparable<Version> {
         static Version parse(String version) {
             if (version == null) return null;
+            // The two-part display name belongs to build 20, immediately after 0.12.0.
+            if ("0.2".equals(version)) return new Version(0, 12, 1, 3, 0);
             var match = VERSION.matcher(version);
             if (!match.matches()) return null;
             String stage = match.group(4);
@@ -71,6 +73,8 @@ record UpdateRelease(String version, String notes, URI download, String sha256, 
             return new Version(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)),
                     Integer.parseInt(match.group(3)), order, stage == null ? 0 : Integer.parseInt(match.group(5)));
         }
+
+        boolean stable() { return stage == 3; }
 
         @Override public int compareTo(Version other) {
             int order = Integer.compare(major, other.major);

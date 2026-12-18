@@ -1,0 +1,7 @@
+# December 17 review follow-up: generated runtime source inputs
+
+This addresses the runtime-template backlog in the [v0.15 review](2026-12-16/vita-015-review.md#engineering-backlog). The hosted Android and SDL rewrites now use named steps with an expected number of matches. A mismatch names the step and file rather than exposing the full template snippet. Staging errors also identify missing input files or the preceding integration script. The source checkout is not edited.
+
+Hosted APK builds write a local sibling runtime-sources report tied to the APK SHA-256. The report contains the documented reference exporter revision, the checkout HEAD when available, the actual SDL archive hash, normalized text hashes for staged inputs and outputs, and the executed rewrite checks. Hashes describe actual copied sources, including working-tree edits. The reference revision is documented rather than automatically fetched or enforced. The report contains no absolute paths and is not included in the APK. It describes generated Java/schema and is not proof that a prebuilt native runtime came from those sources.
+
+On the PC, generated Java and the runtime schema matched the previous packager byte for byte for both the 18-file non-split and 19-file split outputs from the pinned inputs. Synthetic cases cover missing/duplicate anchors, scoped anchors, line-ending normalization, and APK linkage. The existing checked launch wiring still passes. This does not verify Android runtime behavior or a signed upgrade.

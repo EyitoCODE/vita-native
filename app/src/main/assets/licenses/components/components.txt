@@ -1,0 +1,17 @@
+Vita Native 0.13.0
+ZeroFG — frame generation for mobile GPUs
+https://github.com/hy300leosquizz-ctrl/ZeroFG
+Copyright 2026 hy300leosquizz and the ZeroFG contributors
+2d15f6e935aae056fabb57a8fde196475fb92a77, GPL-2.0-or-later option.
+Unmodified core and prebuilt shaders, linked through the Vita Native renderer bridge.
+LSFG-Android da867e918d65289ceb38f75e354b197dc08ffd29
+Android rendering integration modified for Vita Native on 2026-12-13.
+See tools/build_lsfg.sh, tools/lsfg_surface.py, tools/zero_surface.py and tools/android.
+The GPLv3 renderer includes its own license under licenses/lsfg.
+Project Nativ 93bf3631a779ec239e2b83d6b92bc3b54a9053b6
+Modified for split Android runtime and on-device compilation on 2026-12-13.
+See tools/android/runtime_013.sh and tools/package_android_builder.py.
+FFmpeg 7.1.6 is statically linked. Source and relinking steps are in the runtime source bundle.
+The Python runtime includes OpenSSL 3.5.10 (Copyright The OpenSSL Project Authors),
+SQLite 3.53.4 (public domain), liblzma 5.4.6, bzip2 1.0.8, libffi and Expat.
+VitaSDK supplies the identifier database. See adjacent component notices.

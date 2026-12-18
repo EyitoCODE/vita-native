@@ -1,0 +1,7 @@
+<resources>
+    <string name="launcher_navigation">Library navigation</string>
+    <string name="library_build_all">Build All</string>
+    <string name="library_build_queue">Build Queue</string>
+    <string name="library_github_guides">Guides on GitHub</string>
+    <string name="library_continue">Continue</string>
+</resources>

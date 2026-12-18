@@ -1,0 +1,70 @@
+diff --git a/runtime/gfx/gfx_dispatch.c b/runtime/gfx/gfx_dispatch.c
+--- a/runtime/gfx/gfx_dispatch.c
++++ b/runtime/gfx/gfx_dispatch.c
+@@ -12,6 +12,7 @@
+ #include <time.h>
+ #include "rt.h"
+ #include "gfx.h"
++#include "vita_native_downwell_blend.h"
+ #include "gfx_coverage.h"
+ #include "gfx_capture.h"
+ #include "metrics.h"
+@@ -209,10 +210,34 @@
+ 	}
+ 	return 0;
+ }
+-static void draw_body(const GfxDraw *d) {   /* (under the lock) */
++/* Apply before capture, pipeline lookup, and whichever graphics backend is active. */
++static int vita_downwell_style_draw(const GfxDraw *d) {
++	const GfxBlend *b = &d->blend;
++	if (!b->present || b->mask != 15 || b->color_func != 0 || b->alpha_func != 1
++	    || b->color_src != 4 || b->color_dst != 5 || b->alpha_src != 4 || b->alpha_dst != 5
++	    || !d->vprog || !d->fprog) return 0;
++	const char *title = getenv("RECOMP_TITLE");
++	if (!title || strcmp(title, "PCSE00873")) return 0;
++	if (memcmp(G(d->vprog), "GXP", 4) || memcmp(G(d->fprog), "GXP", 4)) return 0;
++	if (RD32(d->vprog + 8) != 418u || RD32(d->fprog + 8) != 299u) return 0;
++	uint32_t vp_size, fp_size;
++	const uint32_t vp = usse_content_hash(d->vprog, &vp_size);
++	const uint32_t fp = usse_content_hash(d->fprog, &fp_size);
++	return vita_downwell_style_blend(title, b, vp, vp_size, fp, fp_size);
++}
++
++static void draw_body_fixed(const GfxDraw *d) {   /* (under the lock) */
+ 	GfxDraw tmp;
+ 	rc_on_draw(d); gfxcap_draw(d); gfxcov_draw(d);
+ 	if (!roundtrip_skip(d)) { d = backend_draw(d, &tmp); if (gpu_backend()) gfx_gpu_draw(d); else gfx_soft_draw(d); }
++}
++
++static void draw_body(const GfxDraw *d) {
++	if (vita_downwell_style_draw(d)) {
++		GfxDraw fixed = *d;
++		fixed.blend.color_func = 1;   /* ADD, retaining the original source/destination alpha factors */
++		draw_body_fixed(&fixed);
++	} else draw_body_fixed(d);
+ }
+ 
+ /* ---- (DECKPERF-02) RECOMP_GFX_ASYNC=1: a draw's translation on a renderer worker thread instead of the game's.
+diff --git a/runtime/gfx/vita_native_downwell_blend.h b/runtime/gfx/vita_native_downwell_blend.h
+new file mode 100644
+--- /dev/null
++++ b/runtime/gfx/vita_native_downwell_blend.h
+@@ -0,0 +1,18 @@
++/* The RP6 Downwell Style Select trace: the atlas has valid glyph coverage,
++ * but this draw's RGB op is NONE while alpha blending is active. Restrict the
++ * Vita3K-compatible interpretation to this title, shader pair, and state. */
++#ifndef VITA_NATIVE_DOWNWELL_BLEND_H
++#define VITA_NATIVE_DOWNWELL_BLEND_H
++#include "gfx.h"
++#include <string.h>
++
++static inline int vita_downwell_style_blend(const char *title, const GfxBlend *blend,
++                                            uint32_t vp, uint32_t vp_size, uint32_t fp, uint32_t fp_size) {
++    return title && !strcmp(title, "PCSE00873")
++        && blend->present && blend->mask == 15
++        && blend->color_func == 0 && blend->alpha_func == 1
++        && blend->color_src == 4 && blend->color_dst == 5
++        && blend->alpha_src == 4 && blend->alpha_dst == 5
++        && vp == 0x036b92b5u && vp_size == 418u && fp == 0x548998edu && fp_size == 299u;
++}
++#endif

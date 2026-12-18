@@ -16,11 +16,22 @@ import java.util.concurrent.TimeUnit;
 public final class HostedPlaytime {
     private static final long WINDOW = TimeUnit.DAYS.toMillis(7);
     private final Path file;
+    private final String titleId;
+    private final boolean migrateLegacy;
+    private final android.content.SharedPreferences history;
     private long started = -1;
 
     public HostedPlaytime(Context context, String titleId) {
         if (!titleId.matches("PCS[A-I][0-9]{5}")) throw new IllegalArgumentException("Invalid title ID");
         file = path(context, titleId);
+        this.titleId = titleId;
+        UserProfiles profiles = new UserProfiles(context);
+        String launchProfile = context instanceof android.app.Activity activity
+                ? activity.getIntent().getStringExtra("vita_profile") : null;
+        UserProfiles.Profile owner = launchProfile == null ? profiles.active() : profiles.all().stream()
+                .filter(profile -> profile.id().equals(launchProfile)).findFirst().orElse(null);
+        history = owner == null ? null : profiles.settings(owner);
+        migrateLegacy = owner != null && "default".equals(owner.id()) && profiles.all().size() == 1;
     }
 
     public void resume() {
@@ -33,6 +44,14 @@ public final class HostedPlaytime {
         long elapsed = SystemClock.elapsedRealtime() - started;
         started = -1;
         if (elapsed <= 0) return;
+        if (history != null) {
+            String timeKey = "library_playtime." + titleId;
+            long previous = history.getLong(timeKey, -1);
+            // Seed only a single-profile installation from its old, unscoped 7-day history.
+            if (previous < 0) previous = migrateLegacy ? recent(file, end) : 0;
+            history.edit().putLong(timeKey, previous + elapsed)
+                    .putLong("library_played." + titleId, end).apply();
+        }
         try {
             List<String> sessions = new ArrayList<>(readWindow(file, end));
             sessions.add(end + " " + elapsed);
@@ -50,10 +69,13 @@ public final class HostedPlaytime {
     }
 
     static long recent(Context context, String titleId) {
+        return recent(path(context, titleId), System.currentTimeMillis());
+    }
+
+    private static long recent(Path file, long now) {
         long total = 0;
-        long now = System.currentTimeMillis();
         try {
-            for (String line : readWindow(path(context, titleId), now)) {
+            for (String line : readWindow(file, now)) {
                 int split = line.indexOf(' ');
                 long end = Long.parseLong(line.substring(0, split));
                 long duration = Long.parseLong(line.substring(split + 1));
@@ -63,6 +85,17 @@ public final class HostedPlaytime {
             // A title that has never been run has no recorded time.
         }
         return total;
+    }
+
+    static long lastRecorded(Context context, String titleId) {
+        long last = 0;
+        try {
+            for (String line : readWindow(path(context, titleId), System.currentTimeMillis()))
+                last = Math.max(last, Long.parseLong(line.substring(0, line.indexOf(' '))));
+        } catch (IOException ignored) {
+            // Older releases only retain the seven-day session log.
+        }
+        return last;
     }
 
     private static List<String> readWindow(Path file, long now) throws IOException {

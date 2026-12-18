@@ -1,0 +1,8 @@
+# Gravity Rush: experimental 60 FPS patch
+
+The 227 timing edits are derived from [notquite28's patch work](https://github.com/notquite28/gravity-rush-recomp/tree/588c01e), based on [h5nlol's recompilation project](https://github.com/h5nlol/GRportStaticRecomp), and integrated for Vita Native by EyitoCODE. The existing pinned payload is GPL-2.0-or-later.
+
+- **North America, PCSA00011 (01.01 / 01.00):** Retroid Pocket 6, 1x Vulkan. Matched segments of the apple-fall scene and Episode 1 walk showed no material speed difference. The patched walk clip had a 59.2 FPS median with occasional longer frames. This row stays at Boots under the new rubric because the recorded comparison doesn't cover every audio and save/reload check.
+- **Europe, PCSF00024 (01.00 / 01.00):** The decrypted executable matched the North American source hash exactly, all 227 edits matched, and the patched output hash matched. On Galaxy Tab S9 (Android 16, system Vulkan, 1x, frame generation off), stock and patched built and reached the opening; the patched version reached playable exploration. In the opening, median game FPS was about 30 stock vs 60 patched. In one 60-second patched playable sample, median real FPS was 45.9, median reported average frame time was 21.86 ms, median reported rolling 1% low was 25.0 FPS, and the worst frame was 48.2 ms. No additional audio underruns were logged in that sample. A matched playable stock run and save/reload are still missing. EU remains review-only, not enabled in the public app.
+
+Stock remains the recommendation. A 60 FPS target is not a guarantee of sustained 60 FPS.

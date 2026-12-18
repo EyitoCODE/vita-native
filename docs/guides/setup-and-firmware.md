@@ -1,0 +1,34 @@
+# Install and set up Vita Native
+
+**Public v0.12.0 · ARM64 device running Android 13 or later**
+
+## 1. Install the signed APK
+
+Open the [v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). Under **Assets**, choose **vita-native-0.12.0.apk**. The source archives, checksums, and developer files are not the Android installer. You don't need to assemble an APK on a PC.
+
+Updating the official app? Install the official APK **over your existing copy**. [Back up your saves](saves-and-storage.md) before any action that might remove app data. If Android says the package is invalid, see the [installation checks](troubleshooting.md#android-wont-install-the-apk).
+
+## 2. Choose where Vita Native should find your games
+
+- **I use Vita3K / I use Vita3K Plus:** Pick the storage root the emulator actually uses. If the picker shows only the **ux0** folder, you can select it for game discovery, but firmware import may need the parent root. Vita Native reads the linked folder without writing changes to it.
+- **Set up folders manually:** Use this if you don't have Vita3K. Choose a folder with your own game files, or select the exact game folder or ZIP later on the build screen.
+- **Set up later:** To return, open **Settings → App → Startup → Edit setup**.
+
+![Callout 1 marks the Vita3K and Vita3K Plus choices; callout 2 marks manual folders.](assets/setup-choose-source.svg)
+
+## 3. Pick Vita Native storage
+
+Private internal storage is the simplest starting point. Choose a separate Vita Native folder on your SD card if you want the app to read extracted game data and DLC there. The Vita3K source and Vita Native destination are different locations. See [what goes where](storage.md#what-goes-where).
+
+## 4. Prepare firmware once on the Android device
+
+1. Open **Firmware setup** from the build screen.
+2. Choose **Download official firmware**. This fetches Sony's PS Vita **3.74** update and prepares it on the device.
+3. If the download doesn't work, select an official PUP you already have, or a **prepared** compatible firmware ZIP. A linked emulator root can also supply the supported firmware files when they're present and readable.
+4. Wait until firmware is ready. Vita Native reuses the prepared firmware for later builds.
+
+If an older build asks only for a prepared ZIP, check the installed version before looking for a PC workaround. A computer isn't required for the normal v0.12.0 firmware or build flow. Use [official PlayStation firmware](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) rather than an unknown repackaged bundle.
+
+## 5. Build one game first
+
+Open a supported title and follow [First Build](first-build.md). Seeing a game in the library doesn't mean its native build will work. If setup stops, look up the exact message in [Troubleshooting](troubleshooting.md).

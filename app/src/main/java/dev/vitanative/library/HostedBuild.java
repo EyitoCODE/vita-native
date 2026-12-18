@@ -10,11 +10,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Comparator;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
-import java.util.stream.Collectors;
 
 /** Describes the files and metadata required to launch a title through the shared Android runtime. */
 public final class HostedBuild {
@@ -47,6 +48,10 @@ public final class HostedBuild {
     }
 
     HostedBuild(Context context, String titleId, String label, String version) {
+        this(context, titleId, label, version, false);
+    }
+
+    HostedBuild(Context context, String titleId, String label, String version, boolean updating) {
         this.context = context;
         this.titleId = validTitle(titleId) ? titleId : TITLE;
         Game known = Game.find(this.titleId);
@@ -55,14 +60,7 @@ public final class HostedBuild {
         root = context.getFilesDir().toPath().resolve("games").resolve(this.titleId);
         fs = root.resolve("fs");
         modules = root.resolve("modules");
-        boolean registered;
-        try {
-            context.getPackageManager().getActivityInfo(intent().getComponent(), 0);
-            registered = true;
-        } catch (PackageManager.NameNotFoundException absent) {
-            registered = false;
-        }
-        hasBuilder = registered;
+        hasBuilder = builderAvailable(context);
         String id = "";
         long limit = 0;
         String defaultModule = TITLE.equals(this.titleId)
@@ -72,7 +70,14 @@ public final class HostedBuild {
         String module = defaultModule;
         String ebootHash = defaultEbootHash;
         Properties info = loadMetadata(context, this.titleId);
-        experimental = hasBuilder && info == null && experimentalEnabled(context);
+        boolean generated = hasBuilder && (info == null || updating || matchesGeneratedStamp())
+                && experimentalEnabled(context);
+        if (generated) {
+            info = null;
+            module = "libvitanative_" + this.titleId.toLowerCase(Locale.ROOT) + ".so";
+            ebootHash = "";
+        }
+        experimental = generated;
         if (info != null) {
             id = info.getProperty("id", "");
             try {
@@ -87,6 +92,13 @@ public final class HostedBuild {
         dataLimit = limit;
         moduleName = module;
         expectedEbootSha256 = ebootHash;
+    }
+
+    private boolean matchesGeneratedStamp() {
+        if (!Files.isRegularFile(fs.resolve("app0.id"))) return false;
+        try (var input = Files.newInputStream(fs.resolve("app0.id"))) {
+            return titleId.equals(new String(StreamReads.read(input, 80), StandardCharsets.UTF_8).trim());
+        } catch (IOException absent) { return false; }
     }
 
     private static Properties loadMetadata(Context context, String titleId) {
@@ -110,11 +122,25 @@ public final class HostedBuild {
                 .putExtra("game_name", gameName).putExtra("game_version", gameVersion);
     }
 
+    static boolean builderAvailable(Context context) {
+        try {
+            context.getPackageManager().getActivityInfo(
+                    new Intent(context, AndroidBuildActivity.class).getComponent(), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException absent) {
+            return false;
+        }
+    }
+
     boolean canBuild() {
         return hasBuilder && (experimental || !dataId.isEmpty() && dataLimit > 0);
     }
 
     boolean experimental() { return experimental; }
+
+    boolean usesStockGenerationCache() {
+        return !experimental && TITLE.equals(titleId) && MURAMASA_EBOOT_SHA256.equals(expectedEbootSha256);
+    }
 
     static boolean validTitle(String id) { return id != null && id.matches("PCS[A-I][0-9]{5}"); }
 
@@ -128,10 +154,13 @@ public final class HostedBuild {
 
     // The import stamp identifies a packaged profile's expected data or ties experimental data to the title ID.
     boolean hasData() {
-        if (!Files.isRegularFile(fs.resolve("app0/eboot.bin"))) return false;
+        return Files.isRegularFile(fs.resolve("app0/eboot.bin")) && hasImportStamp();
+    }
+
+    boolean hasImportStamp() {
         try {
             try (var stamp = Files.newInputStream(fs.resolve("app0.id"))) {
-                String id = new String(stamp.readNBytes(80), StandardCharsets.UTF_8).trim();
+                String id = new String(StreamReads.read(stamp, 80), StandardCharsets.UTF_8).trim();
                 return experimental ? id.equals(titleId) : !dataId.isEmpty() && dataId.equals(id);
             }
         } catch (IOException ignored) {
@@ -173,14 +202,36 @@ public final class HostedBuild {
                 && IMAGES.stream().allMatch(name -> Files.isRegularFile(dir.resolve(name)));
     }
 
+    @FunctionalInterface
+    interface InstallData { void run() throws IOException; }
+
+    /** Under the title lock, after rejecting Ready builds and checking staged modules. */
+    static void publishUnreadyModules(Path staged, Path modules, Path previous, InstallData beforePublish, InstallData installData)
+            throws IOException {
+        beforePublish.run();
+        // Withdraw stale modules before a new data stamp could make them appear launchable.
+        if (Files.exists(modules, java.nio.file.LinkOption.NOFOLLOW_LINKS)) move(modules, previous);
+        installData.run();
+        move(staged, modules);
+    }
+
     static void move(Path from, Path to) throws IOException {
         Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
     }
 
     static void remove(Path tree) throws IOException {
         if (!Files.exists(tree, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-        try (var paths = Files.walk(tree)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) Files.delete(path);
-        }
+        Files.walkFileTree(tree, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Files.delete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
+                if (error != null) throw error;
+                Files.delete(directory);
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 }

@@ -1,0 +1,16 @@
+<resources>
+    <string name="build_alerts_title">Meldungen zu Build-Ergebnissen</string>
+    <string name="build_alerts_description">Meldet, wenn ein neuer Build im Hintergrund abgeschlossen wird oder fehlschlägt. Der Build-Fortschritt bleibt unverändert.</string>
+    <string name="build_alerts_off">Aus</string>
+    <string name="build_alerts_on">Ein</string>
+    <string name="build_alerts_blocked">Blockiert</string>
+    <string name="build_alerts_blocked_description">Android blockiert diese Meldungen. Du kannst sie in den Android-Einstellungen erlauben oder hier ausschalten.</string>
+    <string name="build_alerts_android_settings">Android-Einstellungen</string>
+    <string name="build_alerts_channel">Build-Ergebnisse</string>
+    <string name="build_alerts_ready">Spiel-Build abgeschlossen</string>
+    <string name="build_alerts_patch_ready">Patch-Build abgeschlossen</string>
+    <string name="build_alerts_failed">Spiel-Build fehlgeschlagen</string>
+    <string name="build_alerts_patch_failed">Patch-Build fehlgeschlagen</string>
+    <string name="build_alerts_open_ready">%1$s · Vita Native öffnen</string>
+    <string name="build_alerts_open_failed">%1$s · Vita Native zur Fehlerbehebung öffnen</string>
+</resources>

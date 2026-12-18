@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600" role="img" aria-label="Storage map. Vita Native reads your source, places extracted game data in its own folder, and keeps builds, firmware, and saves in private internal storage.">
+  <rect width="1000" height="600" fill="#08152e" rx="24"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#f1f7ff">
+    <text x="42" y="60" fill="#ffd464" font-size="23" font-weight="700">VITA NATIVE · STORAGE MAP</text>
+    <rect x="42" y="90" width="380" height="151" rx="16" fill="#15294e" stroke="#6685ba" stroke-width="2"/>
+    <text x="69" y="135" font-size="32" font-weight="700">Your source folder</text>
+    <text x="69" y="177" font-size="23">Vita3K or manually selected</text>
+    <text x="69" y="210" font-size="23" fill="#bfd6f4">Original files stay untouched.</text>
+    <path d="M443 165H553 M540 152L553 165L540 178" fill="none" stroke="#ffd464" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="574" y="90" width="384" height="151" rx="16" fill="#15294e" stroke="#6685ba" stroke-width="2"/>
+    <text x="601" y="135" font-size="31" font-weight="700">Vita Native game data</text>
+    <text x="601" y="177" font-size="23">Extracted games and DLC</text>
+    <text x="601" y="210" font-size="23" fill="#bfd6f4">Internal or an enabled SD folder</text>
+    <rect x="42" y="285" width="916" height="133" rx="16" fill="#15294e" stroke="#ffd464" stroke-width="3"/>
+    <text x="69" y="334" font-size="32" font-weight="700">Always in private internal storage</text>
+    <text x="69" y="379" font-size="25">Active saves · compiled builds · prepared firmware · compiler work</text>
+    <rect x="42" y="462" width="916" height="91" rx="16" fill="#15294e" stroke="#6685ba" stroke-width="2"/>
+    <text x="69" y="500" font-size="25" font-weight="700">Archives are separate.</text>
+    <text x="69" y="534" font-size="23" fill="#bfd6f4">An exported ZIP is a backup, not a playable install.</text>
+  </g>
+</svg>

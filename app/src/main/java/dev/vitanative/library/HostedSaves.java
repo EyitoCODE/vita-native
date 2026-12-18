@@ -7,14 +7,19 @@ import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -62,7 +67,26 @@ public final class HostedSaves {
     }
 
     FileChannel openSession(long waitMillis) throws IOException {
-        Files.createDirectories(saves.getParent());
+        return acquireSession(waitMillis, true);
+    }
+
+    /** Import only trophies; never run game or save recovery as an incidental side effect. */
+    FileChannel openTrophyImportSession() throws IOException {
+        return acquireSession(0, false);
+    }
+
+    /** Patch build/play use the same lock without running recovery or changing stock data. */
+    FileChannel openPatchBuildSession() throws IOException {
+        return acquireSession(0, false);
+    }
+    private FileChannel acquireSession(long waitMillis, boolean recover) throws IOException {
+        return acquireSession(waitMillis, recover, false);
+    }
+
+    private FileChannel acquireSession(long waitMillis, boolean recover, boolean allowMissingSaveParent) throws IOException {
+        if (recover) Files.createDirectories(saves.getParent());
+        else if (!localDirectory(saves.getParent()) && !allowMissingSaveParent)
+            throw new IOException("The installed title folder is unavailable.");
         FileChannel channel = FileChannel.open(root.resolve("save.lock"),
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         boolean acquired = false;
@@ -77,9 +101,15 @@ public final class HostedSaves {
                     throw new IOException("Save operation interrupted.", cancelled);
                 }
             }
-            if (Files.exists(recovery)) {
-                if (Files.exists(saves)) deleteTree(recovery);
-                else move(recovery, saves);
+            if (recover) {
+                GameUpdate.recover(root);
+                if (Files.exists(recovery)) {
+                    if (Files.exists(saves)) deleteTree(recovery);
+                    else move(recovery, saves);
+                }
+            } else if (Files.exists(root.resolve(".update"), LinkOption.NOFOLLOW_LINKS)
+                    || Files.exists(recovery, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Finish the pending title recovery, then try again.");
             }
             acquired = true;
             return channel;
@@ -114,6 +144,92 @@ public final class HostedSaves {
         return backups.resolve(name);
     }
 
+    void exportBackup(String name, VerifiedSaveExport.Destination destination) throws IOException {
+        if (!localBackupFolder()) throw new IOException("The local backup folder is unavailable.");
+        Path archive = backupFile(name);
+        if (!Files.isRegularFile(archive, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("The selected local backup is unavailable.");
+        long size = Files.readAttributes(archive, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).size();
+        try (InputStream source = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
+            VerifiedSaveExport.copy(source, size, destination);
+        }
+    }
+
+    public void requestAutomaticBackup() throws IOException {
+        Files.write(root.resolve(".auto-pending"), new byte[0]);
+    }
+
+    void finishAutomaticBackup() throws IOException {
+        finishAutomaticBackup(Instant.now());
+    }
+
+    void finishAutomaticBackup(Instant now) throws IOException {
+        Path pending = root.resolve(".auto-pending");
+        if (!Files.isRegularFile(pending)) return;
+        try (var session = openSession(3500)) {
+            if (!Files.isRegularFile(pending)) return;
+            snapshot("automatic", now);
+            Files.deleteIfExists(pending);
+        }
+    }
+
+    record AutomaticBackupStatus(Instant latest, boolean pending) {}
+
+    AutomaticBackupStatus automaticBackupStatus() throws IOException {
+        for (Path folder : List.of(root.getParent(), root)) {
+            if (!localDirectory(folder)) return new AutomaticBackupStatus(null, false);
+        }
+        boolean pending;
+        try {
+            var attrs = Files.readAttributes(root.resolve(".auto-pending"), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile()) throw new IOException("The automatic backup status is unavailable.");
+            pending = true;
+        } catch (NoSuchFileException missing) {
+            pending = false;
+        }
+        Instant latest = localDirectory(backups) ? AutoSaveRetention.latest(backups, title) : null;
+        return new AutomaticBackupStatus(latest, pending);
+    }
+
+    List<AutoSaveRetention.Item> reviewAutomaticBackups() throws IOException {
+        return reviewAutomaticBackups(Instant.now());
+    }
+
+    List<AutoSaveRetention.Item> reviewAutomaticBackups(Instant now) throws IOException {
+        if (!localBackupFolder()) return List.of();
+        try (var session = acquireSession(0, false)) {
+            return AutoSaveRetention.review(backups, title, now);
+        }
+    }
+
+    AutoSaveRetention.Result removeReviewedAutomaticBackups(List<AutoSaveRetention.Item> approved,
+                                                             Instant now) throws IOException {
+        if (approved.isEmpty()) return new AutoSaveRetention.Result(0, 0, 0);
+        if (!localBackupFolder()) return new AutoSaveRetention.Result(0, approved.size(), 0);
+        try (var session = acquireSession(0, false)) {
+            return AutoSaveRetention.remove(backups, title, now, List.copyOf(approved));
+        }
+    }
+
+    // Only inspect the app-private backup directory: never follow a redirected title or backup folder.
+    private boolean localBackupFolder() throws IOException {
+        for (Path folder : List.of(root.getParent(), root, backups)) {
+            if (!localDirectory(folder)) return false;
+        }
+        return true;
+    }
+
+    private static boolean localDirectory(Path folder) throws IOException {
+        try {
+            var attrs = Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isDirectory()) throw new IOException("The local backup folder is unavailable.");
+            return true;
+        } catch (NoSuchFileException missing) {
+            return false;
+        }
+    }
+
     String backup() throws IOException {
         try (FileChannel session = openSession()) {
             String name = snapshot("backup");
@@ -126,6 +242,93 @@ public final class HostedSaves {
         try (FileChannel session = openSession()) {
             replaceFrom(backupFile(name), "before-restore");
         }
+    }
+
+    /** A summary and an immutable comparison of the exact two trees shown to the player. */
+    static final class RestorePreview {
+        private final String title, name;
+        private final java.util.Map<String, String> current, incoming;
+
+        private RestorePreview(String title, String name, java.util.Map<String, String> current,
+                               java.util.Map<String, String> incoming) {
+            this.title = title;
+            this.name = name;
+            this.current = current;
+            this.incoming = incoming;
+        }
+
+        int added() { return incoming.entrySet().stream().mapToInt(e ->
+                !e.getValue().isEmpty() && current.getOrDefault(e.getKey(), "").isEmpty() ? 1 : 0).sum(); }
+        int replaced() { return incoming.entrySet().stream().mapToInt(e -> {
+            String before = current.getOrDefault(e.getKey(), "");
+            return !e.getValue().isEmpty() && !before.isEmpty() && !before.equals(e.getValue()) ? 1 : 0;
+        }).sum(); }
+        int removed() { return current.entrySet().stream().mapToInt(e ->
+                !e.getValue().isEmpty() && incoming.getOrDefault(e.getKey(), "").isEmpty() ? 1 : 0).sum(); }
+        int unchanged() { return incoming.entrySet().stream().mapToInt(e ->
+                !e.getValue().isEmpty() && e.getValue().equals(current.get(e.getKey())) ? 1 : 0).sum(); }
+    }
+
+    RestorePreview previewRestore(String name) throws IOException {
+        return compareRestore(name, null);
+    }
+
+    void restoreReviewed(RestorePreview approved) throws IOException {
+        if (approved == null || !title.equals(approved.title)) throw new IOException("Choose a backup for this game.");
+        compareRestore(approved.name, approved);
+    }
+
+    private RestorePreview compareRestore(String name, RestorePreview approved) throws IOException {
+        if (!localBackupFolder()) throw new IOException("The local backup folder is unavailable.");
+        // Read-only preview must neither run recovery nor create an empty live save folder.
+        try (var session = acquireSession(0, false, true)) {
+            Path archive = backupFile(name);
+            if (!Files.isRegularFile(archive, LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("The selected backup is unavailable.");
+            Path stage = Files.createTempDirectory(root, ".save-restore-preview-");
+            try {
+                unpack(archive, stage);
+                var current = treeIdentity(saves, snapshotEntries());
+                var incoming = treeIdentity(stage, checkedSaveTree(stage));
+                if (incoming.isEmpty()) throw new IOException("The backup contains no save data.");
+                if (approved != null) {
+                    if (!current.equals(approved.current) || !incoming.equals(approved.incoming))
+                        throw new IOException("The save or backup changed. Open Restore saves and review it again.");
+                    Files.createDirectories(saves.getParent());
+                    // Still under the same lock. Keep the existing mandatory safety snapshot.
+                    install(stage, "before-restore");
+                }
+                return new RestorePreview(title, name, current, incoming);
+            } finally {
+                deleteTree(stage);
+            }
+        }
+    }
+
+    private static java.util.Map<String, String> treeIdentity(Path folder, List<Path> entries) throws IOException {
+        var hashes = new java.util.HashMap<String, String>();
+        java.security.MessageDigest digest;
+        try { digest = java.security.MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+        byte[] buffer = new byte[64 * 1024];
+        long read = 0;
+        for (Path path : entries) {
+            String key = folder.relativize(path).toString().replace(File.separatorChar, '/');
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                hashes.put(key, "");
+                continue;
+            }
+            digest.reset();
+            try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                for (int n; (n = input.read(buffer)) != -1; ) {
+                    read += n;
+                    if (read > MAX_BYTES) throw new IOException("The save data is too large.");
+                    digest.update(buffer, 0, n);
+                }
+            }
+            hashes.put(key, java.util.Base64.getEncoder().encodeToString(digest.digest()));
+        }
+        return java.util.Map.copyOf(hashes);
     }
 
     void importSaves(InputStream input) throws IOException {
@@ -165,11 +368,6 @@ public final class HostedSaves {
             Path stage = Files.createTempDirectory(saves.getParent(), ".savedata-import-");
             try {
                 source.copyTo(stage, MAX_BYTES, MAX_FILES);
-                try (var files = Files.walk(stage)) {
-                    if (files.noneMatch(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))) {
-                        throw new IOException("The selected folder contains no save data.");
-                    }
-                }
                 convertVita3kSlots(stage);
                 install(stage, "before-import");
                 return true;
@@ -204,30 +402,60 @@ public final class HostedSaves {
     }
 
     List<Path> snapshotEntries() throws IOException {
-        if (!Files.exists(saves, LinkOption.NOFOLLOW_LINKS)) return List.of();
-        if (!Files.isDirectory(saves, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid save folder.");
-        List<Path> entries;
-        try (var files = Files.walk(saves)) {
-            entries = files.skip(1).limit(MAX_FILES + 1L).collect(Collectors.toList());
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(saves, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return List.of();
         }
-        long size = 0;
-        boolean hasFiles = false;
-        for (Path file : entries) {
-            if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) continue;
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid save file.");
-            size += Files.size(file);
-            hasFiles = true;
+        if (!attrs.isDirectory()) throw new IOException("Invalid save folder.");
+        return checkedSaveTree(saves);
+    }
+
+    // Count actual descendants, including empty and implicit directories. Only a
+    // completed traversal can establish that a tree contains no save files.
+    private static List<Path> checkedSaveTree(Path folder) throws IOException {
+        var entries = new ArrayList<Path>();
+        class SaveVisitor extends SimpleFileVisitor<Path> {
+            long bytes;
+            boolean hasFiles;
+
+            private void add(Path path) throws IOException {
+                if (entries.size() == MAX_FILES) throw new IOException("The save data has too many entries.");
+                validatePath(folder.relativize(path).toString().replace(File.separatorChar, '/'));
+                entries.add(path);
+            }
+
+            @Override public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs)
+                    throws IOException {
+                if (!folder.equals(path)) add(path);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                if (!attrs.isRegularFile()) throw new IOException("Invalid save file.");
+                add(path);
+                if (attrs.size() > MAX_BYTES - bytes) throw new IOException("The save data is too large.");
+                bytes += attrs.size();
+                hasFiles = true;
+                return FileVisitResult.CONTINUE;
+            }
         }
-        if (!hasFiles) return List.of();
-        if (entries.size() > MAX_FILES || size > MAX_BYTES) throw new IOException("The save data is too large.");
-        return entries;
+        var visitor = new SaveVisitor();
+        Files.walkFileTree(folder, visitor); // No links followed; traversal errors propagate.
+        return visitor.hasFiles ? entries : List.of();
     }
 
     // The caller holds the session lock so a title cannot change these files during export.
     void writeSnapshot(java.io.OutputStream output, List<Path> entries) throws IOException {
+        writeSnapshot(output, entries, null);
+    }
+
+    private void writeSnapshot(java.io.OutputStream output, List<Path> entries, String comment) throws IOException {
         try (var zip = new ZipOutputStream(new java.io.FilterOutputStream(output) {
             @Override public void close() throws IOException { flush(); }
         })) {
+            if (comment != null) zip.setComment(comment);
             zip.putNextEntry(new ZipEntry(TITLE_MARKER));
             zip.write(title.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
@@ -243,15 +471,22 @@ public final class HostedSaves {
     }
 
     private String snapshot(String reason) throws IOException {
+        return snapshot(reason, Instant.now());
+    }
+
+    private String snapshot(String reason, Instant now) throws IOException {
         List<Path> entries = snapshotEntries();
         if (entries.isEmpty()) return null;
         Files.createDirectories(backups);
-        String name = BACKUP_TIME.format(Instant.now()) + "_" + title + "_" + reason
-                + "_" + UUID.randomUUID().toString().substring(0, 8) + ".zip";
+        boolean automatic = "automatic".equals(reason);
+        String suffix = automatic
+                ? "v1-" + now.toEpochMilli() + "-" + UUID.randomUUID()
+                : UUID.randomUUID().toString().substring(0, 8);
+        String name = BACKUP_TIME.format(now) + "_" + title + "_" + reason + "_" + suffix + ".zip";
         Path temporary = Files.createTempFile(backups, ".backup-", ".part");
         try {
             try (FileOutputStream output = new FileOutputStream(temporary.toFile())) {
-                writeSnapshot(output, entries);
+                writeSnapshot(output, entries, automatic ? AutoSaveRetention.marker(name) : null);
                 output.getFD().sync();
             }
             move(temporary, backupFile(name));
@@ -273,6 +508,8 @@ public final class HostedSaves {
 
     // Snapshot before replacement. Keep the previous directory in recovery until the staged save is in place.
     private void install(Path stage, String reason) throws IOException {
+        // Check the final staged tree after extracting implicit parents and converting slots.
+        if (checkedSaveTree(stage).isEmpty()) throw new IOException("The selected source contains no save data.");
         snapshot(reason);
         if (Files.exists(saves)) move(saves, recovery);
         try {
@@ -292,7 +529,7 @@ public final class HostedSaves {
             if (marker != null) {
                 try (InputStream input = zip.getInputStream(marker)) {
                     byte[] expected = title.getBytes(StandardCharsets.UTF_8);
-                    if (!java.util.Arrays.equals(expected, input.readNBytes(expected.length + 1))) {
+                    if (!java.util.Arrays.equals(expected, StreamReads.read(input, expected.length + 1))) {
                         throw new IOException("This backup is for a different game.");
                     }
                 }
@@ -379,9 +616,6 @@ public final class HostedSaves {
     }
 
     private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
-        try (var files = Files.walk(root)) {
-            for (Path file : files.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) Files.delete(file);
-        }
+        HostedBuild.remove(root);
     }
 }

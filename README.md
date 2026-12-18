@@ -15,6 +15,8 @@
 
 <p align="center">
   <a href="#get-started">Get started</a> ·
+  <a href="docs/guides/README.md">Player guides</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="docs/building.md">Build guide</a> ·
   <a href="TODO.md">Roadmap</a> ·
@@ -27,6 +29,8 @@ Vita Native is an experimental game library and on-device builder. It uses Proje
 > Vita Native is not a general-purpose Vita emulator. The app does not bundle games or firmware.
 
 ## Get started
+
+The source on this branch targets **v0.15.0**. Until that release is published, use the latest signed APK and the [guides for the public build](docs/guides/README.md). The new UI pictured in the [v0.15 illustrated preview](docs/guides/preview-v0.15/README.md) is not in v0.12.0.
 
 **[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** from the latest public release. Start with an **ARM64 device running Android 13 or later**. Android 11 and 12 are not part of verified coverage.
 
@@ -85,6 +89,10 @@ The library and settings screenshots show a signed v0.13.0 test build on a Galax
 *Muramasa Rebirth (US) during gameplay. Open the in-game sidebar and select **Toggle FPS overlay** to show frame rate and frame times.*
 
 RP6 gameplay testing has included the US builds of Muramasa Rebirth, Gravity Rush, and Super Meat Boy. The library recognizes regional Vita title IDs. Build success, controls, graphics, and gameplay vary by title, region, version, and device.
+
+## Development reviews
+
+[Engineering reviews and follow-up](docs/reviews/2026-12-16/README.md) cover the v0.15 source. See the [regional patch support table](patches/SUPPORT.md) for exact game versions and verification status.
 
 ## Community
 

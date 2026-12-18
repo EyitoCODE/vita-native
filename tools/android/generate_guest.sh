@@ -42,14 +42,16 @@ if [ -n "$app0" ]; then
     for elf in "$app0"/sce_module/*.suprx.elf "$app0"/*.self.elf; do
         [ ! -f "$elf" ] || cp "$elf" "$game/elf/"
     done
+    bundled="$packs"
     packs="$work/experimental-packs"
     mkdir -p "$packs"
+    "$python" -B "$nativ/../select_profile.py" "$nativ" "$bundled" "$packs" "$title" "$game"
 fi
 # Point upstream tools at the staged layout so the selected source and installed game stay separate.
 ATIV_DUMP="$library" ATIV_PACKS="$packs" TMPDIR="$work/tmp"
 export ATIV_DUMP ATIV_PACKS TMPDIR
 
-if [ -n "$app0" ]; then
+if [ -n "$app0" ] && [ ! -f "$game/matched-profile" ]; then
     echo "Generating an experimental profile for $title"
     "$python" -B "$nativ/pipeline/vitarecomp.py" pack-init "$title"
 fi

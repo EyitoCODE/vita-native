@@ -68,10 +68,17 @@ final class UserProfiles {
         index.edit().putString("active", DEFAULT)
                 .remove(NAME + profile.id()).remove(VITA3K + profile.id()).apply();
         context.deleteSharedPreferences(settingsFile(profile.id()));
+        try {
+            AchievementChime.write(context, profile.id(), null);
+        } catch (java.io.IOException | SecurityException ignored) {
+            // An inaccessible sound file is no longer selected by any profile.
+        }
     }
 
-    SharedPreferences settings() {
-        return context.getSharedPreferences(settingsFile(active().id()), Context.MODE_PRIVATE);
+    SharedPreferences settings() { return settings(active()); }
+
+    SharedPreferences settings(Profile profile) {
+        return context.getSharedPreferences(settingsFile(profile.id()), Context.MODE_PRIVATE);
     }
 
     // The Default profile still uses the original preference file so existing installs retain their settings.

@@ -20,14 +20,19 @@ final class LibraryPlaytime {
     }
 
     static Map<Game, Long> recent(Context context, List<Game> games) {
-        Map<String, Game> packages = new HashMap<>();
-        for (Game game : games) packages.put(game.nativePackage(), game);
-        Map<Game, Long> totals = new HashMap<>();
+        Map<Game, Long> totals = standaloneRecent(context, games);
         for (Game game : games) {
             long hosted = HostedPlaytime.recent(context, game.titleId());
-            if (hosted > 0) totals.put(game, hosted);
+            if (hosted > 0) totals.merge(game, hosted, Long::sum);
         }
+        return totals;
+    }
+
+    static Map<Game, Long> standaloneRecent(Context context, List<Game> games) {
+        Map<Game, Long> totals = new HashMap<>();
         if (!hasAccess(context)) return totals;
+        Map<String, Game> packages = new HashMap<>();
+        for (Game game : games) packages.put(game.nativePackage(), game);
         Map<Game, Long> sessions = new HashMap<>();
         long now = System.currentTimeMillis();
         UsageEvents events = context.getSystemService(UsageStatsManager.class)

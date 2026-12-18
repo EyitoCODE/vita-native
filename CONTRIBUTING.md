@@ -54,21 +54,26 @@ The active profile stores launcher choices and per-game overrides. Runtime optio
 
 ## Build and test a change
 
+Run feature tests together on the final release candidate immediately before pushing a GitHub release. Wait for testing authorization. If the candidate changes, repeat affected checks. Results from earlier builds do not establish release readiness.
+
 Use JDK 17 and Android SDK Platform 35. You can open the project in Android Studio or run the [local APK builder](README.md#build-and-use-the-app). The plain launcher is enough to try navigation and setup. For hosted gameplay and on-device compilation, follow the [builder setup](docs/building.md#build-on-the-handheld) and use your own local inputs. An isolated application ID lets you install a QA build alongside a regular install.
 
-The host-side tests use synthetic game and save data. From the repository root, run these commands in a shell with JDK 17, Python 3, and a C compiler available.
+The host-side tests use synthetic game and save data. Use JDK 17, Python 3, a C compiler and Android SDK 35 with build tools 35.0.0. Set ANDROID_HOME to the SDK directory. The save recovery code depends on hosted build classes, so generate the resource IDs before compiling the tests.
 
 ```sh
-mkdir -p build/contributor-tests
-javac -d build/contributor-tests \
-  app/src/main/java/dev/vitanative/library/HostedSaves.java \
-  app/src/main/java/dev/vitanative/library/VitaDump.java \
-  app/src/main/java/dev/vitanative/library/HostedBuildArchive.java \
-  app/src/main/java/dev/vitanative/library/FirmwareArchive.java \
-  tests/HostedSavesTest.java tests/VitaDumpTest.java tests/BuildArchiveTest.java
-java -cp build/contributor-tests dev.vitanative.library.HostedSavesTest
-java -cp build/contributor-tests dev.vitanative.library.VitaDumpTest
-java -cp build/contributor-tests dev.vitanative.library.BuildArchiveTest
+out=build/contributor-tests
+mkdir -p "$out"
+android="$ANDROID_HOME/platforms/android-35/android.jar"
+aapt="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+echo '<manifest package="dev.vitanative.library"><application/></manifest>' > "$out/AndroidManifest.xml"
+"$aapt" compile --dir app/src/main/res -o "$out/resources.zip"
+"$aapt" link -I "$android" --manifest "$out/AndroidManifest.xml" --java "$out" \
+  -o "$out/resources.apk" "$out/resources.zip"
+javac -encoding UTF-8 -cp "$android" -sourcepath app/src/main/java -d "$out" \
+  "$out/dev/vitanative/library/R.java" tests/*.java
+for suite in HostedSavesTest VitaDumpTest BuildArchiveTest; do
+  java -cp "$out:$android" "dev.vitanative.library.$suite" || exit 1
+done
 python3 -B tests/test_compile_guest.py
 ```
 
@@ -79,3 +84,7 @@ Use the RP6 or another supported Android device to exercise the normal entry poi
 Keep game data, firmware, keys, saves, private signing files, private APKs, and generated game modules out of Git and issue attachments. Use synthetic test inputs and review logs for local paths and identifiers before sharing.
 
 See [Releasing Vita Native](docs/releasing.md) for the RP6 dev install and the workflow for promoting tested source to a public release.
+
+## Community game patches
+
+See the [patch authoring guide](patches/README.md) and [regional support table](patches/SUPPORT.md). Submit only reviewable patch JSON, a manifest, and test evidence.

@@ -17,7 +17,7 @@ import java.util.zip.ZipInputStream;
 
 /** Inspects and remembers user-selected driver ZIPs. The native setup activity installs the package when a game opens. */
 final class GpuDrivers {
-    record Driver(String uri, String label, String revision) {}
+    record Driver(String uri, String label, String revision, DriverFamilies.Family family) {}
     private final Context context;
     private final SharedPreferences store;
 
@@ -29,7 +29,7 @@ final class GpuDrivers {
     List<Driver> all() {
         List<Driver> result = new ArrayList<>();
         for (String uri : store.getAll().keySet()) {
-            if (!uri.startsWith("revision.")) result.add(new Driver(uri, store.getString(uri, uri), revision(uri)));
+            if (!uri.startsWith("revision.") && !uri.startsWith("family.")) result.add(lookup(uri));
         }
         result.sort(Comparator.comparing(Driver::label, String.CASE_INSENSITIVE_ORDER));
         return result;
@@ -40,6 +40,23 @@ final class GpuDrivers {
     }
 
     String revision(String uri) { return store.getString("revision." + uri, ""); }
+
+    Driver lookup(String uri) {
+        if (!store.contains(uri)) return null;
+        String family = store.getString("family." + uri, DriverFamilies.Family.UNKNOWN.name());
+        return new Driver(uri, label(uri), revision(uri), DriverFamilies.stored(family));
+    }
+
+    boolean mismatch(Driver driver) {
+        return driver != null && DriverFamilies.mismatch(driver.family(), DriverFamilies.device(
+                GraphicsPolicy.qualcomm(), Build.HARDWARE + " " + Build.BOARD + " " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : "")));
+    }
+
+    String compatibility(Driver driver) {
+        return driver.family() == DriverFamilies.Family.UNKNOWN
+                ? "Unverified · GPU family unknown"
+                : "Unverified · " + driver.family().label;
+    }
 
     // Check metadata and the ELF header without loading native code during library import.
     Driver inspect(Uri uri) throws Exception {
@@ -99,11 +116,13 @@ final class GpuDrivers {
                 throw new IOException("The ZIP does not contain the named ARM64 Vulkan driver.");
             }
             String revision = android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP);
-            return new Driver(uri.toString(), version.isEmpty() ? name : name + " (" + version + ")", revision);
+            return new Driver(uri.toString(), version.isEmpty() ? name : name + " (" + version + ")",
+                    revision, DriverFamilies.declared(library, name));
         }
     }
 
     void add(Driver driver) {
-        store.edit().putString(driver.uri(), driver.label()).putString("revision." + driver.uri(), driver.revision()).apply();
+        store.edit().putString(driver.uri(), driver.label()).putString("revision." + driver.uri(), driver.revision())
+                .putString("family." + driver.uri(), driver.family().name()).apply();
     }
 }
