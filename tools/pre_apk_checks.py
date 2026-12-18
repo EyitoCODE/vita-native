@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import shlex
@@ -19,7 +20,37 @@ SUITES = (
     "test_split_runtime_compat.py", "test_runtime_rewrite_trace.py",
     "test_attack_on_titan_seed.py", "test_android_movie_player.py",
     "test_preapk_movie.py", "test_preapk_runner.py", "test_compile_guest.py",
+    "test_gpu_fallback_gate.py",
 )
+
+_PINNED_IMPORTS = {"capstone": "capstone", "pycryptodome": "Crypto.Cipher.AES"}
+
+
+def python_dependency_probe(requirements):
+    """Use the exporter's exact runtime pins, never install from the runner."""
+    expected = {}
+    for line in requirements.read_text(encoding="utf-8").splitlines():
+        pin = re.fullmatch(r"([a-z]+)==([0-9]+(?:\.[0-9]+)+)", line.strip())
+        if pin and pin[1] in _PINNED_IMPORTS:
+            if pin[1] in expected:
+                raise ValueError(f"Duplicate runtime pin in pinned exporter: {pin[1]}")
+            expected[pin[1]] = pin[2]
+    if expected.keys() != _PINNED_IMPORTS.keys():
+        raise ValueError("Could not read the pinned exporter's runtime requirements.")
+    script = """from importlib import import_module, metadata
+import sys
+name, want, module = sys.argv[1:]
+try:
+    actual = metadata.version(name)
+except metadata.PackageNotFoundError:
+    sys.exit(f"{name}=={want} is missing")
+if actual != want:
+    sys.exit(f"{name} {actual} does not match the exporter pin {want}")
+import_module(module)
+print(f"{name}=={actual}")
+"""
+    return [sys.executable, "-B", "-c", script], expected
+
 
 def run(name, args, cwd, out, *, env=None, timeout=60):
     log = out / f"{name}.log"
@@ -95,8 +126,22 @@ def main():
                     env["VN_PREAPK_SPIRV_VAL"]=str(shader_validator)
             if not env["VN_PREAPK_SPIRV_VAL"]:
                 env["VN_PREAPK_SPIRV_VAL"]=shutil.which("spirv-val") or ""
-            if args.require_native and not env["VN_PREAPK_SPIRV_VAL"]:
-                raise RuntimeError("The full gate needs spirv-val from the Android toolchain or PATH")
+            report["stages"].append({"name":"find-spirv-validator","status":"failed"})
+            validator = env["VN_PREAPK_SPIRV_VAL"]
+            if not validator:
+                raise RuntimeError("Install spirv-val on PATH or specify a toolchain that provides it; "
+                                   "the source-only gate also validates translated SPIR-V.")
+            report["stages"][-1]["status"] = "passed"
+            step("version-spirv-validator", [validator,"--version"], env=env)
+            report["stages"].append({"name":"read-exporter-python-pins","status":"failed"})
+            probe, expected = python_dependency_probe(native/"requirements.txt")
+            report["stages"][-1]["status"] = "passed"
+            for dependency, version in expected.items():
+                try:
+                    step(f"python-{dependency}", [*probe, dependency, version, _PINNED_IMPORTS[dependency]], env=env)
+                except RuntimeError as exc:
+                    raise RuntimeError(f"{exc}\nInstall the pinned exporter's requirements.txt into a "
+                                       "virtual environment and rerun with that Python.") from exc
             # Exercise the actual integration entry points, not a prepatched checkout.
             step("rewrite-native-source",[sys.executable,"-B","tools/integrate_runtime.py",str(native)])
             step("prepare-split-runtime",[sys.executable,"-B","tools/split_android_runtime.py",str(native)])

@@ -69,20 +69,54 @@ final class GameUpdate {
         return stage;
     }
 
+    enum InstallStep {
+        MODULES_WITHDRAWN, STAMP_WITHDRAWN, DATA_WITHDRAWN, DATA_INSTALLED,
+        MODULES_INSTALLED, STAMP_INSTALLED, COMMITTED
+    }
+
+    @FunctionalInterface
+    interface InstallCheckpoint { void after(InstallStep step) throws IOException; }
+
     void install(Path module, Path stamp) throws IOException {
+        install(module, stamp, ignored -> {});
+    }
+
+    // Test seam: an exception leaves the real journal as-is for the next recovery.
+    void install(Path module, Path stamp, InstallCheckpoint checkpoint) throws IOException {
         Path modules = root.resolve("modules"), identity = root.resolve("fs/app0.id");
         // Each rename stays on its own volume. An incomplete swap restores all old entries.
         if (Files.exists(modules, LOCAL)) HostedBuild.move(modules, journal.resolve("modules"));
         else Files.createFile(journal.resolve("no-modules"));
+        checkpoint.after(InstallStep.MODULES_WITHDRAWN);
         HostedBuild.move(identity, journal.resolve("stamp"));
+        checkpoint.after(InstallStep.STAMP_WITHDRAWN);
         HostedBuild.move(data, previous);
+        checkpoint.after(InstallStep.DATA_WITHDRAWN);
         HostedBuild.move(stage, data);
+        checkpoint.after(InstallStep.DATA_INSTALLED);
         HostedBuild.move(module, modules);
+        checkpoint.after(InstallStep.MODULES_INSTALLED);
         HostedBuild.move(stamp, identity);
+        checkpoint.after(InstallStep.STAMP_INSTALLED);
         Files.createFile(journal.resolve("committed"));
+        checkpoint.after(InstallStep.COMMITTED);
     }
 
+    enum RecoveryStep {
+        COMMITTED_DATA_DISCARDED, COMMITTED_MODULES_DISCARDED, COMMITTED_STAMP_DISCARDED,
+        NEW_DATA_WITHDRAWN, OLD_DATA_RESTORED, NEW_STAMP_DISCARDED, OLD_STAMP_RESTORED,
+        NEW_MODULES_DISCARDED, OLD_MODULES_RESTORED, STAGE_DISCARDED,
+        NO_MODULES_MARKER_DISCARDED, COMMIT_MARKER_DISCARDED, ID_DISCARDED
+    }
+
+    @FunctionalInterface
+    interface RecoveryCheckpoint { void after(RecoveryStep step) throws IOException; }
+
     static void recover(Path root) throws IOException {
+        recover(root, ignored -> {});
+    }
+
+    static void recover(Path root, RecoveryCheckpoint checkpoint) throws IOException {
         Path journal = root.resolve(".update");
         if (!Files.isDirectory(journal, LOCAL)) return;
         Path id = journal.resolve("id");
@@ -95,28 +129,45 @@ final class GameUpdate {
         if (Files.exists(journal.resolve("committed"))) {
             if (!Files.isDirectory(job.data, LOCAL)) throw new IOException("Reconnect updated game storage.");
             HostedBuild.remove(job.previous);
+            checkpoint.after(RecoveryStep.COMMITTED_DATA_DISCARDED);
             HostedBuild.remove(journal.resolve("modules"));
+            checkpoint.after(RecoveryStep.COMMITTED_MODULES_DISCARDED);
             Files.deleteIfExists(journal.resolve("stamp"));
+            checkpoint.after(RecoveryStep.COMMITTED_STAMP_DISCARDED);
         } else {
             if (!Files.isDirectory(job.previous, LOCAL) && !Files.isDirectory(job.data, LOCAL))
                 throw new IOException("Reconnect the original game storage to restore the update.");
             if (Files.isDirectory(job.previous, LOCAL)) {
-                if (Files.exists(job.data, LOCAL)) HostedBuild.move(job.data, job.stage);
+                if (Files.exists(job.data, LOCAL)) {
+                    HostedBuild.move(job.data, job.stage);
+                    checkpoint.after(RecoveryStep.NEW_DATA_WITHDRAWN);
+                }
                 HostedBuild.move(job.previous, job.data);
+                checkpoint.after(RecoveryStep.OLD_DATA_RESTORED);
             }
             if (Files.exists(journal.resolve("stamp"))) {
                 Files.deleteIfExists(root.resolve("fs/app0.id"));
+                checkpoint.after(RecoveryStep.NEW_STAMP_DISCARDED);
                 HostedBuild.move(journal.resolve("stamp"), root.resolve("fs/app0.id"));
+                checkpoint.after(RecoveryStep.OLD_STAMP_RESTORED);
             }
-            if (Files.exists(journal.resolve("modules")) || Files.exists(journal.resolve("no-modules")))
+            if (Files.exists(journal.resolve("modules")) || Files.exists(journal.resolve("no-modules"))) {
                 HostedBuild.remove(root.resolve("modules"));
-            if (Files.exists(journal.resolve("modules")))
+                checkpoint.after(RecoveryStep.NEW_MODULES_DISCARDED);
+            }
+            if (Files.exists(journal.resolve("modules"))) {
                 HostedBuild.move(journal.resolve("modules"), root.resolve("modules"));
+                checkpoint.after(RecoveryStep.OLD_MODULES_RESTORED);
+            }
         }
         HostedBuild.remove(job.stage);
+        checkpoint.after(RecoveryStep.STAGE_DISCARDED);
         Files.deleteIfExists(journal.resolve("no-modules"));
+        checkpoint.after(RecoveryStep.NO_MODULES_MARKER_DISCARDED);
         Files.deleteIfExists(journal.resolve("committed"));
+        checkpoint.after(RecoveryStep.COMMIT_MARKER_DISCARDED);
         Files.delete(id);
+        checkpoint.after(RecoveryStep.ID_DISCARDED);
         Files.delete(journal);
     }
 }

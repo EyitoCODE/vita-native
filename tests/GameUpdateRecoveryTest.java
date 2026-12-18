@@ -1,5 +1,6 @@
 package dev.vitanative.library;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -7,70 +8,114 @@ import java.util.List;
 /** Covers prefixes of the on-disk install sequence with synthetic game/build/save data. */
 public final class GameUpdateRecoveryTest {
     public static void main(String[] args) throws Exception {
+        int interruptedRecoveries = 0;
         for (boolean hadModule : new boolean[]{false, true}) {
-            for (int done = 0; done <= 6; done++) verify(hadModule, done, false);
-            verify(hadModule, 6, true);
+            for (boolean external : new boolean[]{false, true}) {
+                verify(hadModule, external, null, false);
+                for (var step : GameUpdate.InstallStep.values()) verify(hadModule, external, step, true);
+                verify(hadModule, external, null, true);
+                for (var step : GameUpdate.RecoveryStep.values()) {
+                    boolean common = switch (step) {
+                        case STAGE_DISCARDED, NO_MODULES_MARKER_DISCARDED,
+                                COMMIT_MARKER_DISCARDED, ID_DISCARDED -> true;
+                        default -> false;
+                    };
+                    if (common || step.name().startsWith("COMMITTED_")) {
+                        verify(hadModule, external, null, true, step);
+                        interruptedRecoveries++;
+                    }
+                    if ((common || !step.name().startsWith("COMMITTED_"))
+                            && (hadModule || step != GameUpdate.RecoveryStep.OLD_MODULES_RESTORED)) {
+                        verify(hadModule, external, GameUpdate.InstallStep.STAMP_INSTALLED, true, step);
+                        interruptedRecoveries++;
+                    }
+                }
+            }
         }
-        System.out.println("Game update recovery: 16 journal scenarios passed");
+        System.out.println("Game update recovery: 36 real-install and " + interruptedRecoveries
+                + " interrupted-recovery journal scenarios passed");
     }
 
-    private static void verify(boolean hadModule, int done, boolean commit) throws Exception {
+    private static void verify(boolean hadModule, boolean external, GameUpdate.InstallStep stop, boolean install) throws Exception {
+        verify(hadModule, external, stop, install, null);
+    }
+
+    private static void verify(boolean hadModule, boolean external, GameUpdate.InstallStep stop, boolean install,
+                               GameUpdate.RecoveryStep recoverStop) throws Exception {
         Path root = Files.createTempDirectory("vn-update-recovery-");
         try {
-            Path fs = Files.createDirectory(root.resolve("fs"));
-            Path data = Files.createDirectory(fs.resolve("app0"));
+            Path title = Files.createDirectory(root.resolve("PCSE99999"));
+            Path fs = Files.createDirectory(title.resolve("fs"));
+            Path disk = external ? Files.createDirectories(root.resolve("drive/PCSE99999")) : fs;
+            Path data = Files.createDirectory(disk.resolve("app0"));
+            if (external) Files.createSymbolicLink(fs.resolve("app0"), data);
             Path identity = fs.resolve("app0.id");
-            Path modules = root.resolve("modules");
+            Path modules = title.resolve("modules");
             Path save = fs.resolve("save-sentinel");
             write(data.resolve("eboot.bin"), "old executable");
             write(identity, "old identity");
             write(save, "save must not change");
             if (hadModule) createModule(modules, "old");
-            var update = GameUpdate.begin(root);
+            var update = GameUpdate.begin(title);
             Path nextData = update.copy(ignored -> {});
             write(nextData.resolve("eboot.bin"), "new executable");
-            Path work = Files.createDirectory(root.resolve(".build-test"));
+            Path work = Files.createDirectory(title.resolve(".build-test"));
             Path nextModules = work.resolve("modules");
             createModule(nextModules, "new");
             Path nextIdentity = work.resolve("app0.id");
             write(nextIdentity, "new identity");
-            Path journal = root.resolve(".update");
+            Path journal = title.resolve(".update");
             Path previous = data.resolveSibling(".previous-" + Files.readString(journal.resolve("id")));
 
-            if (commit) {
+            IOException interruption = new IOException("Synthetic interrupted install");
+            if (install && stop == null) {
                 update.install(nextModules, nextIdentity);
-            } else {
-                // Simulate a stop after a prefix of install(), prior to its commit marker.
-                if (done >= 1) {
-                    if (hadModule) HostedBuild.move(modules, journal.resolve("modules"));
-                    else Files.createFile(journal.resolve("no-modules"));
+            } else if (install) {
+                try {
+                    update.install(nextModules, nextIdentity, step -> {
+                        if (step == stop) throw interruption;
+                    });
+                    throw new AssertionError("Install never reached " + stop);
+                } catch (IOException caught) {
+                    if (caught != interruption) throw caught;
                 }
-                if (done >= 2) HostedBuild.move(identity, journal.resolve("stamp"));
-                if (done >= 3) HostedBuild.move(data, previous);
-                if (done >= 4) HostedBuild.move(nextData, data);
-                if (done >= 5) HostedBuild.move(nextModules, modules);
-                if (done >= 6) HostedBuild.move(nextIdentity, identity);
             }
 
-            if (!commit && done == 4) {
-                Path detached = root.resolve("unavailable");
-                HostedBuild.move(fs, detached);
+            if (stop == GameUpdate.InstallStep.DATA_INSTALLED) {
+                Path detached = title.resolve("unavailable");
+                HostedBuild.move(disk, detached);
                 try {
-                    GameUpdate.recover(root);
+                    GameUpdate.recover(title);
                     throw new AssertionError("Recovery proceeded while game files were unavailable");
-                } catch (java.io.IOException expected) {
+                } catch (IOException expected) {
                     if (!expected.getMessage().contains("Reconnect")) throw expected;
-                    expect(detached.resolve("save-sentinel"), "save must not change");
+                    expect((external ? fs : detached).resolve("save-sentinel"), "save must not change");
                     if (!Files.exists(journal.resolve("id"))) throw new AssertionError("Lost the recovery journal");
                 }
-                HostedBuild.move(detached, fs);
+                HostedBuild.move(detached, disk);
             }
+            boolean commit = install && (stop == null || stop == GameUpdate.InstallStep.COMMITTED);
             String expected = commit ? "new" : "old";
+            if (recoverStop != null) {
+                IOException stoppedRecovery = new IOException("Synthetic interrupted recovery");
+                try {
+                    GameUpdate.recover(title, step -> {
+                        if (step == recoverStop) throw stoppedRecovery;
+                    });
+                    throw new AssertionError("Recovery never reached " + recoverStop);
+                } catch (IOException caught) {
+                    if (caught != stoppedRecovery) throw caught;
+                }
+                expect(save, "save must not change");
+            }
             for (int reopen = 0; reopen < 2; reopen++) {
-                GameUpdate.recover(root);
+                GameUpdate.recover(title);
                 expect(data.resolve("eboot.bin"), expected + " executable");
                 expect(identity, expected + " identity");
                 expect(save, "save must not change");
+                if (external && (!Files.isSymbolicLink(fs.resolve("app0"))
+                        || !Files.readSymbolicLink(fs.resolve("app0")).equals(data)))
+                    throw new AssertionError("Recovery changed the external game link");
                 if (commit || hadModule) {
                     for (String name : List.of("guest.so", "game.img"))
                         expect(modules.resolve(name), expected + " " + name);

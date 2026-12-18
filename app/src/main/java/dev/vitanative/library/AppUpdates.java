@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Set;
@@ -34,6 +33,7 @@ final class AppUpdates {
     private static final int MAX_FEED_BYTES = 2 * 1024 * 1024;
     private static final String LAST_ATTEMPT = "last_check";
     private static final String LAST_SUCCESS = "last_successful_check";
+    private static final Object CACHE_LOCK = new Object();
     private static final AtomicBoolean DOWNLOADING = new AtomicBoolean();
     private final Activity activity;
     private final SharedPreferences preferences;
@@ -51,10 +51,12 @@ final class AppUpdates {
         this.redraw = redraw;
         this.checkChanged = checkChanged;
         preferences = activity.getSharedPreferences("release_updates", Activity.MODE_PRIVATE);
-        if (preferences.getLong("download_version_code", Long.MAX_VALUE) <= installed().getLongVersionCode()) {
-            File downloaded = downloadedFile();
-            if (downloaded != null) downloaded.delete();
-            preferences.edit().remove("download_file").remove("download_version_code").apply();
+        synchronized (CACHE_LOCK) {
+            if (preferences.getLong("download_version_code", Long.MAX_VALUE) <= installed().getLongVersionCode()) {
+                File downloaded = downloadedFile();
+                if (downloaded != null) downloaded.delete();
+                preferences.edit().remove("download_file").remove("download_version_code").apply();
+            }
         }
     }
 
@@ -207,11 +209,27 @@ final class AppUpdates {
             PackageInfo candidate = verifiedPackage(temporary, release.version());
             String filename = release.sha256() + ".apk";
             File verified = UpdateApkProvider.file(activity, filename);
-            File previous = downloadedFile();
-            Files.move(temporary.toPath(), verified.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            preferences.edit().putString("download_file", filename)
-                    .putLong("download_version_code", candidate.getLongVersionCode()).apply();
-            if (previous != null && !previous.equals(verified)) previous.delete();
+            synchronized (CACHE_LOCK) {
+                if (cancelled.get()) throw new IOException("Update download stopped");
+                String previousName = preferences.getString("download_file", null);
+                File previous = UpdateApkProvider.file(activity, previousName);
+                boolean hadVersion = preferences.contains("download_version_code");
+                long previousVersion = preferences.getLong("download_version_code", 0);
+                UpdateCachePublication.publish(temporary.toPath(), verified.toPath(),
+                        previous == null ? null : previous.toPath(), () -> {
+                            if (preferences.edit().putString("download_file", filename)
+                                    .putLong("download_version_code", candidate.getLongVersionCode()).commit()) {
+                                return true;
+                            }
+                            // Failed commit may already have changed the in-memory preferences.
+                            // Restore them, and keep both verified files if disk state is uncertain.
+                            SharedPreferences.Editor restore = preferences.edit().putString("download_file", previousName);
+                            if (hadVersion) restore.putLong("download_version_code", previousVersion);
+                            else restore.remove("download_version_code");
+                            restore.commit();
+                            return false;
+                        });
+            }
         } finally {
             Files.deleteIfExists(temporary.toPath());
         }
@@ -238,10 +256,15 @@ final class AppUpdates {
         }
     }
 
-    boolean hasDownload() {
-        File file = downloadedFile();
-        return file != null && file.isFile()
-                && preferences.getLong("download_version_code", 0) > installed().getLongVersionCode();
+    boolean hasDownload() { return readyDownload() != null; }
+
+    private File readyDownload() {
+        synchronized (CACHE_LOCK) {
+            File file = downloadedFile();
+            return file != null && file.isFile()
+                    && preferences.getLong("download_version_code", 0) > installed().getLongVersionCode()
+                    ? file : null;
+        }
     }
 
     private File downloadedFile() {
@@ -249,7 +272,9 @@ final class AppUpdates {
     }
 
     void installDownload() {
-        if (!supported() || !hasDownload()) return;
+        if (!supported()) return;
+        File download = readyDownload();
+        if (download == null) return;
         if (!activity.getPackageManager().canRequestPackageInstalls()) {
             new AlertDialog.Builder(activity).setTitle(R.string.update_permission_title)
                     .setMessage(R.string.update_permission_message)
@@ -259,7 +284,7 @@ final class AppUpdates {
                     .show();
             return;
         }
-        Uri uri = UpdateApkProvider.uri(activity, downloadedFile());
+        Uri uri = UpdateApkProvider.uri(activity, download);
         Intent install = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, UpdateApkProvider.MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         install.setClipData(ClipData.newRawUri("Vita Native update", uri));
