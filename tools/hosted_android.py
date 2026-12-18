@@ -331,9 +331,24 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
         return dev.vitanative.library.HostedBuild.canLaunchExperimental(this, requested) ? requested : "{title}";
     }}
 
+    private void vitaRestoreImmersiveGame() {{
+        if (!hasWindowFocus() || isFinishing()) return;
+        android.view.WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars == null) return;
+        bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        bars.hide(android.view.WindowInsets.Type.systemBars());
+    }}
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {{
+        super.onWindowFocusChanged(focused);
+        if (focused) vitaRestoreImmersiveGame();
+    }}
+
     @Override
     public void onResume() {{
         super.onResume();
+        vitaRestoreImmersiveGame();
         if (gameHud != null) gameHud.setForeground(true);
         if (saveSession != null) {{
             if (playtime == null) playtime = new dev.vitanative.library.HostedPlaytime(this, hostedTitle());

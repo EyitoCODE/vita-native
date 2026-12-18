@@ -162,6 +162,14 @@ public final class GameFrameRates {
         }
         boolean limited = mode != null || variant != null;
         if (limited) Os.setenv("VITA_NATIVE_FPS_CONTROL", value, true);
+        // Downwell US 1.00 already paces at 60 Hz with its guest wait. The
+        // runtime's extra flip wait consumes a second edge and halves it.
+        // Preserve explicit runtime overrides and any selected timing variant.
+        if (!limited && "PCSE00873".equals(Os.getenv(TITLE))
+                && "1.00".equals(Os.getenv("RECOMP_GAME_VERSION"))
+                && Os.getenv("RECOMP_PRESENT_AT_VBLANK") == null) {
+            Os.setenv("RECOMP_PRESENT_AT_VBLANK", "0", true);
+        }
         android.util.Log.i("VitaNativeFps", limited ? "Requested " + value + " FPS"
                 + (variant == null ? "" : " with " + variant.prefix()) : "Using the game's own timing");
     }
