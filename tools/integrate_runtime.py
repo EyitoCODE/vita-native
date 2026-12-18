@@ -348,6 +348,7 @@ def main():
     if not args.prebuilt_runtime:
         apply_android_patch(args.exporter, "bounded_frame_capture.patch")
         apply_android_patch(args.exporter, "android_frame_rates.patch")
+        apply_android_patch(args.exporter, "downwell_style_blend.patch")
     subprocess.run([sys.executable, str(Path(__file__).with_name("enable_nativ_graphics.py")),
                     str(args.exporter)], check=True)
     android = args.exporter / "runtime/platform/android"
