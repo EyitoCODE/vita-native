@@ -55,6 +55,17 @@ if [ -n "$app0" ] && [ ! -f "$game/matched-profile" ]; then
     echo "Generating an experimental profile for $title"
     "$python" -B "$nativ/pipeline/vitarecomp.py" pack-init "$title"
 fi
+# Startup captured a genuine indirect Thumb call to a return stub that the
+# analyzer otherwise misses in this exact US 01.00 game image. Add a discovery
+# seed, not a patch to the executable. All other images keep normal analysis.
+if [ "$title" = "PCSE00812" ] && [ -n "$app0" ]; then
+    pcse00812_hash=$(sha256sum < "$eboot")
+    if [ "${pcse00812_hash%% *}" = "47c23cff2d2f9f53ce920ff62467b99f4eb91eab64402597041f7b25a55215b8" ]; then
+        mkdir -p "$game/analysis"
+        printf '%s\n' '0x813d6f7a thumb' >> "$game/analysis/seeds.txt"
+        echo "Using the verified Attack on Titan US 01.00 startup analysis seed"
+    fi
+fi
 echo "Analyzing $title"
 "$python" -B "$nativ/pipeline/vitarecomp.py" analyze "$title"
 echo "Generating $title native sources"
