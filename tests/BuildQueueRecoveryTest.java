@@ -46,6 +46,16 @@ public final class BuildQueueRecoveryTest {
             require(store.entries().isEmpty());
             store.put(active);
             require(store.entries().equals(java.util.List.of(active)));
+            var batch = java.util.stream.IntStream.range(1, 71).mapToObj(i ->
+                    new BuildQueueRecovery.Entry("PCSB" + String.format(java.util.Locale.ROOT, "%05d", i),
+                            BuildQueueRecovery.Kind.GAME, BuildQueueRecovery.Stage.WAITING)).toList();
+            store.putAll(batch);
+            var recovered = new BuildQueueRecovery(dir).entries();
+            require(recovered.size() == 64);
+            require(recovered.get(0).equals(active));
+            require(recovered.subList(1, 64).equals(batch.subList(7, 70)));
+            store.putAll(java.util.List.of());
+            require(store.entries().equals(recovered));
         } finally { Files.deleteIfExists(staged); Files.deleteIfExists(file); Files.delete(dir); }
         System.out.println("Build queue recovery tests passed.");
     }

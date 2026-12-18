@@ -49,6 +49,64 @@ public final class AndroidBuildService extends Service {
     private static volatile String activeTitle = "";
     // Main-thread display identity only. Do not retain a picker URI in the library.
     private static Game activeLibraryGame;
+    private static String activeKind = "";
+    private static final String BATCH_ACTION = "dev.vitanative.BUILD_BATCH";
+    private static BatchRequest pendingBatch;
+    private static final Map<String, QueueRow> recentQueueResults = new LinkedHashMap<>();
+
+    record BatchItem(Game game, Uri source) {}
+    private record BatchRequest(String token, java.util.List<BatchItem> items) {}
+    record QueueRow(String id, String title, String kind, String detail) {}
+    record QueueSnapshot(QueueRow active, int progress, boolean cancelling, String waitingReason,
+                         java.util.List<QueueRow> waiting, java.util.List<QueueRow> recent) {}
+
+    // This service runs in the app process. Keep URI references off Binder and out of persistence.
+    static boolean submitBatch(android.app.Activity activity, java.util.List<BatchItem> items) {
+        if (items.isEmpty() || pendingBatch != null) return false;
+        var request = new BatchRequest(java.util.UUID.randomUUID().toString(), java.util.List.copyOf(items));
+        pendingBatch = request;
+        try {
+            activity.startForegroundService(new Intent(activity, AndroidBuildService.class)
+                    .setAction(BATCH_ACTION).putExtra("batch_token", request.token()));
+        } catch (RuntimeException unavailable) {
+            pendingBatch = null;
+            return false;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (pendingBatch == request) pendingBatch = null;
+        }, 15_000);
+        return true;
+    }
+
+    private static String kind(Job job) {
+        return job.patch() != null ? "Patch build" : job.updatePackage() != null ? "Game update" : "Game build";
+    }
+
+    private static QueueRow row(Job job, String detail) {
+        return new QueueRow(job.target().titleId, job.target().gameName, kind(job), detail);
+    }
+
+    private static void rememberResult(Job job, String detail) {
+        var id = job.target().titleId;
+        recentQueueResults.remove(id);
+        recentQueueResults.put(id, row(job, detail));
+        while (recentQueueResults.size() > 24)
+            recentQueueResults.remove(recentQueueResults.keySet().iterator().next());
+    }
+
+    static QueueSnapshot queueSnapshot() {
+        Game active = activeLibraryGame;
+        QueueRow head = active == null ? null : new QueueRow(active.titleId(), active.name(), activeKind,
+                cancelled ? "Cancelling…" : status(active.titleId()));
+        AndroidBuildService service = instance;
+        var recent = new java.util.ArrayList<>(recentQueueResults.values());
+        java.util.Collections.reverse(recent);
+        return new QueueSnapshot(head, progress, cancelled,
+                pendingBatch != null ? "Adding builds…"
+                        : active == null && !queue.isEmpty() && service != null ? service.startRestriction() : null,
+                queue.values().stream().map(job -> row(job, "")).collect(java.util.stream.Collectors.toList()), java.util.List.copyOf(recent));
+    }
+
     private static final Map<String, Job> queue = new LinkedHashMap<>();
     private static final Map<String, String> results = new LinkedHashMap<>();
     private static final Map<String, String> patchResults = new LinkedHashMap<>();
@@ -96,6 +154,7 @@ public final class AndroidBuildService extends Service {
     }
 
     private static void cancelledQueue(Job job) {
+        rememberResult(job, "Removed from queue.");
         if (job.patch() != null) setPatchStatus(job.patch(), "Patch build cancelled.");
         else results.put(job.target().titleId, "Build cancelled.");
     }
@@ -185,38 +244,23 @@ public final class AndroidBuildService extends Service {
 
     // Queue mutations and service callbacks share Android's main thread.
     static void showQueue(android.app.Activity activity) {
-        var ids = new java.util.ArrayList<>(queue.keySet());
-        var labels = new java.util.ArrayList<String>();
-        AndroidBuildService service = instance;
-        String restriction = running || service == null || ids.isEmpty() ? null : service.startRestriction();
-        for (String id : ids) {
-            String label = id + " · " + queue.get(id).target().gameName;
-            if (labels.isEmpty() && restriction != null) label += "\n" + restriction;
-            labels.add(label);
-        }
-        var dialog = new android.app.AlertDialog.Builder(activity)
-                .setTitle(running ? "Building " + activeTitle + (progress < 0 ? "" : " · " + progress/10 + "%") : "Build queue")
-                .setPositiveButton("Close",null);
-        if (ids.isEmpty()) dialog.setMessage("No waiting builds.");
-        else dialog.setItems(labels.toArray(new String[0]), (d,i) -> {
-            String id = ids.get(i);
-            new android.app.AlertDialog.Builder(activity).setTitle(id)
-                    .setItems(new String[]{"Build next","Move to end","Remove from queue"}, (choice,action) -> {
-                        Job job = queue.remove(id);
-                        if (job != null) {
-                            if (action == 0) {
-                                var rest = new LinkedHashMap<>(queue);
-                                queue.clear();
-                                queue.put(id,job);
-                                queue.putAll(rest);
-                            } else if (action == 1) queue.put(id,job);
-                            else { cancelledQueue(job); forget(activity, id); }
-                            scheduleChanged();
-                        }
-                        showQueue(activity);
-                    }).setNegativeButton(android.R.string.cancel,null).show();
-        });
-        dialog.show();
+        showQueue(activity, () -> {});
+    }
+
+    static void showQueue(android.app.Activity activity, Runnable onDismiss) {
+        BuildQueueDialog.show(activity, onDismiss);
+    }
+
+    static void moveWaiting(String id, boolean next) {
+        Job job = queue.remove(id);
+        if (job == null) return;
+        if (next) {
+            var rest = new LinkedHashMap<>(queue);
+            queue.clear();
+            queue.put(id, job);
+            queue.putAll(rest);
+        } else queue.put(id, job);
+        scheduleChanged();
     }
 
     private static BuildQueueRecovery recovery(android.content.Context context) {
@@ -243,7 +287,8 @@ public final class AndroidBuildService extends Service {
         java.util.List<BuildQueueRecovery.Entry> entries;
         try {
             entries = recovery(activity).entries().stream()
-                    .filter(entry -> !building(entry.title()) && !queued(entry.title())).toList();
+                    .filter(entry -> !building(entry.title()) && !queued(entry.title()))
+                    .collect(java.util.stream.Collectors.toList());
         } catch (IOException | RuntimeException unavailable) {
             new android.app.AlertDialog.Builder(activity).setTitle("Interrupted builds")
                     .setMessage("Build recovery history is unavailable.")
@@ -313,14 +358,35 @@ public final class AndroidBuildService extends Service {
             return START_NOT_STICKY;
         }
         instance = this;
-        HostedBuild target = new HostedBuild(this, intent.getStringExtra("title_id"),
-                intent.getStringExtra("game_name"), intent.getStringExtra("game_version"));
         notifications = getSystemService(NotificationManager.class);
-        if (intent.getStringExtra("patch_selection") == null && intent.getParcelableExtra("updatePackage") != null)
-            clearResult(target.titleId);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Game builds",
                 NotificationManager.IMPORTANCE_LOW));
         startForeground(NOTIFICATION, notification(running ? state : "Checking build queue…"));
+        if (BATCH_ACTION.equals(intent.getAction())) {
+            BatchRequest request = pendingBatch;
+            if (request != null && request.token().equals(intent.getStringExtra("batch_token"))) {
+                pendingBatch = null;
+                var hints = new java.util.ArrayList<BuildQueueRecovery.Entry>();
+                for (BatchItem item : request.items()) {
+                    Game game = item.game();
+                    HostedBuild target = new HostedBuild(this, game.titleId(), game.name(), game.version());
+                    if (target.ready() || building(target.titleId) || queued(target.titleId)) continue;
+                    if (target.canBuild()) {
+                        enqueueStock(target, item.source(), null, null);
+                        hints.add(new BuildQueueRecovery.Entry(target.titleId, BuildQueueRecovery.Kind.GAME,
+                                BuildQueueRecovery.Stage.WAITING));
+                    }
+                }
+                try { recovery(this).putAll(hints); }
+                catch (IOException | RuntimeException unavailable) {
+                    android.util.Log.w("VitaNativeBuild", "Batch recovery hints unavailable");
+                }
+            }
+            startNext();
+            return START_NOT_STICKY;
+        }
+        HostedBuild target = new HostedBuild(this, intent.getStringExtra("title_id"),
+                intent.getStringExtra("game_name"), intent.getStringExtra("game_version"));
         String selection = intent.getStringExtra("patch_selection");
         if (selection != null) {
             String profile = intent.getStringExtra("patch_profile");
@@ -347,11 +413,9 @@ public final class AndroidBuildService extends Service {
         if ((!target.ready() || intent.getParcelableExtra("updatePackage") != null)
                 && !building(target.titleId) && !queued(target.titleId)) {
             if (target.canBuild()) {
-                queue.put(target.titleId, new Job(target, intent.getParcelableExtra("game"),
-                        intent.getParcelableExtra("license"), intent.getParcelableExtra("updatePackage"),
-                        SystemClock.elapsedRealtime(), null));
-                remember(queue.get(target.titleId), BuildQueueRecovery.Stage.WAITING);
-                results.put(target.titleId, "Queued.");
+                remember(enqueueStock(target, intent.getParcelableExtra("game"),
+                        intent.getParcelableExtra("license"), intent.getParcelableExtra("updatePackage")),
+                        BuildQueueRecovery.Stage.WAITING);
             } else {
                 diagnostics.remove(target.titleId);
                 results.put(target.titleId, "Build failed. This title has no packaged build profile.");
@@ -359,6 +423,14 @@ public final class AndroidBuildService extends Service {
         }
         startNext();
         return START_NOT_STICKY;
+    }
+
+    private Job enqueueStock(HostedBuild target, Uri game, Uri license, Uri update) {
+        var job = new Job(target, game, license, update, SystemClock.elapsedRealtime(), null);
+        recentQueueResults.remove(target.titleId);
+        queue.put(target.titleId, job);
+        results.put(target.titleId, "Queued.");
+        return job;
     }
 
     // Queue transitions run on the service's main thread. A single worker owns the active title and hands completion back here.
@@ -392,6 +464,8 @@ public final class AndroidBuildService extends Service {
         }
         activeTitle = target.titleId;
         activeLibraryGame = new Game(target.titleId, target.gameName, target.gameVersion);
+        activeKind = kind(job);
+        recentQueueResults.remove(target.titleId);
         activePatch = job.patch();
         running = true;
         cancelled = false;
@@ -467,6 +541,7 @@ public final class AndroidBuildService extends Service {
                 String timingReport = job.patch() == null ? timing.shareable(finishedAt, completed) : "";
                 boolean reused = cached || timing.readyNoOp();
                 main.post(() -> {
+                    rememberResult(job, completedState);
                     if (job.patch() != null) setPatchStatus(job.patch(), completedState);
                     else {
                         results.put(target.titleId, completedState);

@@ -1298,6 +1298,23 @@ public final class LibraryActivity extends Activity {
         toolbar.addView(nav, new LinearLayout.LayoutParams(dp(48), dp(48)));
         linkHeaderToSelection(nav);
 
+        var shortcuts = new LinearLayout(this);
+        boolean stackShortcuts = getResources().getConfiguration().screenWidthDp < 390
+                || LibraryGrid.stackForText(getResources().getConfiguration().fontScale);
+        shortcuts.setOrientation(stackShortcuts ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        shortcuts.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        header.addView(shortcuts, new LinearLayout.LayoutParams(-1, -2));
+        var buildActions = new LinearLayout(this);
+        buildActions.setOrientation(stackShortcuts ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        shortcuts.addView(buildActions);
+        Button all = action(buildActions, "Build All", false, this::reviewBuildAll);
+        all.setTag("library.buildAll");
+        all.setEnabled(catalogLoaded);
+        linkHeaderToSelection(all);
+        Button queueButton = action(buildActions, "Build Queue", false, this::openLibraryBuildQueue);
+        queueButton.setTag("library.buildQueue");
+        linkHeaderToSelection(queueButton);
+
         LibraryFiles.Entry next = latestPlayable();
         if (next != null) {
             Button resume = button("Continue", false);
@@ -1311,7 +1328,7 @@ public final class LibraryActivity extends Activity {
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, -2);
             slot.gravity = Gravity.END;
             slot.topMargin = dp(4);
-            header.addView(resume, slot);
+            shortcuts.addView(resume, slot);
             resume.setMinHeight(dp(48));
             linkHeaderToSelection(resume);
             resume.setOnClickListener(view -> {
@@ -1319,6 +1336,18 @@ public final class LibraryActivity extends Activity {
                 else launchError("The last game is no longer ready to play.");
             });
         }
+    }
+
+    private void openLibraryBuildQueue() {
+        AndroidBuildService.showQueue(this, this::refreshLibrary);
+    }
+
+    private void reviewBuildAll() {
+        // Use the whole library, not the current search/view. Catalog-only entries are not inputs.
+        var pending = new java.util.HashSet<String>();
+        for (Game game : AndroidBuildService.pendingLibraryGames()) pending.add(game.titleId());
+        var entries = java.util.List.copyOf(libraryEntries);
+        BuildAllReview.show(this, entries, pending, this::openLibraryBuildQueue);
     }
 
     private void headerAction(LinearLayout toolbar, int resource, String label, String tag,

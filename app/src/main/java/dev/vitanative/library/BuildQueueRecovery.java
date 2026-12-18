@@ -47,9 +47,12 @@ final class BuildQueueRecovery {
 
     List<Entry> entries() throws IOException { return List.copyOf(load().values()); }
 
-    void put(Entry entry) throws IOException {
+    void put(Entry entry) throws IOException { putAll(List.of(entry)); }
+
+    void putAll(List<Entry> entries) throws IOException {
+        if (entries.isEmpty()) return;
         var records = load();
-        records.put(entry.title(), entry);
+        for (Entry entry : entries) records.put(entry.title(), entry);
         while (records.size() > LIMIT) {
             String oldestWaiting = records.values().stream().filter(e -> e.stage() == Stage.WAITING)
                     .map(Entry::title).findFirst().orElseGet(() -> records.keySet().iterator().next());

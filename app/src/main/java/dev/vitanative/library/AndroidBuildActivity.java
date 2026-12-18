@@ -824,11 +824,11 @@ public final class AndroidBuildActivity extends Activity {
         return firmware.ready() ? BuildPreflight.Firmware.READY : BuildPreflight.Firmware.MISSING;
     }
 
-    private BuildPreflight.Destination inspectDestination(HostedBuild build, boolean hasData) {
+    static BuildPreflight.Destination inspectDestination(android.content.Context context, HostedBuild build, boolean hasData) {
         if (GameDataStorage.unavailable(build)) return BuildPreflight.Destination.RECONNECT;
         if (hasData) return BuildPreflight.Destination.READY;
         try {
-            Path direct = GameDataStorage.directRoot(this, new VitaNativeStorage(this).location());
+            Path direct = GameDataStorage.directRoot(context, new VitaNativeStorage(context).location());
             if (direct == null) return BuildPreflight.Destination.READY;
             Path folder = Files.exists(direct, java.nio.file.LinkOption.NOFOLLOW_LINKS) ? direct : direct.getParent();
             return Files.isDirectory(folder, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isWritable(folder)
@@ -845,7 +845,7 @@ public final class AndroidBuildActivity extends Activity {
         nextDestinationCheck = now + 4_000;
         HostedBuild build = target;
         new Thread(() -> {
-            BuildPreflight.Destination result = inspectDestination(build, hasData);
+            BuildPreflight.Destination result = inspectDestination(this, build, hasData);
             runOnUiThread(() -> {
                 checkingDestination = false;
                 if (isFinishing() || isDestroyed() || target != build) return;
@@ -856,7 +856,7 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private boolean checkBeforeSubmitting(long freeBytes) {
-        BuildPreflight.Destination current = inspectDestination(target, target.hasData());
+        BuildPreflight.Destination current = inspectDestination(this, target, target.hasData());
         var blocker = BuildPreflight.first(target.canBuild(), gameInputStatus(), firmwareStatus(), current, freeBytes);
         if (blocker == BuildPreflight.Blocker.NONE) return true;
         destination = current;

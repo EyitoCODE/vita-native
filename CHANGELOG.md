@@ -44,6 +44,8 @@ Compared with the [v0.14.0 development checkpoint](https://github.com/EyitoCODE/
 
 ### Builds, saves, and storage
 
+- **Build All** reviews available unbuilt games and queues them one at a time. The library's **Build Queue** opens after confirmation and shows live progress, waiting jobs, and recent results. Already-built games, updates, and patches are not included in the batch.
+
 - Build confirmation distinguishes internal compiler space from game-data storage and reports known update staging sizes without treating them as the total requirement.
 
 - The build screen identifies the prepared game revision and previews update metadata when readable. It explains the native rebuild and the difference between interrupted-update recovery and rollback after success.
