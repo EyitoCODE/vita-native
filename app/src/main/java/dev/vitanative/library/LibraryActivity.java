@@ -1339,7 +1339,7 @@ public final class LibraryActivity extends Activity {
                 this::chooseLibrarySearch);
         headerAction(toolbar, R.drawable.vn_view, "Change library view", "library.view", false, this::chooseLibraryLayout);
         headerAction(toolbar, R.drawable.vn_book, getString(R.string.library_github_guides), "library.guides",
-                false, () -> openWeb(PROJECT + "/tree/main/docs"));
+                false, () -> openWeb(PROJECT + "/tree/guides/docs/guides"));
         var nav = groupedLibraryIcon(R.drawable.vn_library, getString(R.string.launcher_navigation), false);
         nav.setTag("library.navigation");
         nav.setOnClickListener(this::showLibraryNavigation);
