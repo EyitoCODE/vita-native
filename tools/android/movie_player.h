@@ -1,8 +1,10 @@
-/* Android AvPlayer: direct, read-only app0 files and bounded AVC/AAC output.
+/* Android AvPlayer: read-only app0 files or guest file callbacks, with bounded AVC/AAC output.
  * Included by apputil.c in the split Android runtime; other hosts retain their existing stubs.
  * Guest ABI: VitaSDK avplayer.h. Android demux/decode: NDK media APIs.
  */
 #include <limits.h>
+#include <dlfcn.h>
+#include <linux/memfd.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaExtractor.h>
 #include <media/NdkMediaFormat.h>
@@ -12,6 +14,12 @@
 #define VN_AV_AUDIO_MAX 32768u
 #define VN_AV_HANDLES 2u
 #define VN_AV_RING 4u
+#define VN_AV_FILE_MAX (64u * 1024u * 1024u)
+#define VN_AV_READ_SIZE (64u * 1024u)
+
+typedef struct {
+    uint32_t user, open, close, read, size;
+} VnAvFile;
 
 typedef struct {
     AMediaExtractor *demux;
@@ -23,13 +31,15 @@ typedef struct {
 } VnTrack;
 typedef struct {
     uint32_t handle, callback, user;
-    int autostart, state, count;
+    VnAvFile file;
+    int autostart, state, count, opening, cancelled;
     uint64_t start, paused;
     VnTrack track[2];
 } VnPlayer;
 static pthread_mutex_t vn_av_lock = PTHREAD_MUTEX_INITIALIZER;
 static VnPlayer vn_players[VN_AV_HANDLES];
 static uint32_t vn_av_buffers[VN_AV_HANDLES][2][VN_AV_RING];
+static uint32_t vn_av_scratch[VN_AV_HANDLES];
 static unsigned vn_av_next[VN_AV_HANDLES][2];
 static uint32_t vn_av_handle;
 
@@ -58,6 +68,81 @@ static void vn_track_close(VnTrack *t) {
 static void vn_av_reset(VnPlayer *p) {
     vn_track_close(&p->track[0]); vn_track_close(&p->track[1]);
     p->state = p->count = 0; p->start = p->paused = 0;
+}
+/* SceAvPlayerFileReplacement runs on the guest calling thread. The extractor can
+ * read on other threads and outlive AddSource, so give it an independent snapshot.
+ * No guest code runs under vn_av_lock or on a codec/Binder thread. */
+extern GuestFn guest_lookup(uint32_t addr);
+static int vn_av_cancelled(const VnPlayer *p) {
+    pthread_mutex_lock(&vn_av_lock);
+    int cancelled = p->cancelled;
+    pthread_mutex_unlock(&vn_av_lock);
+    return cancelled;
+}
+static int vn_av_snapshot(Cpu *c, VnPlayer *p, const VnAvFile *file, uint32_t name, uint32_t buf, off_t *len) {
+    GuestFn open_fn = guest_lookup(file->open & ~1u);
+    GuestFn close_fn = guest_lookup(file->close & ~1u);
+    GuestFn read_fn = guest_lookup(file->read & ~1u);
+    GuestFn size_fn = guest_lookup(file->size & ~1u);
+    if (!open_fn || !close_fn || !read_fn || !size_fn || c->r[13] < 520) {
+        fprintf(stderr, "    AvPlayer: unavailable file callbacks (%#x %#x %#x %#x)\n",
+                file->open, file->close, file->read, file->size);
+        return -1;
+    }
+    /* The toolchain still targets API 29. Bionic exports memfd_create from API 30. */
+    int (*create_fd)(const char *, unsigned) = dlsym(RTLD_DEFAULT, "memfd_create");
+    int fd = create_fd ? create_fd("vn-av", MFD_CLOEXEC) : -1;
+    if (fd < 0) return -1;
+    if (vn_av_cancelled(p)) { close(fd); return -1; }
+    Cpu args = *c;
+    args.r[13] = (args.r[13] - 512) & ~7u;
+    args.r[14] = 0xfffffffe;
+    args.r[0] = file->user;
+    Cpu call = args;
+    call.r[1] = name;
+    open_fn(&call);
+    if (call.r[0] != 0) { close(fd); return -1; }
+    call = args;
+    uint64_t size = 0;
+    if (!vn_av_cancelled(p)) {
+        size_fn(&call);
+        size = ((uint64_t)call.r[1] << 32) | call.r[0];
+    }
+    uint32_t pos = 0;
+    /* readOffset(object, buffer, uint64 position, length): r2:r3 is the
+     * offset. The fifth word goes at the aligned callback stack pointer. */
+    for (unsigned reads = 0; size <= VN_AV_FILE_MAX && pos < size &&
+             reads < 4096 && !vn_av_cancelled(p); ++reads) {
+        uint32_t count = (uint32_t)size - pos;
+        if (count > VN_AV_READ_SIZE) count = VN_AV_READ_SIZE;
+        call = args;
+        call.r[1] = buf;
+        call.r[2] = pos;
+        call.r[3] = 0;
+        WR32(call.r[13], count);
+        read_fn(&call);
+        uint32_t got = call.r[0];
+        if (!got || got > count || vn_av_cancelled(p)) break;
+        uint32_t done = 0;
+        while (done < got) {
+            ssize_t n = write(fd, G(buf + done), got - done);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            done += (uint32_t)n;
+        }
+        if (done != got) break;
+        pos += got;
+    }
+    call = args;
+    close_fn(&call);
+    if (!size || pos != size || call.r[0] != 0 || vn_av_cancelled(p) ||
+        lseek(fd, 0, SEEK_SET) != 0) {
+        fprintf(stderr,"    AvPlayer: callback source incomplete (%u of %llu)\n",pos,(unsigned long long)size);
+        close(fd);
+        return -1;
+    }
+    *len = (off_t)size;
+    return fd;
 }
 /* Resolve the trusted app0 mount once per open, then walk only simple relative
  * components using openat and NOFOLLOW. Do not expose host paths or other mounts. */
@@ -196,9 +281,10 @@ static void h_avplayer_init(Cpu *c) {
     if (!A0) {RET(0); return;}
     uint32_t h=0;
     pthread_mutex_lock(&vn_av_lock);
-    for (unsigned i=0;i<VN_AV_HANDLES;++i) if (!vn_players[i].handle) {
+    for (unsigned i=0;i<VN_AV_HANDLES;++i) if (!vn_players[i].handle && !vn_players[i].opening) {
         VnPlayer *p=&vn_players[i];
         p->handle=h=0x41560000u|((++vn_av_handle)&0xffffu);
+        p->file=(VnAvFile){RD32(A0+20),RD32(A0+24),RD32(A0+28),RD32(A0+32),RD32(A0+36)};
         p->user=RD32(A0+40); p->callback=RD32(A0+44); p->autostart=RD8(A0+60)!=0;
         break;
     }
@@ -207,27 +293,49 @@ static void h_avplayer_init(Cpu *c) {
 static void h_avplayer_add_source(Cpu *c) {
     off_t len=0;
     const char *path=A1?(const char*)G(A1):NULL;
-    int fd=vn_av_open(path,&len), ok=0, state=0;
+    int ok=0, state=0;
     uint32_t cb=0,user=0;
+    uint64_t start=0;
     pthread_mutex_lock(&vn_av_lock);
     VnPlayer *p=vn_player(A0);
-    if (p && fd>=0 && !p->count) {
+    if (!p || !path || p->count || p->opening) {
+        pthread_mutex_unlock(&vn_av_lock); RET(VN_AV_ERROR); return;
+    }
+    uint32_t handle=p->handle;
+    VnAvFile file=p->file;
+    int custom=file.open || file.close || file.read || file.size;
+    unsigned slot=(unsigned)(p-vn_players);
+    if (custom && !vn_av_scratch[slot]) vn_av_scratch[slot]=guest_alloc(VN_AV_READ_SIZE,64);
+    p->opening=1; p->cancelled=0;
+    pthread_mutex_unlock(&vn_av_lock);
+    int fd=custom ? vn_av_snapshot(c,p,&file,A1,vn_av_scratch[slot],&len) : vn_av_open(path,&len);
+    pthread_mutex_lock(&vn_av_lock);
+    p->opening=0;
+    if (!p->cancelled && fd>=0) {
         int v=vn_track_open(&p->track[0],fd,len,1);
         int a=v>0?vn_track_open(&p->track[1],fd,len,0):-1;
         if (v>0 && a>=0) {
             if (!a) vn_track_close(&p->track[1]);
             p->count=v+a;
             p->start=vn_av_now(); p->state=p->autostart?3:2;
-            state=p->state; cb=p->callback; user=p->user; ok=1;
+            state=p->state; start=p->start; cb=p->callback; user=p->user; ok=1;
         } else vn_av_reset(p);
     }
     pthread_mutex_unlock(&vn_av_lock);
     if (fd>=0) close(fd);
     if (ok) {
-        fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: opened %s\n",path);
+        if (custom) fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: opened callback source (%lld bytes)\n",(long long)len);
+        else fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: opened %s\n",path);
         vn_av_event(c,cb,user,2);
-        if (state==3) vn_av_event(c,cb,user,3);
-    }
+        if (state==3 && cb) {
+            /* READY can call back into the player and stop or close it. */
+            pthread_mutex_lock(&vn_av_lock);
+            VnPlayer *current=vn_player(handle);
+            int still_playing=current && current->state==3 && current->start==start;
+            pthread_mutex_unlock(&vn_av_lock);
+            if (still_playing) vn_av_event(c,cb,user,3);
+        }
+    } else fprintf(stderr,"    AvPlayer: %s source rejected (%lld bytes)\n",custom?"callback":"app0",(long long)len);
     RET(ok?0:VN_AV_ERROR);
 }
 static void vn_av_frame(Cpu *c,int stream) {
@@ -295,6 +403,7 @@ static void vn_av_change(Cpu *c,int req) {
     pthread_mutex_lock(&vn_av_lock); VnPlayer *p=vn_player(A0);
     if (p) {
         if (req==0 || req==1) {
+            if (p->opening) p->cancelled=1;
             if (p->state) event=1;
             vn_av_reset(p); if (req==0) p->handle=0; ok=1;
         } else if (req==4 && p->state==3) {

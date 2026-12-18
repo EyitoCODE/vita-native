@@ -49,6 +49,13 @@ class RewriteTrace:
         return source.index(anchor, start, limit)
 
 
+def replace(source, old, new):
+    """Replace a single legacy native-runtime anchor, failing closed on drift."""
+    if source.count(old) != 1:
+        raise ValueError(f"Unsupported Android exporter source: {old.strip()}")
+    return source.replace(old, new, 1)
+
+
 def text_fingerprint(path):
     # Normalize line endings so the same source has the same identity on Windows and Linux.
     return hashlib.sha256(path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()

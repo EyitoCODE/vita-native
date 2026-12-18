@@ -108,5 +108,6 @@
  	/* the Game page */
  	{"game.fps", "Frame rate", "Bildrate"},
 +	{"game.fps_own", "Game’s own FPS", "Bildrate des Spiels"},
- 	{"game.fps_help", "This changes the timing limit, not the number of frames a game produces. Above 30 is experimental.", "Über 30 ist experimentell: Teile eines Spiels, die für 30 fps gemacht sind, können zu schnell laufen. Es werden nur die Raten gezeigt, die dieses Spiel unterstützt."},
+-	{"game.fps_help", "Above 30 is experimental: parts of a game made for 30 fps may run too fast. Only the rates this game supports are shown.", "Über 30 ist experimentell: Teile eines Spiels, die für 30 fps gemacht sind, können zu schnell laufen. Es werden nur die Raten gezeigt, die dieses Spiel unterstützt."},
++	{"game.fps_help", "This changes the timing limit, not the number of frames a game produces. Above 30 is experimental.", "Über 30 ist experimentell: Teile eines Spiels, die für 30 fps gemacht sind, können zu schnell laufen. Es werden nur die Raten gezeigt, die dieses Spiel unterstützt."},
  	{"game.fov", "Field of view", "Sichtfeld"},

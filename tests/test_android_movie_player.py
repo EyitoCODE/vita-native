@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -85,6 +86,96 @@ int main(int argc,char **argv){
                          'app0:/movie/link.mp4','app0:/alias/clip.mp4','app0:/movie',
                          'app0:/movie/pipe.mp4','app0:/movie/empty.mp4','app0:/movie/fake.mp4'):
                 with self.subTest(path=path): self.assertEqual(check(path),1)
+
+    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('cc') and
+                         hasattr(os, 'memfd_create'), 'needs Linux memfd and a C compiler')
+    def test_callback_snapshots_close_and_honor_cancellation(self):
+        header = (ANDROID/'movie_player.h').read_text()
+        funcs = header[header.index('extern GuestFn guest_lookup'):
+                       header.index('/* Resolve the trusted app0')]
+        harness = r'''
+#include <dlfcn.h>
+#include <errno.h>
+#include <linux/memfd.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#define VN_AV_FILE_MAX (64u * 1024u * 1024u)
+#define VN_AV_READ_SIZE (64u * 1024u)
+typedef struct { uint32_t r[16]; } Cpu;
+typedef void (*GuestFn)(Cpu *);
+typedef struct { uint32_t user, open, close, read, size; } VnAvFile;
+typedef struct { int cancelled; } VnPlayer;
+static pthread_mutex_t vn_av_lock = PTHREAD_MUTEX_INITIALIZER;
+static VnPlayer player;
+static uint8_t memory[4096];
+#define G(a) (memory+(a))
+#define WR32(a,v) do {uint32_t k=(v); memcpy(G(a),&k,sizeof k);} while(0)
+static int mode, calls_open, calls_size, calls_read, calls_close;
+static const char sample[]="abcdefg";
+static void open_file(Cpu *c) {
+    ++calls_open;
+    c->r[0]=(c->r[0]!=9 || c->r[1]!=21 || mode==6);
+    if(mode==7) player.cancelled=1;
+}
+static void size_file(Cpu *c) {
+    ++calls_size;
+    c->r[0]=(mode==3?VN_AV_FILE_MAX+1:7);
+    c->r[1]=(mode==5?1:0);
+}
+static void read_file(Cpu *c) {
+    ++calls_read;
+    unsigned size=0, pos=c->r[2];
+    memcpy(&size,G(c->r[13]),sizeof size);
+    if(c->r[0]!=9 || c->r[3] || !size || pos>=7 || size>7-pos) {c->r[0]=0; return;}
+    if(mode==1 && calls_read==2) {c->r[0]=0; return;}
+    if(mode==2) {player.cancelled=1;}
+    if(mode==4) {c->r[0]=size+1; return;}
+    if(size>3)size=3;
+    memcpy(G(c->r[1]),sample+pos,size);
+    c->r[0]=size;
+}
+static void close_file(Cpu *c) {++calls_close; c->r[0]=(mode==8);}
+GuestFn guest_lookup(uint32_t address) {
+    switch (address) {
+      case 2:return open_file; case 4:return close_file; case 6:return read_file; case 8:return size_file;
+      default:return NULL;
+    }
+}
+'''
+        main = r'''
+int main(void) {
+    for (mode=0;mode<=9;mode++) {
+        player.cancelled=0;
+        calls_open=calls_size=calls_read=calls_close=0;
+        Cpu c={{0}}; c.r[13]=4000;
+        VnAvFile f={9,3,5,7,9};
+        if(mode==9) f.read=77;
+        off_t length=-1;
+        int fd=vn_av_snapshot(&c,&player,&f,21,100,&length);
+        if(mode==0) {
+            char out[8]={0};
+            if(fd<0 || length!=7 || read(fd,out,7)!=7 || strcmp(out,sample) ||
+                calls_open!=1 || calls_size!=1 || calls_read!=3 || calls_close!=1) return 10;
+            close(fd);
+        } else {
+            if(fd>=0) {close(fd); return 20+mode;}
+            if(calls_open!=(mode==9?0:1) || calls_close!=(mode==6||mode==9?0:1)) return 30+mode;
+            if((mode==2 && calls_read!=1) || (mode==7 && (calls_size||calls_read))) return 50+mode;
+        }
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as d:
+            src, exe = Path(d)/'snapshot.c', Path(d)/'snapshot'
+            src.write_text(harness+funcs+main)
+            subprocess.run(['cc','-D_GNU_SOURCE','-Wall','-Wextra','-Werror',str(src),
+                            '-ldl','-pthread','-o',str(exe)],check=True)
+            subprocess.run([exe],check=True,capture_output=True,timeout=3)
+
 
 if __name__=='__main__':
     unittest.main()

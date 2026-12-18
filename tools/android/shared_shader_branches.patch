@@ -1,0 +1,29 @@
+diff --git a/runtime/gfx/usse_spirv.c b/runtime/gfx/usse_spirv.c
+--- a/runtime/gfx/usse_spirv.c
++++ b/runtime/gfx/usse_spirv.c
+@@ -2856,14 +2856,18 @@
+ 			if (op->op == OP_BR) {
+ 				if (op->imm == 1 && !op->args[0]) continue;   /* branch to the next instruction: exactly the normal fall-through */
+ 				int target = i + (int)op->imm, lp = nbr - 1;
+-				/* A compiler's three-way ladder can share one closing jump between a nested
+-				 * if/else and its parent's then part. Close the inner merge first, then use that
+-				 * same guest branch to enter the parent's else block. */
++				/* A ladder of nested selections can share a forward jump. Match the whole
++				 * chain before emitting anything. Each inner selection must already be in
++				 * its last arm and merge at the same target as the enclosing then jump. */
+ 				if (op->pred_kind == 0 && op->imm > 0 && !op->args[0] && nbr >= 2) {
+-					const int in = nbr - 1, out = nbr - 2;
+-					if (brstack[in].kind == 0 && brstack[in].else_at < 0 && brstack[in].end == target &&
+-					    brstack[out].kind == 0 && brstack[out].else_at == i && brstack[out].else_end == target) {
+-						INS(&s->func, SpvOpBranch, brstack[in].merge); INS(&s->func, SpvOpLabel, brstack[in].merge); nbr--;
++					int out = nbr - 1;
++					while (out > 0 && brstack[out].kind == 0 && brstack[out].else_at < 0 && brstack[out].end == target)
++						out--;
++					if (out < nbr - 1 && brstack[out].kind == 0 && brstack[out].else_at == i && brstack[out].else_end == target) {
++						while (nbr > out + 1) {
++							nbr--;
++							INS(&s->func, SpvOpBranch, brstack[nbr].merge); INS(&s->func, SpvOpLabel, brstack[nbr].merge);
++						}
+ 						INS(&s->func, SpvOpBranch, brstack[out].merge); INS(&s->func, SpvOpLabel, brstack[out].else_lbl);
+ 						brstack[out].end = brstack[out].else_end; brstack[out].else_at = -1;
+ 						continue;

@@ -1,5 +1,7 @@
 # Attack on Titan US 01.00: native startup investigation
 
+See the [December 18 Dots handoff](2026-12-18-dots-attack-on-titan.md) for the follow-up on both opening routes, the Attack Mode and shader fixes, and remaining build work.
+
 RP6 Android 13 loaded the compiled PCSE00812 guest and returned to the library on four attempts. Android logcat showed mutex errors during termination; a local same-package diagnostics update read the title's private session log and found the earlier failure: the recompiler missed an indirect Thumb function at 0x813d6f7a (caller return address 0x8140ef2b). The installed US 01.00 ELF was checked in memory. The target is a Thumb return stub in a file-backed executable segment and the caller is an indirect Thumb call. No executable copy was retained or shared.
 
 The candidate supplies this missing analysis entry only for PCSE00812 and exact decrypted ELF SHA-256 47c23cff2d2f9f53ce920ff62467b99f4eb91eab64402597041f7b25a55215b8 when building an experimental profile. It does not change the original executable, frame timing, or global runtime. The fixture checks match and exclusion cases. The temporary log-export code is not included in the signed test candidate.
