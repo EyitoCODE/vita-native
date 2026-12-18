@@ -66,6 +66,20 @@ public final class GameQuickSettings {
         new GameQuickSettings(owner, hud, title, restart, closed).open();
     }
 
+    /** Native Quick Settings uses the same private provider as the hosted panel. */
+    public static void saveOverlay(Activity owner, String title, int setting) {
+        if (setting < 1 || setting > 4) throw new IllegalArgumentException("Unknown overlay mode");
+        var request = new Bundle();
+        String profile = owner.getIntent().getStringExtra("vita_profile");
+        request.putString("profile", profile == null ? "default" : profile);
+        var value = new Bundle();
+        value.putString("fps_overlay", Integer.toString(setting));
+        request.putBundle("values", value);
+        var saved = owner.getContentResolver().call(QuickSettingsProvider.uri(owner), "save", title, request);
+        if (saved == null || !Integer.toString(setting).equals(saved.getString("fps_overlay")))
+            throw new IllegalStateException("Couldn't save overlay mode");
+    }
+
     private int dp(int value) { return Math.round(owner.getResources().getDisplayMetrics().density * value); }
 
     private int drawerWidth() {

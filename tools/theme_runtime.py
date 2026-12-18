@@ -346,6 +346,12 @@ static void build_tab"""),
     path.write_text(source, encoding="utf-8")
 
 
+def replace_menu_anchor(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f"Unsupported Quick Settings spacing anchor: {old.strip()}")
+    return source.replace(old, new)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
@@ -403,6 +409,8 @@ def main():
         apply_quick_style(overlay)
         apply_android_menu_labels(overlay)
         apply_play_palette(overlay)
+        from android import quick_menu_spacing
+        quick_menu_spacing.apply(root / "runtime", replace_menu_anchor)
         from android import touch_input
         touch_input.apply(root / "runtime")
     android = root / "runtime/platform/android"

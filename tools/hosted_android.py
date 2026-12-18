@@ -522,10 +522,65 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
 
     private int vitaProjectMenuWatch;
     private boolean vitaProjectMenuTracked;
+    private native int vitaMenuExchange(int hudSetting);
+    private boolean vitaMenuBridge = true, vitaHudSaving, vitaLanguagePrompt;
+    private int vitaHudPending;
+
+    private void vitaSyncQuickMenu() {
+        if (!vitaMenuBridge || gameHud == null) return;
+        int request;
+        try { request = vitaMenuExchange(vitaHudSaving || vitaHudPending != 0 ? 0 : gameHud.overlaySetting()); }
+        catch (UnsatisfiedLinkError olderBuild) { vitaMenuBridge = false; return; }
+        int hud = request & 255;
+        if (hud >= 1 && hud <= 4) vitaHudPending = hud;
+        if (!vitaHudSaving && vitaHudPending != 0) {
+            int selected = vitaHudPending;
+            vitaHudPending = 0;
+            if (selected != gameHud.overlaySetting()) {
+                vitaHudSaving = true;
+                String title = hostedTitle();
+                new Thread(() -> {
+                    boolean success;
+                    try {
+                        dev.vitanative.library.GameQuickSettings.saveOverlay(this, title, selected);
+                        success = true;
+                    } catch (RuntimeException unavailable) {
+                        Log.w(TAG, "Could not save HUD setting", unavailable);
+                        success = false;
+                    }
+                    boolean saved = success;
+                    runOnUiThread(() -> {
+                        vitaHudSaving = false;
+                        if (isFinishing() || isDestroyed() || vitaExitPending) return;
+                        if (saved) gameHud.setOverlaySetting(selected);
+                        else Toast.makeText(this, "Couldn't save on-screen stats.", Toast.LENGTH_SHORT).show();
+                        vitaSyncQuickMenu();
+                    });
+                }, "vita-native-menu-hud").start();
+            }
+        }
+        if ((request & 0x100) != 0 && !vitaLanguagePrompt && !vitaExitPending) {
+            vitaLanguagePrompt = true;
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Restart game to apply language?")
+                    .setMessage("Your language choice is saved. Restart now only if you've saved your progress in the game.")
+                    .setNegativeButton("Restart later", null)
+                    .setPositiveButton("Restart now", (dialog, which) -> vitaRequestQuickRestart())
+                    .setOnDismissListener(dialog -> vitaLanguagePrompt = false).show();
+        }
+    }
+
+    private void vitaRequestQuickRestart() {
+        if (vitaExitPending || isFinishing() || isDestroyed()) return;
+        vitaRestartPending = true;
+        vitaExitPending = true;
+        vitaExitWhenIdle(android.os.SystemClock.uptimeMillis() + 3000);
+    }
 
     private void watchProjectMenu(int generation, int remaining) {
         if (generation != vitaProjectMenuWatch || vitaExitPending || isFinishing() || isDestroyed()) return;
         boolean open = vitaQuickOpen();
+        vitaSyncQuickMenu();
         if (!open && !vitaProjectMenuTracked && remaining <= 0) return;
         if (vitaProjectMenuTracked != open) {
             vitaProjectMenuTracked = open;
@@ -548,13 +603,7 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
         vitaQuickDialog = true;
         vitaQuickResume = !vitaSessionHolding();
         vitaHoldGame(true);
-        dev.vitanative.library.GameQuickSettings.show(this, gameHud, hostedTitle(), () -> {
-            if (!vitaExitPending) {
-                vitaRestartPending = true;
-                vitaExitPending = true;
-                vitaExitWhenIdle(android.os.SystemClock.uptimeMillis() + 3000);
-            }
-        }, () -> {
+        dev.vitanative.library.GameQuickSettings.show(this, gameHud, hostedTitle(), this::vitaRequestQuickRestart, () -> {
             vitaQuickDialog = false;
             vitaMenuPadHeld = vitaMenuPadConsumed = 0;
             getWindow().getDecorView().post(() -> {
