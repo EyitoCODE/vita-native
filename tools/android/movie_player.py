@@ -1,0 +1,48 @@
+"""Install the movie player into the split Android runtime, preserving other targets."""
+from pathlib import Path
+
+TABLE = {
+    '"sceAvPlayerIsActive", h_zero': '"sceAvPlayerIsActive", h_avplayer_active',
+    '"sceAvPlayerGetVideoData", h_avplayer_frame': '"sceAvPlayerGetVideoData", h_avplayer_video',
+    '"sceAvPlayerGetAudioData", h_avplayer_frame': '"sceAvPlayerGetAudioData", h_avplayer_audio',
+    '"sceAvPlayerStreamCount", h_zero': '"sceAvPlayerStreamCount", h_avplayer_count',
+    '"sceAvPlayerGetStreamInfo", h_avplayer_no_stream': '"sceAvPlayerGetStreamInfo", h_avplayer_info',
+    '"sceAvPlayerEnableStream", h_avplayer_no_stream': '"sceAvPlayerEnableStream", h_avplayer_enable',
+    '"sceAvPlayerStart", h_avplayer_no_stream': '"sceAvPlayerStart", h_avplayer_start',
+    '"sceAvPlayerClose", h_zero': '"sceAvPlayerClose", h_avplayer_close',
+    '"sceAvPlayerStop", h_zero': '"sceAvPlayerStop", h_avplayer_stop',
+    '"sceAvPlayerPause", h_zero': '"sceAvPlayerPause", h_avplayer_pause',
+    '"sceAvPlayerResume", h_zero': '"sceAvPlayerResume", h_avplayer_start',
+}
+BLOCK = '#if defined(__ANDROID__) && defined(VITANATIVE_SPLIT_MODULE)'
+
+def apply(runtime: Path) -> None:
+    app = runtime / 'core/apputil.c'
+    build = runtime / 'build.py'
+    src, rules = app.read_text(encoding='utf-8'), build.read_text(encoding='utf-8')
+    if 'include "vita_native_movie_player.h"' not in src:
+        a, b = src.index('/* ---- SceAvPlayer (movies:'), src.index('static void h_app_state')
+        if a >= b:
+            raise ValueError('SceAvPlayer implementation anchors are out of order')
+        src = src[:a] + f'{BLOCK}\n#include "vita_native_movie_player.h"\n#else\n' + src[a:b] + '#endif\n' + src[b:]
+        a, b = src.index('\t{"sceAvPlayerInit"'), src.index('\n', src.index('{"sceAvPlayerResume"'))
+        old = src[a:b]
+        new = old
+        for key, value in TABLE.items():
+            if new.count(key) != 1:
+                raise ValueError(f'Missing or duplicated SceAvPlayer import: {key}')
+            new = new.replace(key, value, 1)
+        src = src[:a] + f'{BLOCK}\n{new}\n#else\n{old}\n#endif' + src[b:]
+    marker = '        LIBS.append("-lmediandk")'
+    if marker not in rules:
+        anchor = '        ENVDEF.append("-DVITANATIVE_SPLIT_MODULE")'
+        if rules.count(anchor) != 1:
+            raise ValueError('Missing split Android build rules')
+        rules = rules.replace(anchor, f'{anchor}\n{marker}', 1)
+    (runtime/'core/vita_native_movie_player.h').write_bytes(Path(__file__).with_name('movie_player.h').read_bytes())
+    app.write_text(src, encoding='utf-8', newline='\n')
+    build.write_text(rules, encoding='utf-8', newline='\n')
+
+if __name__ == '__main__':
+    import sys
+    apply(Path(sys.argv[1]))

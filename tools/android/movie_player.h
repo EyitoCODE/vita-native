@@ -1,0 +1,322 @@
+/* Android AvPlayer: direct, read-only app0 files and bounded AVC/AAC output.
+ * Included by apputil.c in the split Android runtime; other hosts retain their existing stubs.
+ * Guest ABI: VitaSDK avplayer.h. Android demux/decode: NDK media APIs.
+ */
+#include <limits.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaExtractor.h>
+#include <media/NdkMediaFormat.h>
+
+#define VN_AV_ERROR 0x806a0001u
+#define VN_AV_VIDEO_MAX (1280u * 720u * 3u / 2u)
+#define VN_AV_AUDIO_MAX 32768u
+#define VN_AV_HANDLES 2u
+#define VN_AV_RING 4u
+
+typedef struct {
+    AMediaExtractor *demux;
+    AMediaCodec *codec;
+    AMediaCodecBufferInfo pending;
+    ssize_t index;
+    int started, input_end, end, video, w, h, stride, slice, color, rate, channels, bits;
+    int64_t duration;
+} VnTrack;
+typedef struct {
+    uint32_t handle, callback, user;
+    int autostart, state, count;
+    uint64_t start, paused;
+    VnTrack track[2];
+} VnPlayer;
+static pthread_mutex_t vn_av_lock = PTHREAD_MUTEX_INITIALIZER;
+static VnPlayer vn_players[VN_AV_HANDLES];
+static uint32_t vn_av_buffers[VN_AV_HANDLES][2][VN_AV_RING];
+static unsigned vn_av_next[VN_AV_HANDLES][2];
+static uint32_t vn_av_handle;
+
+static uint64_t vn_av_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + t.tv_nsec / 1000u;
+}
+static VnPlayer *vn_player(uint32_t handle) {
+    for (unsigned i=0; handle && i<VN_AV_HANDLES; ++i)
+        if (vn_players[i].handle == handle) return &vn_players[i];
+    return NULL;
+}
+static void vn_av_event(Cpu *c, uint32_t cb, uint32_t user, unsigned event) {
+    if (cb) guest_call4(c, cb, user, event, 0, 0);
+}
+static void vn_track_close(VnTrack *t) {
+    if (t->codec) {
+        if (t->started) AMediaCodec_stop(t->codec);
+        AMediaCodec_delete(t->codec);
+    }
+    if (t->demux) AMediaExtractor_delete(t->demux);
+    memset(t, 0, sizeof *t);
+    t->index = -1;
+}
+static void vn_av_reset(VnPlayer *p) {
+    vn_track_close(&p->track[0]); vn_track_close(&p->track[1]);
+    p->state = p->count = 0; p->start = p->paused = 0;
+}
+/* Resolve the trusted app0 mount once per open, then walk only simple relative
+ * components using openat and NOFOLLOW. Do not expose host paths or other mounts. */
+static int vn_av_open(const char *name, off_t *length) {
+    if (!name || strncmp(name, "app0:/", 6) || !name[6] || strnlen(name, PATH_MAX) == PATH_MAX)
+        return -1;
+    char root[PATH_MAX];
+    int n = snprintf(root, sizeof root, "%s/app0", fs_root());
+    if (n < 0 || n >= (int)sizeof root) return -1;
+    int fd = open(root, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    const char *seg = name + 6;
+    while (fd >= 0) {
+        const char *slash = strchr(seg, '/');
+        size_t len = slash ? (size_t)(slash-seg) : strlen(seg);
+        if (!len || len > NAME_MAX || (len == 1 && *seg == '.') ||
+            (len == 2 && !strncmp(seg, "..", 2)) || memchr(seg, ':', len) || memchr(seg, '\\', len)) {
+            close(fd); return -1;
+        }
+        char part[NAME_MAX+1]; memcpy(part, seg, len); part[len] = 0;
+        int next = openat(fd, part, O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|(slash?O_DIRECTORY:0));
+        close(fd); fd = next;
+        if (!slash) break;
+        seg = slash + 1;
+    }
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size <= 0) { close(fd); return -1; }
+    *length=st.st_size;
+    return fd;
+}
+static void vn_av_format(VnTrack *t, AMediaFormat *f) {
+    if (!f) return;
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, &t->w);
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &t->h);
+    t->stride=t->w; t->slice=t->h;
+    AMediaFormat_getInt32(f, "stride", &t->stride);
+    AMediaFormat_getInt32(f, "slice-height", &t->slice);
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_COLOR_FORMAT, &t->color);
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_SAMPLE_RATE, &t->rate);
+    AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &t->channels);
+    t->bits=2; AMediaFormat_getInt32(f, "pcm-encoding", &t->bits);
+    AMediaFormat_getInt64(f, AMEDIAFORMAT_KEY_DURATION, &t->duration);
+}
+static int vn_track_open(VnTrack *t, int fd, off_t len, int video) {
+    t->video=video; t->index=-1; t->demux=AMediaExtractor_new();
+    if (!t->demux || AMediaExtractor_setDataSourceFd(t->demux,fd,0,len)!=AMEDIA_OK) return -1;
+    for (size_t i=0;i<AMediaExtractor_getTrackCount(t->demux);++i) {
+        AMediaFormat *f=AMediaExtractor_getTrackFormat(t->demux,i);
+        if (!f) continue;
+        const char *mime=NULL;
+        int match=AMediaFormat_getString(f,AMEDIAFORMAT_KEY_MIME,&mime) && !strcmp(mime,video?"video/avc":"audio/mp4a-latm");
+        if (!match) { AMediaFormat_delete(f); continue; }
+        vn_av_format(t,f);
+        if (video && (t->w<2 || t->h<2 || t->w>1280 || t->h>720 || (t->w&1) || (t->h&1))) {
+            AMediaFormat_delete(f); return -1;
+        }
+        t->codec=AMediaCodec_createDecoderByType(mime);
+        int okay=t->codec && AMediaCodec_configure(t->codec,f,NULL,NULL,0)==AMEDIA_OK &&
+            AMediaExtractor_selectTrack(t->demux,i)==AMEDIA_OK && AMediaCodec_start(t->codec)==AMEDIA_OK;
+        AMediaFormat_delete(f);
+        if (!okay) return -1;
+        t->started=1;
+        return 1;
+    }
+    return 0;
+}
+static void vn_av_pump(VnTrack *t) {
+    if (!t->started || t->end || t->index>=0) return;
+    for (unsigned step=0;step<8;++step) {
+        if (!t->input_end) {
+            ssize_t index=AMediaCodec_dequeueInputBuffer(t->codec,0);
+            if (index>=0) {
+                size_t cap=0;
+                uint8_t *data=AMediaCodec_getInputBuffer(t->codec,index,&cap);
+                int64_t pts=AMediaExtractor_getSampleTime(t->demux);
+                if (!data || !cap) {t->end=1; return;}
+                ssize_t n=AMediaExtractor_readSampleData(t->demux,data,cap);
+                if (n>=0 && (size_t)n>cap) {t->end=1; return;}
+                t->input_end=n<0;
+                if (AMediaCodec_queueInputBuffer(t->codec,index,0,n<0?0:(size_t)n,pts<0?0:(uint64_t)pts,
+                    n<0?AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM:0)!=AMEDIA_OK) {t->end=1; return;}
+                if (n>=0) AMediaExtractor_advance(t->demux);
+            }
+        }
+        ssize_t out=AMediaCodec_dequeueOutputBuffer(t->codec,&t->pending,0);
+        if (out>=0) {
+            if (t->pending.size>0 && !(t->pending.flags&AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
+                t->index=out; return;
+            }
+            AMediaCodec_releaseOutputBuffer(t->codec,out,0);
+            if (t->pending.flags&AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {t->end=1; return;}
+        } else if (out==AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            AMediaFormat *f=AMediaCodec_getOutputFormat(t->codec);
+            if (f) { vn_av_format(t,f); AMediaFormat_delete(f); }
+        } else if (step>=1) return;
+    }
+}
+static int vn_av_copy(VnPlayer *p, VnTrack *t, uint32_t output) {
+    size_t cap=0;
+    uint8_t *src=AMediaCodec_getOutputBuffer(t->codec,t->index,&cap);
+    if (!src || t->pending.offset<0 || (size_t)t->pending.offset>cap ||
+        (size_t)t->pending.size>cap-(size_t)t->pending.offset) return 0;
+    src+=(size_t)t->pending.offset;
+    size_t size=(size_t)t->pending.size;
+    int track=t->video?0:1;
+    if (t->video) {
+        if (t->color!=21 || t->w<2 || t->w>1280 || t->h<2 || t->h>720 ||
+            (t->w&1) || (t->h&1) || t->stride<t->w || t->slice<t->h ||
+            t->stride>4096 || t->slice>4096) return 0;
+        size_t chroma=(size_t)t->stride*t->slice;
+        if (size<chroma+(size_t)t->stride*(t->h/2-1)+t->w) return 0;
+    } else if (t->bits!=2 || t->channels<1 || t->channels>2 || t->rate<8000 ||
+               t->rate>96000 || size>VN_AV_AUDIO_MAX || size%(2u*t->channels)) return 0;
+    unsigned slot=(unsigned)(p-vn_players), idx=vn_av_next[slot][track]++ % VN_AV_RING;
+    uint32_t *buffer=&vn_av_buffers[slot][track][idx];
+    if (!*buffer) *buffer=guest_alloc(t->video?VN_AV_VIDEO_MAX:VN_AV_AUDIO_MAX,64);
+    uint8_t *dst=G(*buffer);
+    if (t->video) {
+        for (int y=0;y<t->h;++y) memcpy(dst+(size_t)y*t->w,src+(size_t)y*t->stride,t->w);
+        dst+=(size_t)t->w*t->h; src+=(size_t)t->stride*t->slice;
+        for (int y=0;y<t->h/2;++y) memcpy(dst+(size_t)y*t->w,src+(size_t)y*t->stride,t->w);
+    } else memcpy(dst,src,size);
+    memset(G(output),0,32);
+    WR32(output,*buffer);
+    uint64_t ms=t->pending.presentationTimeUs>0?(uint64_t)t->pending.presentationTimeUs/1000u:0;
+    WR32(output+8,(uint32_t)ms); WR32(output+12,(uint32_t)(ms>>32));
+    if (t->video) {
+        WR32(output+16,t->w); WR32(output+20,t->h);
+        float ratio=(float)t->w/(float)t->h;
+        memcpy(G(output+24),&ratio,sizeof ratio);
+    } else { WR32(output+16,t->channels); WR32(output+20,t->rate); WR32(output+24,(uint32_t)size); }
+    memcpy(G(output+28),"ENG",4);
+    return 1;
+}
+static void h_avplayer_init(Cpu *c) {
+    if (!A0) {RET(0); return;}
+    uint32_t h=0;
+    pthread_mutex_lock(&vn_av_lock);
+    for (unsigned i=0;i<VN_AV_HANDLES;++i) if (!vn_players[i].handle) {
+        VnPlayer *p=&vn_players[i];
+        p->handle=h=0x41560000u|((++vn_av_handle)&0xffffu);
+        p->user=RD32(A0+40); p->callback=RD32(A0+44); p->autostart=RD8(A0+60)!=0;
+        break;
+    }
+    pthread_mutex_unlock(&vn_av_lock); RET(h);
+}
+static void h_avplayer_add_source(Cpu *c) {
+    off_t len=0;
+    const char *path=A1?(const char*)G(A1):NULL;
+    int fd=vn_av_open(path,&len), ok=0, state=0;
+    uint32_t cb=0,user=0;
+    pthread_mutex_lock(&vn_av_lock);
+    VnPlayer *p=vn_player(A0);
+    if (p && fd>=0 && !p->count) {
+        int v=vn_track_open(&p->track[0],fd,len,1);
+        int a=v>0?vn_track_open(&p->track[1],fd,len,0):-1;
+        if (v>0 && a>=0) {
+            if (!a) vn_track_close(&p->track[1]);
+            p->count=v+a;
+            p->start=vn_av_now(); p->state=p->autostart?3:2;
+            state=p->state; cb=p->callback; user=p->user; ok=1;
+        } else vn_av_reset(p);
+    }
+    pthread_mutex_unlock(&vn_av_lock);
+    if (fd>=0) close(fd);
+    if (ok) {
+        fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: opened %s\n",path);
+        vn_av_event(c,cb,user,2);
+        if (state==3) vn_av_event(c,cb,user,3);
+    }
+    RET(ok?0:VN_AV_ERROR);
+}
+static void vn_av_frame(Cpu *c,int stream) {
+    int ok=0;
+    pthread_mutex_lock(&vn_av_lock);
+    VnPlayer *p=vn_player(A0);
+    if (p && p->state==3 && A1 && stream<p->count) {
+        VnTrack *t=&p->track[stream]; vn_av_pump(t);
+        if (t->index>=0 && (t->pending.presentationTimeUs<=0 ||
+            (uint64_t)t->pending.presentationTimeUs<=vn_av_now()-p->start+2000)) {
+            ok=vn_av_copy(p,t,A1);
+            AMediaCodec_releaseOutputBuffer(t->codec,t->index,0); t->index=-1;
+            if (t->pending.flags&AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) t->end=1;
+            if (!ok) { t->end=1; fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: unsupported decoder output\n"); }
+        }
+    }
+    pthread_mutex_unlock(&vn_av_lock); RET(ok);
+}
+static void h_avplayer_video(Cpu *c) { vn_av_frame(c,0); }
+static void h_avplayer_audio(Cpu *c) { vn_av_frame(c,1); }
+static void h_avplayer_active(Cpu *c) {
+    uint32_t cb=0,user=0; int active=0;
+    pthread_mutex_lock(&vn_av_lock);
+    VnPlayer *p=vn_player(A0);
+    if (p && p->state==3) {
+        VnTrack *v=&p->track[0], *a=&p->track[1];
+        vn_av_pump(v);
+        int64_t span=v->duration>a->duration?v->duration:a->duration;
+        if ((v->end && (p->count<2 || a->end)) ||
+            (span>0 && vn_av_now()-p->start>(uint64_t)span+500000)) {
+            cb=p->callback; user=p->user; vn_av_reset(p);
+            fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: finished\n");
+        }
+    }
+    if (p) active=(p->state==3 || p->state==4);
+    pthread_mutex_unlock(&vn_av_lock); if(cb) vn_av_event(c,cb,user,1); RET(active);
+}
+static void h_avplayer_count(Cpu *c) {
+    pthread_mutex_lock(&vn_av_lock); VnPlayer *p=vn_player(A0); int n=p?p->count:0;
+    pthread_mutex_unlock(&vn_av_lock); RET(n);
+}
+static void h_avplayer_info(Cpu *c) {
+    int ok=0; pthread_mutex_lock(&vn_av_lock);
+    VnPlayer *p=vn_player(A0);
+    if (p && A1<(unsigned)p->count && A2) {
+        VnTrack *t=&p->track[A1]; uint32_t o=A2;
+        memset(G(o),0,40); WR32(o,A1);
+        if (t->video) {
+            WR32(o+8,t->w); WR32(o+12,t->h);
+            float ratio=(float)t->w/(float)t->h; memcpy(G(o+16),&ratio,4);
+        } else { WR32(o+8,t->channels); WR32(o+12,t->rate); }
+        memcpy(G(o+20),"ENG",4);
+        uint64_t ms=t->duration>0?(uint64_t)t->duration/1000u:0;
+        WR32(o+24,(uint32_t)ms); WR32(o+28,(uint32_t)(ms>>32)); ok=1;
+    }
+    pthread_mutex_unlock(&vn_av_lock); RET(ok?0:VN_AV_ERROR);
+}
+static void h_avplayer_enable(Cpu *c) {
+    pthread_mutex_lock(&vn_av_lock); VnPlayer *p=vn_player(A0);
+    int ok=p && A1<(unsigned)p->count;
+    pthread_mutex_unlock(&vn_av_lock); RET(ok?0:VN_AV_ERROR);
+}
+static void vn_av_change(Cpu *c,int req) {
+    uint32_t cb=0,user=0; int event=0,ok=0;
+    pthread_mutex_lock(&vn_av_lock); VnPlayer *p=vn_player(A0);
+    if (p) {
+        if (req==0 || req==1) {
+            if (p->state) event=1;
+            vn_av_reset(p); if (req==0) p->handle=0; ok=1;
+        } else if (req==4 && p->state==3) {
+            p->paused=vn_av_now(); p->state=4; event=4; ok=1;
+        } else if (req==3 && (p->state==2 || p->state==4 || p->state==3)) {
+            if (p->state==2) p->start=vn_av_now();
+            if (p->state==4) p->start+=vn_av_now()-p->paused;
+            if (p->state!=3) event=3;
+            p->state=3; ok=1;
+        }
+        if (event) { cb=p->callback; user=p->user; }
+    }
+    pthread_mutex_unlock(&vn_av_lock);
+    if(event) vn_av_event(c,cb,user,(unsigned)event); RET(ok?0:VN_AV_ERROR);
+}
+static void h_avplayer_start(Cpu *c) { vn_av_change(c,3); }
+static void h_avplayer_pause(Cpu *c) { vn_av_change(c,4); }
+static void h_avplayer_stop(Cpu *c) { vn_av_change(c,1); }
+static void h_avplayer_close(Cpu *c) { vn_av_change(c,0); }
+static void h_avplayer_time(Cpu *c) {
+    pthread_mutex_lock(&vn_av_lock); VnPlayer *p=vn_player(A0);
+    uint64_t ms=p && p->state>=3?((p->state==4?p->paused:vn_av_now())-p->start)/1000:0;
+    pthread_mutex_unlock(&vn_av_lock); c->r[0]=(uint32_t)ms; c->r[1]=(uint32_t)(ms>>32);
+}
+static void h_avplayer_no_stream(Cpu *c) { RET(VN_AV_ERROR); }
