@@ -411,6 +411,10 @@ def main():
         apply_play_palette(overlay)
         from android import quick_menu_spacing
         quick_menu_spacing.apply(root / "runtime", replace_menu_anchor)
+        from android import quick_menu_save
+        quick_menu_save.apply(root / "runtime", replace_menu_anchor)
+        from android import quick_menu_responsive
+        quick_menu_responsive.apply(root / "runtime", replace_menu_anchor)
         from android import touch_input
         touch_input.apply(root / "runtime")
     android = root / "runtime/platform/android"

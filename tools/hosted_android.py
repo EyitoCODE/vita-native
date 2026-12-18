@@ -522,15 +522,19 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
 
     private int vitaProjectMenuWatch;
     private boolean vitaProjectMenuTracked;
-    private native int vitaMenuExchange(int hudSetting);
-    private boolean vitaMenuBridge = true, vitaHudSaving, vitaLanguagePrompt;
+    private native int vitaMenuSaveExchange(int hudSetting, boolean acknowledged, boolean saved);
+    private boolean vitaMenuBridge = true, vitaHudSaving, vitaLanguagePrompt, vitaLanguageSaved;
+    private boolean vitaHudReport, vitaHudSucceeded;
     private int vitaHudPending;
 
     private void vitaSyncQuickMenu() {
         if (!vitaMenuBridge || gameHud == null) return;
         int request;
-        try { request = vitaMenuExchange(vitaHudSaving || vitaHudPending != 0 ? 0 : gameHud.overlaySetting()); }
-        catch (UnsatisfiedLinkError olderBuild) { vitaMenuBridge = false; return; }
+        try {
+            request = vitaMenuSaveExchange(gameHud.overlaySetting(), vitaHudReport, vitaHudSucceeded);
+            vitaHudReport = false;
+        } catch (UnsatisfiedLinkError olderBuild) { vitaMenuBridge = false; return; }
+        if ((request & 0x100) != 0) vitaLanguageSaved = true;
         int hud = request & 255;
         if (hud >= 1 && hud <= 4) vitaHudPending = hud;
         if (!vitaHudSaving && vitaHudPending != 0) {
@@ -553,13 +557,20 @@ def stage_java(exporter, sdl, staging, *, title, module, split=False, audit=None
                         vitaHudSaving = false;
                         if (isFinishing() || isDestroyed() || vitaExitPending) return;
                         if (saved) gameHud.setOverlaySetting(selected);
-                        else Toast.makeText(this, "Couldn't save on-screen stats.", Toast.LENGTH_SHORT).show();
+                        else Toast.makeText(this, "Couldn't save on-screen stats. Tap Save to retry.", Toast.LENGTH_SHORT).show();
+                        vitaHudReport = true;
+                        vitaHudSucceeded = saved;
                         vitaSyncQuickMenu();
                     });
                 }, "vita-native-menu-hud").start();
+            } else {
+                vitaHudReport = true;
+                vitaHudSucceeded = true;
+                vitaSyncQuickMenu();
             }
         }
-        if ((request & 0x100) != 0 && !vitaLanguagePrompt && !vitaExitPending) {
+        if (vitaLanguageSaved && !vitaHudSaving && !vitaLanguagePrompt && !vitaExitPending) {
+            vitaLanguageSaved = false;
             vitaLanguagePrompt = true;
             new android.app.AlertDialog.Builder(this)
                     .setTitle("Restart game to apply language?")
