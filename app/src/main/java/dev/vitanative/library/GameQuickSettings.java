@@ -2,7 +2,16 @@ package dev.vitanative.library;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.app.Dialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.os.Bundle;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -32,7 +41,8 @@ public final class GameQuickSettings {
     private Set<String> rates = Set.of(GameFrameRates.OWN);
     private List<GamePatches.Patch> patches = List.of();
     private boolean hasTouch, hasZero, hasLsfg;
-    private AlertDialog panel;
+    private Dialog panel;
+    private Button saveButton, closeButton;
     private HorizontalScrollView tabScroll;
     private final Map<String, Button> tabButtons = new java.util.LinkedHashMap<>();
     private ScrollView scroll;
@@ -58,10 +68,31 @@ public final class GameQuickSettings {
 
     private int dp(int value) { return Math.round(owner.getResources().getDisplayMetrics().density * value); }
 
+    private int drawerWidth() {
+        int available = owner.getWindowManager().getCurrentWindowMetrics().getBounds().width();
+        return Math.min(dp(540), (int) (available * (available >= dp(710) ? .62f : .94f)));
+    }
+
+    private View divider() {
+        var line = new View(owner);
+        line.setBackgroundColor(BrandColors.OUTLINE);
+        line.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        return line;
+    }
+
     private void open() {
         var content = new LinearLayout(owner);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), 0, dp(20), 0);
+        content.setBackgroundColor(BrandColors.BACKGROUND);
+        content.setPadding(dp(16), 0, dp(16), 0);
+        var titleView = new TextView(owner);
+        titleView.setText("Quick Settings");
+        titleView.setTextColor(BrandColors.TEXT);
+        titleView.setTextSize(23);
+        titleView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleView.setAccessibilityHeading(true);
+        titleView.setPadding(0, dp(16), 0, dp(8));
+        content.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
         tabScroll = new HorizontalScrollView(owner);
         tabScroll.setHorizontalScrollBarEnabled(false);
         var tabRow = new LinearLayout(owner);
@@ -78,6 +109,7 @@ public final class GameQuickSettings {
         tabScroll.addView(tabRow);
         content.addView(tabScroll, new LinearLayout.LayoutParams(-1, -2));
         description = new TextView(owner);
+        description.setTextColor(BrandColors.SUBTLE);
         description.setPadding(0, dp(4), 0, dp(8));
         description.setText("Loading this game's settings…");
         content.addView(description);
@@ -88,13 +120,60 @@ public final class GameQuickSettings {
         contents.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(contents);
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        panel = new AlertDialog.Builder(owner).setTitle("Quick Settings")
-                .setView(content)
-                .setNegativeButton("Close", null)
-                .setPositiveButton("Save", null)
-                .setCancelable(false)
-                .create();
-        panel.setOnDismissListener(d -> closed.run());
+        content.addView(divider());
+        var footer = new LinearLayout(owner);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.END);
+        footer.setPadding(0, dp(4), 0, dp(8));
+        closeButton = new Button(owner);
+        closeButton.setText("Close");
+        closeButton.setAllCaps(false);
+        closeButton.setMinHeight(dp(48));
+        closeButton.setOnClickListener(view -> requestClose());
+        footer.addView(closeButton);
+        saveButton = new Button(owner);
+        saveButton.setText("Save");
+        saveButton.setAllCaps(false);
+        saveButton.setMinHeight(dp(48));
+        saveButton.setEnabled(false);
+        saveButton.setOnClickListener(view -> save());
+        footer.addView(saveButton);
+        content.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+
+        panel = new Dialog(owner, R.style.VitaNativeDialog);
+        panel.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        panel.setContentView(content);
+        panel.setCancelable(false);
+        var window = panel.getWindow();
+        var ownerDecor = owner.getWindow().getDecorView();
+        View.OnLayoutChangeListener resize = (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (window != null && right - left != oldRight - oldLeft)
+                window.setLayout(drawerWidth(), WindowManager.LayoutParams.MATCH_PARENT);
+        };
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDecorFitsSystemWindows(false);
+            var attributes = window.getAttributes();
+            attributes.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(attributes);
+            content.setOnApplyWindowInsetsListener((view, insets) -> {
+                var safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                int left = Math.max(0, safe.left - (ownerDecor.getWidth() - drawerWidth()));
+                view.setPadding(dp(16) + left, safe.top, dp(16) + safe.right, safe.bottom);
+                return insets;
+            });
+            window.setGravity(Gravity.TOP | Gravity.RIGHT);
+            window.setWindowAnimations(R.style.VitaDrawerAnimation);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(.32f);
+            window.setLayout(drawerWidth(), WindowManager.LayoutParams.MATCH_PARENT);
+            ownerDecor.addOnLayoutChangeListener(resize);
+        }
+        panel.setOnDismissListener(d -> {
+            ownerDecor.removeOnLayoutChangeListener(resize);
+            closed.run();
+        });
         panel.setOnKeyListener((dialog, key, event) -> {
             if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_BUTTON_B) {
                 if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) requestClose();
@@ -110,15 +189,15 @@ public final class GameQuickSettings {
             return false;
         });
         panel.show();
-        var window = panel.getWindow();
         if (window != null) {
-            var metrics = owner.getWindowManager().getCurrentWindowMetrics().getBounds();
-            window.setLayout(Math.min(dp(570), (int) (metrics.width() * .94f)),
-                    (int) (metrics.height() * .89f));
+            window.setLayout(drawerWidth(), WindowManager.LayoutParams.MATCH_PARENT);
+            var controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            }
+            content.requestApplyInsets();
         }
-        panel.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(false);
-        panel.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(view -> save());
-        panel.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(view -> requestClose());
         new Thread(() -> {
             try {
                 Bundle current = call("read", Map.of());
@@ -202,8 +281,8 @@ public final class GameQuickSettings {
         if (changes.isEmpty()) return;
         saving = true;
         tabButtons.values().forEach(button -> button.setEnabled(false));
-        panel.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(false);
-        panel.getButton(DialogInterface.BUTTON_NEGATIVE).setEnabled(false);
+        saveButton.setEnabled(false);
+        closeButton.setEnabled(false);
         description.setText("Saving settings…");
         new Thread(() -> {
             try {
@@ -232,7 +311,7 @@ public final class GameQuickSettings {
     private void finishSave() {
         saving = false;
         tabButtons.values().forEach(button -> button.setEnabled(true));
-        panel.getButton(DialogInterface.BUTTON_NEGATIVE).setEnabled(true);
+        closeButton.setEnabled(true);
         render();
     }
 
@@ -315,7 +394,7 @@ public final class GameQuickSettings {
                 note("Find captures and exports in Capture & diagnostics from the in-game menu.");
             }
         }
-        panel.getButton(DialogInterface.BUTTON_POSITIVE)
+        saveButton
                 .setEnabled(!saving && !QuickSettingValues.changes(saved, draft).isEmpty());
     }
 

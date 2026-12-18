@@ -157,7 +157,7 @@ SIDEBAR = r'''
     private void showVitaPanel() { showVitaPanel(false); }
 
     private void showVitaPanel(boolean diagnostics) {
-        if (vitaPanel || isFinishing()) return;
+        if (vitaPanel || isFinishing() || isDestroyed()) return;
         vitaPanel = true;
         android.app.Dialog panel = new android.app.Dialog(this);
         // Android dispatches onDismiss after the click. Open a sibling panel only
@@ -167,10 +167,16 @@ SIDEBAR = r'''
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = Math.round(18 * getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad, pad, pad);
-        android.graphics.drawable.GradientDrawable surface = new android.graphics.drawable.GradientDrawable();
-        surface.setColor(0xFF10254A);
-        surface.setCornerRadius(pad);
-        box.setBackground(surface);
+        box.setBackgroundColor(0xFF10254A);
+        box.setAccessibilityPaneTitle(diagnostics ? "Capture & diagnostics" : "Quick menu");
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            box.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets safe = insets.getInsets(
+                        android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.systemBars());
+                view.setPadding(pad + safe.left, pad + safe.top, pad + safe.right, pad + safe.bottom);
+                return insets;
+            });
+        }
         android.widget.TextView title = new android.widget.TextView(this);
         title.setText(diagnostics ? "Capture & diagnostics" : "Game session");
         title.setTextColor(0xFFE8F6FF);
@@ -191,6 +197,8 @@ SIDEBAR = r'''
                 "Pause game"};
         int[] actions = vitaHostedPauseEnabled() && vitaHoldBridgeAvailable && !vitaSessionHeld
                 ? new int[]{0, 5, 1, 2, 3, 4} : vitaSessionHeld ? new int[]{0, 4} : new int[]{0, 1, 2, 3, 4};
+        android.widget.LinearLayout menu = new android.widget.LinearLayout(this);
+        menu.setOrientation(android.widget.LinearLayout.VERTICAL);
         android.widget.Button resume = null;
         for (int i = 0; i < actions.length; i++) {
             final int action = actions[i];
@@ -213,7 +221,8 @@ SIDEBAR = r'''
                         : state == 1 ? new int[]{android.R.attr.state_pressed} : new int[0], shape);
             }
             button.setBackground(background);
-            box.addView(button, new android.widget.LinearLayout.LayoutParams(-1, Math.round(48 * getResources().getDisplayMetrics().density)));
+            button.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
+            menu.addView(button, new android.widget.LinearLayout.LayoutParams(-1, -2));
             android.widget.LinearLayout.LayoutParams slot = (android.widget.LinearLayout.LayoutParams) button.getLayoutParams();
             slot.topMargin = pad / 2;
             button.setLayoutParams(slot);
@@ -243,9 +252,18 @@ SIDEBAR = r'''
         }
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.addView(box);
-        panel.setContentView(scroll);
+        scroll.setClipToPadding(false);
+        scroll.addView(menu, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        box.addView(scroll, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        panel.setContentView(box);
+        panel.setCanceledOnTouchOutside(true);
+        android.view.View owner = getWindow().getDecorView();
+        android.view.Window window = panel.getWindow();
+        android.view.View.OnLayoutChangeListener resize = (view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (window != null && panel.isShowing() && r - l != oldR - oldL) vitaMenuWidth(window, r - l);
+        };
         panel.setOnDismissListener(dialog -> {
+            owner.removeOnLayoutChangeListener(resize);
             vitaPanel = false;
             if (nextPanel[0] != 0) showVitaPanel(nextPanel[0] == 11);
         });
@@ -265,16 +283,41 @@ SIDEBAR = r'''
             }
             return false;
         });
-        android.view.Window window = panel.getWindow();
         if (window != null) {
             window.setBackgroundDrawableResource(android.R.color.transparent);
-            window.setGravity(android.view.Gravity.LEFT | android.view.Gravity.CENTER_VERTICAL);
-            window.setDimAmount(0.22f);
+            window.setGravity(android.view.Gravity.LEFT | android.view.Gravity.TOP);
+            window.setDimAmount(0.30f);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                android.view.WindowManager.LayoutParams attrs = window.getAttributes();
+                attrs.layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                window.setAttributes(attrs);
+            }
         }
         panel.show();
-        if (window != null) window.setLayout(Math.min(pad * 17, getWindow().getDecorView().getWidth() - pad),
-                getWindow().getDecorView().getHeight() - pad * 2);
+        if (window != null) {
+            owner.addOnLayoutChangeListener(resize);
+            vitaMenuWidth(window, owner.getWidth());
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController bars = window.getInsetsController();
+                if (bars != null) {
+                    bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    bars.hide(android.view.WindowInsets.Type.systemBars());
+                }
+                box.requestApplyInsets();
+            }
+        }
         if (resume != null) resume.requestFocus();
+    }
+
+    private void vitaMenuWidth(android.view.Window window, int availableWidth) {
+        int width = availableWidth > 0 ? availableWidth : getResources().getDisplayMetrics().widthPixels;
+        float density = getResources().getDisplayMetrics().density;
+        int cap = Math.round(320 * density);
+        int gutter = Math.min(Math.round(24 * density), width / 8);
+        window.setLayout(Math.max(1, Math.min(cap, width - gutter)),
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT);
     }
 '''
 
