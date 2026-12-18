@@ -30,7 +30,10 @@ Vita Native is an experimental game library and on-device builder. It uses Proje
 
 ## Get started
 
-**Upgrading from v0.12.0?** [Export your saves and follow the direct upgrade guide](docs/guides/upgrade.md). You don't need to install v0.13 or v0.14 first.
+> [!NOTE]
+> **v0.12.0 is the current public APK.** Use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 setup and troubleshooting guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) for the released app. The source and screenshots below describe **v0.15.0**, which hasn't been released yet.
+
+**For the planned v0.15.0 upgrade.** [Export your saves and follow the direct upgrade guide](docs/guides/upgrade.md) once the new APK is available. You won't need to install v0.13 or v0.14 first.
 
 **[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** from the latest public release. Start with an **ARM64 device running Android 13 or later**. Android 11 and 12 are not part of verified coverage.
 

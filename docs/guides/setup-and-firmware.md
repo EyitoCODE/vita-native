@@ -2,9 +2,12 @@
 
 **Vita Native v0.15.0 · ARM64 device running Android 13 or later**
 
+> [!NOTE]
+> **v0.15.0 is not yet released.** If you are installing today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+
 ## 1. Install the signed APK
 
-Open the [official GitHub release page](https://github.com/EyitoCODE/vita-native/releases/latest). Under **Assets**, choose **vita-native-0.15.0.apk**. The source archives, checksums, and developer files are not the Android installer. You don't need to assemble an APK on a PC.
+When v0.15.0 is available, open the [official GitHub release page](https://github.com/EyitoCODE/vita-native/releases/latest). Under **Assets**, choose **vita-native-0.15.0.apk**. The source archives, checksums, and developer files are not the Android installer. You don't need to assemble an APK on a PC.
 
 Updating the official app? Install the official APK **over your existing copy**. [Back up your saves](saves-and-storage.md) before any action that might remove app data. If Android says the package is invalid, see the [installation checks](troubleshooting.md#1-android-wont-install-or-update).
 

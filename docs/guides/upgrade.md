@@ -1,6 +1,9 @@
 # Upgrade Vita Native from v0.12.0 to v0.15.0
 
-If you installed the official v0.12.0 APK, upgrade in place. You don't need a v0.13.0 or v0.14.0 APK. Don't uninstall the old app or clear its storage to make an upgrade work.
+> [!NOTE]
+> **v0.15.0 is not yet released.** If you are installing today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+
+Once the official v0.15.0 APK is available, update your official v0.12.0 installation in place. You don't need a v0.13.0 or v0.14.0 APK. Don't uninstall the old app or clear its storage to make an upgrade work.
 
 ![Four steps: save and export, install over v0.12.0, reopen the same profile, then check an existing save.](assets/upgrade-flow.svg)
 
@@ -12,7 +15,7 @@ A save ZIP doesn't contain the compiled build, game data, DLC, firmware, setting
 
 ## 2. Install over your current copy
 
-Download **vita-native-0.15.0.apk** from the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest). Check the release heading and APK filename. Don't select **Source code**, a debug APK, or a ZIP. Open the APK and accept Android's **update** prompt. Cancel if it appears to be installing a separate copy instead.
+When v0.15.0 is listed, download **vita-native-0.15.0.apk** from the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest). Check the release heading and APK filename. Don't select **Source code**, a debug APK, or a ZIP. Open the APK and accept Android's **update** prompt. Cancel if it appears to be installing a separate copy instead.
 
 ## 3. Check the same profile before changing anything
 

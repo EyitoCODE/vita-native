@@ -1,5 +1,7 @@
 # Troubleshoot Vita Native by stage
 
+These steps describe the v0.15.0 test build. For the current public APK, see the [v0.12.0 troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/troubleshooting.md).
+
 Pick the first thing that failed. A firmware error, a compiler crash, and a black screen after a successful build need different checks.
 
 | What you see | Start here |

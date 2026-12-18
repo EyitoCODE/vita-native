@@ -1,6 +1,8 @@
 # Vita Native player guides
 
-These guides cover **v0.15.0**. Check [official GitHub releases](https://github.com/EyitoCODE/vita-native/releases/latest) for the signed APK. Still on v0.12.0? Use the [archived v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+**Installing today?** [Download v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and follow the [instructions for the current public APK](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+
+The guides below describe **v0.15.0**, which is not yet released. Use them as a preview or when testing v0.15.0.
 
 ## Start here
 

@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.15.0
+## 0.15.0 (unreleased)
 
-Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. See the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest) for the signed APK and the [upgrade guide](docs/guides/upgrade.md) for a direct update.
+Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. The [v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) is still the public download. The [v0.15.0 upgrade guide](docs/guides/upgrade.md) describes what to do once the signed v0.15.0 APK is available.
 
 Highlights: a redesigned library, Build All and live queue, Quick Settings with Save, safer storage and save tools, trophies, and exact-edition patch support.
 
