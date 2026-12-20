@@ -28,6 +28,19 @@ public final class BuildTimingsTest {
         var noOp = new BuildTimings(0, 0);
         noOp.skipReady();
         if (!noOp.readyNoOp()) throw new AssertionError("Ready no-op is not a build");
+        var prepared = new BuildTimings(0, 10);
+        prepared.mark(BuildTimings.Phase.PREFLIGHT, 10);
+        prepared.mark(BuildTimings.Phase.PREPARED_INPUT, 12);
+        prepared.mark(BuildTimings.Phase.TOOLKIT, 18);
+        prepared.mark(BuildTimings.Phase.GUEST_GENERATION, 40);
+        prepared.mark(BuildTimings.Phase.PREPARED_COMPILE_LINK, 50);
+        prepared.mark(BuildTimings.Phase.PREPARED_COMPILE_LINK, 54);
+        prepared.mark(BuildTimings.Phase.VERIFY_PUBLISH, 60);
+        prepared.mark(BuildTimings.Phase.CLEANUP, 62);
+        String preparedReport = prepared.summary(64, "success");
+        for (String token : new String[]{"preflight_ms=2", "toolkit_ms=22", "prepared_input_ms=6",
+                "guest_generation_ms=10", "prepared_compile_link_ms=10", "verify_publish_ms=2",
+                "cleanup_ms=2", "other_ms=0", "last_work=verify_publish"}) expects(preparedReport, token);
         reports();
     }
 
