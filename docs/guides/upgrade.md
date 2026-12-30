@@ -1,28 +1,33 @@
-# Upgrade Vita Native from v0.12.0 to v0.15.0
+# Prepare to upgrade Vita Native from v0.12.0 to v0.15.29
 
 > [!NOTE]
-> **v0.15.0 is not yet released.** If you are installing today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+> **v0.15.29 is still in testing. There is no public APK yet.** If you are installing today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
-Once the official v0.15.0 APK is available, update your official v0.12.0 installation in place. You don't need a v0.13.0 or v0.14.0 APK. Don't uninstall the old app or clear its storage to make an upgrade work.
-
-![Four steps: save and export, install over v0.12.0, reopen the same profile, then check an existing save.](assets/upgrade-flow.svg)
+You can back up your saves now. Wait for the signed release before updating. **Do not uninstall Vita Native or clear its storage.** A [local test](../../CHANGELOG.md) went directly from v0.12.0 to build 119 without intermediate versions. The future public APK still needs its own upgrade test.
 
 ## 1. Save, exit, and export
 
 Save inside each game you want to keep, then exit to the library. Open that game's settings and go to **Saves → Back up saves → Export ZIP**. Save the ZIP outside Vita Native's private app storage, open or verify the copy, and keep the backup until you've loaded the save after upgrading.
 
-A save ZIP doesn't contain the compiled build, game data, DLC, firmware, settings, folder permissions, or trophies. Note your active profile and linked storage locations separately. If you use an SD card, keep it connected during the upgrade.
+**Keep the original game files for the same title ID, region and revision.** You may need these files to rebuild an older game. A save ZIP doesn't contain the compiled build, game data, DLC, firmware, settings, folder permissions, or trophies. Note your active profile and linked storage locations separately. If you use an SD card, keep it connected during the upgrade.
 
 ## 2. Install over your current copy
 
-When v0.15.0 is listed, download **vita-native-0.15.0.apk** from the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest). Check the release heading and APK filename. Don't select **Source code**, a debug APK, or a ZIP. Open the APK and accept Android's **update** prompt. Cancel if it appears to be installing a separate copy instead.
+Once v0.15.29 is published, check the version on the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest) and download the signed APK under **Assets**. Don't select **Source code**, a debug APK, or a ZIP. Open the APK and accept Android's **update** prompt. Cancel if it appears to be installing a separate copy instead.
 
 ## 3. Check the same profile before changing anything
 
-1. Open Vita Native and confirm the version is **0.15.0** and the active profile is the one you used before.
+1. Open Vita Native and confirm the version is **0.15.29** and the active profile is the one you used before.
 2. Check that your library and linked folders are available. Reconnect the SD card or reselect a moved folder through Android's picker if needed.
-3. Open one existing build and load its in-game save. Also check a setting you changed on the old version.
-4. Keep your export if a save is missing. Check the profile and exact game edition before trying any restore. See [save recovery](saves-and-storage.md) and [troubleshooting](troubleshooting.md#4-a-save-or-trophy-does-not-appear).
+3. Check that your saves and settings are present. Updating the app does not automatically rebuild games.
+
+## 4. Review each older build
+
+- **If you see an older-build warning**, choose **Play older build** only if offered for that exact build. You can keep playing an eligible build and choose **Update build** later.
+- **If a rebuild is required**, follow the review prompts, select the original matching game files and confirm the title ID, region and revision before queuing the build. A compiled game from v0.12.0 may need this step before it can launch.
+- **If you lack a backup or the matching source**, cancel and keep the existing files. An older compiled build may also be unavailable for export.
+
+Keep the previous build and backup until the new build launches and loads your existing save. If a save is missing, check the profile and exact game edition before trying a restore. See [save recovery](saves-and-storage.md) and [troubleshooting](troubleshooting.md#4-a-save-or-trophy-does-not-appear).
 
 ## If Android refuses the update
 

@@ -33,9 +33,11 @@ Vita Native is an experimental game library and on-device builder. It uses Proje
 ## Get started
 
 > [!NOTE]
-> **v0.12.0 is the current public APK.** Use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 setup and troubleshooting guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) for the released app. The source and screenshots below describe **v0.15.0**, which hasn't been released yet.
+> **v0.12.0 is the current public APK.** Use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 setup and troubleshooting guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) for the released app. Under **Assets**, choose **vita-native-0.12.0.apk**.
 
-**For the planned v0.15.0 upgrade.** [Export your saves and follow the direct upgrade guide](docs/guides/upgrade.md) once the new APK is available. You won't need to install v0.13 or v0.14 first.
+**Planning to upgrade?** [Back up your saves](docs/guides/upgrade.md) and keep the original files for each game. You may need to review the files and rebuild some games. Install updates over the existing app without clearing storage.
+
+**[v0.15.29 New Year Update](CHANGELOG.md) is in testing.** There is no public APK for it yet. The source and screenshots here cover the earlier v0.15.0 preview.
 
 **[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** from the latest public release. Start with an **ARM64 device running Android 13 or later**. Android 11 and 12 are not part of verified coverage.
 
@@ -102,6 +104,8 @@ Start with an ARM64 device running Android 13 or newer. Android 11/12 and broad 
 If you'd like to help fund development and device testing, you can leave an optional one-time tip. [Support Vita Native on Ko-fi](https://ko-fi.com/emmaxepie)
 
 ## Credits
+
+Thank you to [EyitoCODE](https://github.com/EyitoCODE), the [Vita Native contributors](https://github.com/EyitoCODE/vita-native/graphs/contributors) and the projects that make Vita Native possible.
 
 - [Project Nativ](https://github.com/TheLostPantheon/nativ)
 - [nativ-SP](https://github.com/Luufen/nativ-SP)

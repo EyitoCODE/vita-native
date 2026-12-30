@@ -1,8 +1,26 @@
 # Changelog
 
+## 0.15.29 — New Year Update (unreleased)
+
+[v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) remains the public download. These changes are in local test builds. The public source tree still reflects the earlier v0.15.0 preview.
+
+- Choose from six library layouts, find games with search and filters, and return to the last game from the compact Continue card.
+- Adjust per-game settings in the two-pane Quick Settings menu. Resolution labels now show the pixel dimensions, such as 1920×1088 at 2×.
+- Review game files and startup modules before building. The queue shows the game title, artwork when available and progress. Interrupted builds have recovery options.
+- Select **1–8 compiler workers**. The default is **1**. The builder can lower the count based on your CPU and available memory. More workers can increase heat and battery use, cause throttling, or make a build fail.
+- [Back up saves before upgrading](docs/guides/upgrade.md). The app update does not rebuild games automatically. Some older builds require a reviewed rebuild. Eligible builds can still launch after a warning.
+
+### What was tested on a physical device
+
+- **Local build 119** — We updated directly from v0.12.0, reviewed and rebuilt Muramasa Rebirth (PCSE00240), then loaded an existing save.
+- **Local build 120** — We installed US Gravity Rush (PCSA00011) from a compatible PKG, built the game, reached a 3D scene and exited normally.
+- **Local build 121** — After updating in place from 120, we chose **Play older build** at the warning, launched the same Gravity Rush build and exited normally.
+
+These checks cover only those steps and editions. They do not establish compatibility for the European Gravity Rush release, other games or a future public APK.
+
 ## 0.15.0 (unreleased)
 
-Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. The [v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) is still the public download. The [v0.15.0 upgrade guide](docs/guides/upgrade.md) describes what to do once the signed v0.15.0 APK is available.
+Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. The [v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) is still the public download. See the [upgrade guide](docs/guides/upgrade.md) for the planned update.
 
 Highlights: a redesigned library, Build All and live queue, Quick Settings with Save, safer storage and save tools, trophies, and exact-edition patch support.
 

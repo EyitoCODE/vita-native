@@ -14,7 +14,7 @@ Pick the first thing that failed. A firmware error, a compiler crash, and a blac
 
 ## 1. Android won't install or update
 
-Use the signed **vita-native-0.15.0.apk** from [official GitHub Releases](https://github.com/EyitoCODE/vita-native/releases/latest), not the source archive. Check ARM64, Android version and free internal space. If you downloaded an APK from elsewhere or used a dev build, a signer mismatch can block an in-place update. Don't uninstall or clear storage as a workaround. See [safe direct upgrade](upgrade.md).
+Use the signed APK listed under **Assets** for the current [official GitHub release](https://github.com/EyitoCODE/vita-native/releases/latest). Check ARM64, Android version and free internal space. If you downloaded an APK from elsewhere or used a dev build, a signer mismatch can block an in-place update. Don't uninstall or clear storage as a workaround. See [safe direct upgrade](upgrade.md).
 
 ## 2. Firmware is missing or rejected
 

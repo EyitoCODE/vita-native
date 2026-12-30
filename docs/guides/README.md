@@ -2,12 +2,12 @@
 
 **Installing today?** [Download v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and follow the [instructions for the current public APK](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
-The guides below describe **v0.15.0**, which is not yet released. Use them as a preview or when testing v0.15.0.
+The [New Year Update](../../CHANGELOG.md) (v0.15.29) is still in testing. The upgrade guide explains how to prepare. Screenshots and menu names in the other guides come from the earlier v0.15.0 preview and may differ.
 
 ## Start here
 
 - [New install: device requirements, folders, and firmware](setup-and-firmware.md)
-- [Updating from v0.12.0: back up, install over the existing app, and verify](upgrade.md)
+- [Prepare for v0.15.29, back up saves and review older builds](upgrade.md)
 - [Build and play your first game](first-build.md)
 - [Storage, SD cards, and clearing temporary files](storage.md)
 
