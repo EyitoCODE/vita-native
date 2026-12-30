@@ -1,34 +1,33 @@
 # Internal storage, SD cards, and moving game data
 
-**Vita Native v0.15.0**
+**v0.15.29 preview** · [Guides for the current v0.12.0 release](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md)
 
 ## What goes where
 
 | Location | What it holds |
 | --- | --- |
-| Linked Vita3K or manually chosen source | The original input files. Vita Native reads from this source and leaves it alone. |
-| Vita Native game-data folder | Extracted game assets and DLC. With direct playback enabled, this data can live on a compatible SD card or other supported drive. |
-| Private internal app storage | Compiled code, generated runtime images, active saves, prepared firmware, and temporary compiler files. |
-| Backup or archive folder | Copies such as exported saves and compiled-build ZIPs. Storing a ZIP on a drive isn't the same as playing from it. |
-
-![Storage map: source is read-only; game data can use enabled SD storage; builds, active saves, and compiler work remain internal.](assets/storage-map.svg)
+| Linked Vita3K, Vita3K Plus or manual source folder | Original input files. A folder link gives Vita Native read access. Keep the source for rebuilds. |
+| Vita Native game-data folder | Extracted game assets and DLC. Supported games can read these directly from a compatible SD card or drive. |
+| Private internal app storage | Compiled code, active saves, prepared firmware and compiler workspace. |
+| Backup or archive folder | Exported save ZIPs and eligible build archives. Import a build archive before playing. |
 
 ## Play from an SD card
 
 1. Open **Settings → Library → Folders → Vita Native storage**.
-2. Choose a dedicated folder on your SD card, not the Vita3K source folder.
-3. For direct playback, select **Allow access to play from this folder** and enable Android's **All files access** for Vita Native. This permission is optional if you keep playable game data internal. If the drive or provider only supports archives, playable data stays internal.
-4. For existing installs, use **Move game files and DLC here**. Keep both locations available until Vita Native verifies the copy. To switch back, reconnect the old drive first, then use **Use private internal storage**.
+2. Choose a dedicated folder on your SD card. Keep it separate from the Vita3K source folder.
+3. For direct playback, select **Allow access to play from this folder**. Android's **All files access** permission extends beyond the selected folder. If you prefer to skip that permission, use private internal storage. Some providers support archives only.
+4. For existing installs, choose **Move game files and DLC here** when offered. Leave both locations connected until the copy is verified. To switch back, reconnect the drive first, then choose **Use private internal storage**.
 
 ## If the drive goes missing
 
-Reconnect the same drive and check that Android can read it. If you moved or renamed a source folder, open Vita Native's folder settings and select its new location through Android's picker. Don't delete the old copy or rebuild just to try to fix a missing permission.
+Reconnect the same drive and confirm Android can read it. Check **Settings → Advanced → Diagnostics → Storage diagnostics** for connection and permission problems. If you moved a source folder, use **Settings → Library → Folders → Manage linked folders** to select its new location. Keep the old files while you check access.
 
 ## What can I safely free?
 
-- **Need room for a build?** Free **internal** space first. Space on an SD card doesn't count toward the compiler's internal-space requirement. The initial check isn't an estimate of the total space the build will need.
-- **Delete only disposable files?** Open **Settings → Library → Space**, or a game's **Temporary files and caches** action for just that title. Review the listed items and confirmation before removing one or all. Deleted cache entries may need to be generated again, so a later build can take longer. Normal cleanup doesn't remove your playable build, saves, backups, DLC, or prepared firmware.
-- **Need room back after a build?** **Export build ZIP** copies the compiled build without removing it. **Move build to ZIP** verifies a copy before removing the local compiled files; import the ZIP before playing again. Build ZIPs are tied to the same app installation and aren't a substitute for a save backup.
-- **Deleting a local build isn't deleting your save.** It means you'll need to rebuild or restore the compiled files. Avoid **Clear storage** or uninstalling as a cleanup shortcut. Export saves to a folder outside the app first.
+- **Before compiling**, check free internal space. Even with game data on an SD card, compilation needs room on the device. A rebuild may also need room for the previous build.
+- **To clear caches**, open **Settings → Library → Space → Review temporary files and caches**. For one title, look for **Temporary files and caches** in game settings. Review each selection. Regenerating caches can make the next build take longer.
+- **To archive an eligible build**, open **Build files**. **Export build ZIP** leaves the local build in place. Where available, **Move build to ZIP** removes local compiled files after verifying the archive. Some older builds cannot be exported. Keep the original files and any retained build until a replacement loads your save.
 
-See [compiled build management](../building.md#manage-compiled-builds), [storage details](../building.md#vita-native-storage), or [Save backups and transfers](saves-and-storage.md).
+[Export saves separately](saves-and-storage.md). A compiled-build archive is tied to the app installation. Do not uninstall Vita Native or clear app storage to free space.
+
+See [compiled build management](../building.md#manage-compiled-builds) and [storage details](../building.md#vita-native-storage).

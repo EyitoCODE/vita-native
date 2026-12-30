@@ -1,43 +1,41 @@
 # Install and set up Vita Native
 
-**Recommended device · ARM64 running Android 13 or later**
-
 > [!NOTE]
-> **v0.15.29 is still in testing.** The setup screens below are from the earlier v0.15.0 preview. If you are installing today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+> **v0.15.29 is in testing.** For an installation today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md). The steps below preview the upcoming setup.
+
+Start with an **ARM64 device running Android 13 or later**. The installation minimum is Android 11 (API 30). Compatibility on Android 11 and 12 remains unverified. Keep internal storage free for the compiler and active saves.
 
 ## 1. Install the signed APK
 
-Open the [official GitHub release page](https://github.com/EyitoCODE/vita-native/releases/latest) and check the version. For v0.12.0, choose **vita-native-0.12.0.apk** under **Assets**. Open the APK on your device and confirm the Android installer prompt. The source archives and checksums are separate downloads.
+Check the version on the [official GitHub release page](https://github.com/EyitoCODE/vita-native/releases/latest). Under **Assets**, choose the signed APK for that release. For v0.12.0, the file is **vita-native-0.12.0.apk**. Open the APK on your device and confirm the Android installer prompt.
 
-Updating the official app? Install the official APK **over your existing copy**. [Back up your saves](saves-and-storage.md) before any action that might remove app data. If Android says the package is invalid, see the [installation checks](troubleshooting.md#1-android-wont-install-or-update).
-
-If you already use Vita Native, follow the [upgrade guide](upgrade.md) instead of uninstalling the existing app.
+Already have Vita Native? [Export your saves](saves-and-storage.md) and follow the [upgrade guide](upgrade.md). Install over the existing copy without clearing storage. If Android refuses the update, see [installation checks](troubleshooting.md#1-android-wont-install-or-update).
 
 ## 2. Choose where Vita Native should find your games
 
-- **I use Vita3K / I use Vita3K Plus:** Pick the storage root the emulator actually uses. If the picker shows only the **ux0** folder, you can select it for game discovery, but firmware import may need the parent root. Vita Native reads the linked folder without writing changes to it.
-- **Set up folders manually:** Use this if you don't have Vita3K. Choose a folder with your own game files, or select the exact game folder or ZIP later on the build screen.
-- **Set up later:** To return, open **Settings → App → Startup → Edit setup**.
+- **Quick Setup** goes straight to storage. Use this route if you want to add a single game later.
+- **Advanced Setup** lets you choose folders, review optional imports and set up a profile. Choose **Set up folders manually** or link **Vita3K** or **Vita3K Plus**. When linking, select the storage root the emulator uses. Review the source user, titles and data categories before importing.
 
-![Callout 1 marks the Vita3K and Vita3K Plus choices; callout 2 marks manual folders.](assets/setup-choose-source.svg)
+Vita Native reads linked emulator folders without changing them. A title can appear in the library even when its files are unsuitable for a build. You can revisit these choices under **Settings → App → Startup → Edit setup**.
 
 ## 3. Pick Vita Native storage
 
-Private internal storage is the simplest starting point. Choose a separate Vita Native folder on your SD card if you want the app to read extracted game data and DLC there. The Vita3K source and Vita Native destination are different locations. See [what goes where](storage.md#what-goes-where).
+Start with **private internal storage** to avoid extra storage permissions. For supported game data and DLC on an SD card, choose a dedicated Vita Native folder separate from the source. See [what goes where](storage.md#what-goes-where).
 
 ## 4. Prepare firmware once on the Android device
 
-1. Open **Firmware setup** from the build screen.
-2. Choose **Download official firmware**. This fetches Sony's PS Vita **3.74** update and prepares it on the device.
-3. If the download doesn't work, select an official PUP you already have, or a **prepared** compatible firmware ZIP. A linked emulator root can also supply the supported firmware files when they're present and readable.
-4. Wait until firmware is ready. Vita Native reuses the prepared firmware for later builds.
+1. Open **Firmware setup** when the build asks for firmware.
+2. Choose **Download official firmware** for Sony's PS Vita **3.74** update. If you already have an official PUP, use the file picker. You can also review a compatible prepared firmware ZIP.
+3. Wait for verification and preparation to finish. If verification fails, check the selected input against the [official PlayStation firmware](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) and see [firmware troubleshooting](troubleshooting.md#2-firmware-is-missing-or-rejected).
 
-If an older build asks only for a prepared ZIP, check the installed version before looking for a PC workaround. You can complete firmware setup on the device. Use [official PlayStation firmware](https://www.playstation.com/en-ca/support/hardware/psvita/system-software/) rather than an unknown repackaged bundle.
+![Advanced Setup with private internal storage and PS Vita 3.74 marked Verified](assets/preview-0.15.29/setup-120.png)
+
+*Galaxy Tab S9, local build 120. Firmware has already passed verification here.*
 
 ## 5. Build one game first
 
-Open a supported title and follow [First Build](first-build.md). Seeing a game in the library doesn't mean its native build will work. If setup stops, look up the exact message in [Troubleshooting](troubleshooting.md).
+Tap **Add game (+)** and follow [Build and play your first game](first-build.md). Keep the original game files for future rebuilds.
 
 ### Android won't let me pick that folder
 
-Choose a specific subfolder that Android's picker allows, not the top of a drive or an app-private directory it blocks. A source folder is for reading your game files; **Vita Native storage** is where Vita Native keeps its own game data. If you chose the wrong folder, use the app's folder settings to replace or remove the link without deleting the underlying files.
+Choose a specific subfolder the Android picker allows. If you linked the wrong folder, replace the link in folder settings. Leave the original files in place.

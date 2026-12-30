@@ -11,7 +11,10 @@ the observed stage. A QA APK is not production release evidence.
 | Game | Title ID / revision | App / environment | Stage | Evidence | Observation |
 | --- | --- | --- | --- | --- | --- |
 | Downwell | PCSE00873 / US 1.00 | v0.15 QA APK / Retroid Pocket 6; Android 13 | Gameplay smoke test | [device-tested](../reviews/2026-12-17-downwell-rp6-layout-pacing.md) | First-level movement and jump worked; measured guest pacing near 60 FPS. No full playthrough, production APK, or other region tested. |
+| Gravity Rush | PCSA00011 / US 1.00 | Local build 120 / Galaxy Tab S9 | Base PKG to 3D startup | [device-tested](../../CHANGELOG.md) | Installed a matching local PKG, compiled with one worker, reached a 3D scene and exited normally. No European edition or full playthrough tested. |
+| Gravity Rush | PCSA00011 / US 1.00 | Local build 121 / Galaxy Tab S9 | Previous game build | [device-tested](../../CHANGELOG.md) | After an in-place update from 120, Play older build launched the same eligible game after the warning. Normal exit. No build 122 device test. |
 | Killzone: Mercenary | PCSA00107 / US 1.00 | Not reported / Retroid Pocket 6; Android 13 (reported) | Final link | [submitted](https://github.com/EyitoCODE/vita-native/issues/10) | A user reported a final-link crash. Not reproduced or verified fixed. |
+| Muramasa Rebirth | PCSE00240 / US 1.00 | Local build 119 / Galaxy Tab S9 | Upgrade and save load | [device-tested](../../CHANGELOG.md) | Updated in place from v0.12.0, reviewed and rebuilt the game and loaded an existing save. No build 122 upgrade test. |
 | WipEout 2048 | PCSA00015 / US; version not reported | Not reported / Retroid Pocket 6; Android 13 (reported) | Launch | [submitted](https://github.com/EyitoCODE/vita-native/issues/11) | A user reported a crash after a completed build. Not reproduced or verified fixed. |
 
 See [player guidance](../guides/known-limitations.md) or [submit an evidence record](../contributing/compatibility.md).

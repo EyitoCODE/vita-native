@@ -1,8 +1,10 @@
 # Release dependency sources
 
+> **Version scope** — This index describes the v0.15.0 public source preview. The [v0.15.29 candidate](guides/README.md) uses [FFmpeg 7.1.1](https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz). Its firmware and compatible PKG tools require separate source and notice checks. The candidate remains unpublished.
+
 Vita Native's source code is [GPL-2.0-or-later](../LICENSE). Dependencies retain their original licenses. The builder APK carries third-party license texts in `assets/licenses` and additional component notices in `assets/builder.zip`.
 
-| Component | Source used for the Android release |
+| Component | Source referenced by the v0.15.0 preview |
 | --- | --- |
 | Optional ZeroFG interpolation | [ZeroFG at 2d15f6e9](https://github.com/hy300leosquizz-ctrl/ZeroFG/tree/2d15f6e935aae056fabb57a8fde196475fb92a77), Apache-2.0 OR GPL-2.0-or-later. The integration uses the core library and its prebuilt shaders. |
 | Project Nativ runtime and Vita analysis tools | [nativ-SP at `93bf3631`](https://github.com/Luufen/nativ-SP/tree/93bf3631a779ec239e2b83d6b92bc3b54a9053b6), with the Android integration and split-runtime changes described in the [build guide](building.md). |
@@ -14,6 +16,6 @@ Vita Native's source code is [GPL-2.0-or-later](../LICENSE). Dependencies retain
 | Optional Android frame interpolation | [LSFG-Android](https://github.com/FrankBarretta/LSFG-Android/tree/da867e918d65289ceb38f75e354b197dc08ffd29), including the GPLv3 Android renderer, lsfg-vk-android, DXBC, volk and pe-parse. The [build guide](building.md#optional-built-in-frame-generation) lists the pinned sources. Include corresponding source and integration scripts with distributions. Users supply their own Lossless Scaling DLL. |
 | Android compiler kit | [Zig 0.15.2](https://github.com/ziglang/zig/tree/0.15.2) and open-source compiler headers, builtins, and sysroot components from [Android NDK r30](https://developer.android.com/ndk/downloads) |
 
-The source index above is a starting point, not an inventory of the signed v0.15.0 APK. Before publication, reconcile it against the APK and nested toolkit: include only components actually shipped in the release asset list, attach their corresponding source and notices, and record the exact runtime and toolkit provenance. Optional frame-generation components do not imply availability in the distributed APK. The [v0.15.0 production profile](releasing.md#0150-production-distribution-profile) describes the intended firmware-only scope.
+For each candidate, inventory the exact APK and nested tools. Match the shipped components to their corresponding source, build recipes, required relink materials, terms and notices. Record the runtime and toolkit provenance. Optional frame-generation components do not imply availability in the distributed APK. The [v0.15.0 production profile](releasing.md#0150-production-distribution-profile) describes the intended firmware-only scope.
 
-The runtime source archive includes the patched runtime and its native build scripts, plus the corresponding SDL, FFmpeg, zlib, and GPU-helper source archives. The repository contains the Android launcher, the toolkit packaging script, the Android integration patches, and the embedded Python launcher source.
+The historical runtime source archive includes the patched runtime and its native build scripts, plus the corresponding SDL, FFmpeg, zlib, and GPU-helper source archives. The repository contains the Android launcher, the toolkit packaging script, the Android integration patches, and the embedded Python launcher source.

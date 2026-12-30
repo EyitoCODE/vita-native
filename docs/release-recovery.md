@@ -1,6 +1,8 @@
 # Release handoff and recovery
 
-This is a maintainer runbook, not authorization to sign, tag, upload, publish, remove a release, or install anything. The production update path is the signed public v0.12.0 APK directly to v0.15.0; the live updater and the signed in-place test are separate checks. See [Releasing Vita Native](releasing.md) for packaging and [TESTING.md](../TESTING.md) for the candidate test plan.
+Use this runbook only for separately authorized work. The [public v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) (code 19) is the upgrade baseline. The v0.15.29 candidate (code 122) remains unpublished. Its device and in-place upgrade paths are untested. Keep live updater evidence separate from installation checks.
+
+See the [player upgrade guide](guides/upgrade.md) for backup and rebuild decisions and [TESTING.md](../TESTING.md) for the scope of the checks. The packaging instructions in [Releasing Vita Native](releasing.md) describe the earlier v0.15.0 public source preview.
 
 ## Freeze one candidate
 

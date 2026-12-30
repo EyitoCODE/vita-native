@@ -1,6 +1,6 @@
 # Vita Native v0.15.0 illustrated walkthroughs
 
-These guides show the **v0.15 test build**, captured on a Retroid Pocket 6. If your version looks different, start with the [player guide index](../README.md). The annotated screenshots are not production-device test evidence. Vita Native runs supported games natively on Android; it is not a general-purpose Vita emulator.
+**Archived preview.** These annotated screens show the earlier v0.15.0 test build on a Retroid Pocket 6. See the [v0.15.29 preview guides](../README.md) for the newer interface, or the [public v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) for today's download.
 
 1. [Build and launch your first game](first-build.md): add your files, check firmware and storage, and start a build.
 2. [Build All and Build Queue](build-queue.md): review a batch, follow progress, and manage waiting builds.

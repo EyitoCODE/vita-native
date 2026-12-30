@@ -23,38 +23,32 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Vita Native is an experimental game library and on-device builder. It uses Project Nativ to recompile compatible games from your own decrypted files, and it can launch compatible standalone native ports.
+Vita Native uses [Project Nativ](https://github.com/TheLostPantheon/nativ) to recompile supported PS Vita games on your Android device. Add your own compatible files, build once and launch from the library. The app can also open compatible standalone native ports.
 
 > [!NOTE]
-> Vita Native is not a general-purpose Vita emulator. The app does not bundle games or firmware.
+> Compatibility depends on the game, edition and device. Bring your own legally obtained games, firmware and any required licenses.
 
 **[Play](docs/guides/README.md)** · **[Contribute](docs/contributing/README.md)** · **[Release](docs/releasing.md)** · **[Compatibility evidence](docs/compatibility/README.md)**
 
 ## Get started
 
-> [!NOTE]
-> **v0.12.0 is the current public APK.** Use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 setup and troubleshooting guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) for the released app. Under **Assets**, choose **vita-native-0.12.0.apk**.
+**[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** · [v0.12.0 release notes](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) · [v0.12.0 player guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md)
 
-**Planning to upgrade?** [Back up your saves](docs/guides/upgrade.md) and keep the original files for each game. You may need to review the files and rebuild some games. Install updates over the existing app without clearing storage.
+**v0.12.0 is the current public release.** Start with an ARM64 Android device running Android 13 or later.
 
-**[v0.15.29 New Year Update](CHANGELOG.md) is in testing.** There is no public APK for it yet. The source and screenshots here cover the earlier v0.15.0 preview.
+1. Under **Assets**, choose **vita-native-0.12.0.apk**. Open it on Android and confirm installation.
+2. Choose private storage or link a supported game folder. Open **Firmware setup** to prepare the official PS Vita 3.74 update if the game needs it.
+3. Select a supported extracted game or ZIP, review the title and build it on your device. Keep the original files.
 
-**[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** from the latest public release. Start with an **ARM64 device running Android 13 or later**. Android 11 and 12 are not part of verified coverage.
+> [!IMPORTANT]
+> **Updating an existing installation?** Export each game's saves to a ZIP outside the app before updating. Install over your existing copy. Uninstalling or clearing storage can erase private data. [Prepare for the next update](docs/guides/upgrade.md).
 
-1. **Link your folders.** On first launch, choose **Vita3K**, **Vita3K Plus**, or **Set up folders manually**. Vita Native reads the linked emulator folder and can copy saves into its own storage. Your emulator files stay untouched.
-2. **Choose Vita Native storage.** Use private internal storage or select your own folder. With Android's optional **All files access**, the app can read extracted game files and DLC directly from an SD card. Compiled code and active saves stay private. See [Vita Native storage](docs/building.md#vita-native-storage).
-3. **Prepare firmware once.** In Vita Native, open **Firmware setup** to download and prepare the official PS Vita 3.74 update, import the official PUP, or select a prepared firmware ZIP. A compatible linked folder can also supply the required modules. See [firmware setup](docs/building.md#prepare-firmware-for-the-public-apk).
-4. **Choose a game.** Tap **+**, select the matching game folder or supported ZIP, and review **Build on this device**. A yellow check opens the build checklist. A green check means you can tap the cover to play.
-5. **Manage settings and saves.** Long-press a cover for game settings and saves. On compatible hosted builds, swipe in from the right for **Quick Settings**. Tap **Save** to keep pending changes.
+### Preview the New Year Update
 
-Vita Native follows Android's language settings by default. Setup, the library, and the build screen have English and German text, with English fallback where a translation is unavailable. Game language and in-game menu language have separate overrides.
-
-Open **Settings → About → Updates** to check GitHub Releases and read the notes for a newer version. Automatic checks are off by default. When enabled, Vita Native checks at most once a day when the library comes to the foreground. Downloading requires a separate choice, and Android asks for approval before installing. Install updates over your existing copy to keep its data. To keep a copy outside the app, use **Game settings → Saves → Back up saves → Export ZIP**.
-
-To change your folders later, use **Settings → App → Startup → Edit setup**. **Restart setup guide** returns to the initial choices.
+**v0.15.29 is unreleased.** The [player guides](docs/guides/README.md) preview the candidate. The public source checkout still reflects the earlier v0.15.0 development version. The release notes and [changelog](CHANGELOG.md) distinguish what was checked on each build.
 
 <details>
-<summary>Build Vita Native from source</summary>
+<summary>Build the public development version from source</summary>
 
 - **Android Studio** — Open the repository, use JDK 17 and Android SDK Platform 35, then run the `app` configuration on your device.
 - **Command line** — With JDK 17, Android SDK Platform 35, and Android build-tools installed, replace the example paths and run the commands below. Enable USB debugging on the connected device for the install. [Android Debug Bridge](https://developer.android.com/tools/adb#move)
@@ -70,24 +64,37 @@ That build includes the library, setup, and support for compatible standalone po
 
 ## What you can do
 
-- **Library:** Navigate the library by touch or controller. L1 and R1 switch library filters by default.
-- **Build queue:** Track the current build stage, elapsed time, and compiler progress. Queue builds and optionally wait for charging or an overnight window.
-- **Graphics and controls:** Use profile defaults or per-game overrides for graphics and controls. Compatible builds support GPU driver selection and in-game Quick Settings.
-- **Saves and DLC:** Back up, export, and restore hosted saves. Import compatible title-matched ZIPs and install matching decrypted DLC where supported.
-- **Build storage:** In builder-enabled APKs, [export, move, import, or delete a compiled build](docs/building.md#manage-compiled-builds) from **Game settings**. In the pictured test layout, those actions are grouped under **Build files**.
-- **Compatibility reports:** Use **Report compatibility** from the game settings or build screen. Include the title ID, game version, device, Android version, and the stage or scene where the issue appeared.
+The v0.15.29 preview includes these changes.
+
+- **Find and resume a game.** Search by name or title ID, filter by region, switch between six layouts or pick up the last ready game with **Continue**.
+- **[Build on Android](docs/guides/first-build.md).** Review a supported folder, ZIP, VPK or compatible local PKG and its matching inputs. Follow the title, artwork and progress in **Build Queue**. Start with one compiler worker. Higher counts can use more memory, increase heat and cause failed builds.
+- **[Adjust a game](docs/guides/playing-and-settings.md).** Open the Quick menu for controls, per-game settings and the performance overlay. Resolution labels show dimensions, such as 1920×1088 at 2×.
+- **[Protect your saves](docs/guides/saves-and-storage.md).** Review imports and back up each profile. If an older game needs a rebuild, use the same title ID, region and revision. The app offers **Play older build** only for eligible builds after a warning.
 
 ## Screenshots
 
-![Vita Native library showing Add, Filter, Search, and other toolbar actions](docs/guides/preview-v0.15/assets/originals/guide-preview-library.png)
+These are cropped Galaxy Tab S9 screenshots from the **v0.15.29 preview**. Build 121 shows the library toolbar and **Continue**. Build 120 shows how to choose a source and open the in-game menu.
 
-![Vita Native Quick Settings Game tab with a Save action visible](docs/guides/preview-v0.15/assets/originals/quick-save-footer-dirty.png)
+![Build 121 library toolbar with Add game, search, layout controls and Continue](docs/guides/assets/preview-0.15.29/library-121.png)
 
-The screens above are from the v0.15 RP6 test build. See the [illustrated player guides](docs/guides/preview-v0.15/README.md) for steps and callouts.
+| [Add a game · build 120](docs/guides/first-build.md) | [Quick menu · build 120](docs/guides/playing-and-settings.md) |
+| --- | --- |
+| ![Choose a local package, archive, extracted folder or other source](docs/guides/assets/preview-0.15.29/add-game-120.png) | ![Resume, adjust settings, view performance, restart or exit](docs/guides/assets/preview-0.15.29/quick-menu-120.png) |
+
+See [firmware setup](docs/guides/setup-and-firmware.md), the [PKG review](docs/guides/first-build.md) and the [older-build warning](docs/guides/upgrade.md) for more screens.
 
 ## Compatibility
 
-Start with an ARM64 device running Android 13 or newer. Android 11/12 and broad Mali coverage aren't verified. A title being listed or completing a build does not guarantee it will play on a specific device. See [known limitations](docs/guides/known-limitations.md) and the [regional patch support table](patches/SUPPORT.md).
+**Android 13+ on ARM64 is recommended.** The candidate's installation minimum is Android 11 (API 30). Android 11/12 and broad Mali GPU support remain unverified.
+
+| Device check | What worked |
+| --- | --- |
+| Muramasa Rebirth (PCSE00240) | An in-place update from public v0.12.0 to local build 119, a reviewed rebuild and loading an existing save. |
+| Gravity Rush (US, PCSA00011) | Local build 120 installed a matching PKG, compiled the game, reached a 3D scene and exited normally. Build 121 launched the same eligible build after the older-build warning. |
+
+The European Gravity Rush edition, other games and full playthroughs need separate evidence. Signed candidate **build 122** passed static package and compiler checks. No device upgrade or gameplay test was run on 122.
+
+[Compatibility evidence](docs/compatibility/README.md) · [Known limitations](docs/guides/known-limitations.md) · [Regional patch support](patches/SUPPORT.md) · [Troubleshooting](docs/guides/troubleshooting.md) · [FAQ](docs/guides/faq.md)
 
 ## Development reviews
 

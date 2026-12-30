@@ -1,5 +1,7 @@
 # Library and controller setup
 
+> These development notes describe an earlier interface. For the v0.15.29 preview, see the [controller and Quick menu guide](guides/playing-and-settings.md).
+
 ## External launchers
 
 Open an installed game's settings and select **ES-DE · Daijishō · Beacon**. Copy the component from the installed build so development and release packages stay distinct. The preview shows the title ID and explains that hosted games use whichever Vita Native profile is active when opened. The launcher files contain a title ID or link only. Keep the game installed in Vita Native. If library scanning fails, refresh the library and open the shortcut again.

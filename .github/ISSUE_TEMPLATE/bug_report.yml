@@ -15,7 +15,9 @@ body:
         - APK install or update
         - Setup or firmware
         - Library, folder access, or storage
+        - Game source, PKG review, update, or DLC
         - Build queue, preparation, compile, or final link
+        - Older-build warning or rebuild after an upgrade
         - Launch or gameplay
         - Controls, graphics, or performance
         - Saves, profiles, or trophies
@@ -26,7 +28,7 @@ body:
     id: app_version
     attributes:
       label: Vita Native version and APK source
-      description: Copy the version shown in the app and say whether the APK was from Releases or a test build.
+      description: Include the version, build number if shown and APK source. For an upgrade, include the previous version too.
     validations:
       required: true
   - type: input
@@ -40,7 +42,7 @@ body:
     id: game
     attributes:
       label: Game edition and version, if relevant
-      description: Include the exact title ID or region if known. Do not attach your game.
+      description: Include the exact title ID, region and game revision if known. Omit filenames, licenses and private paths.
   - type: textarea
     id: steps
     attributes:
@@ -62,7 +64,7 @@ body:
     id: context
     attributes:
       label: Extra context, if relevant
-      description: Stock or patched, system or custom driver, internal or SD storage, fresh install or upgrade, and a short redacted excerpt if needed.
+      description: For builds, include the source type, internal or SD storage and compiler worker count. For upgrades, mention whether you played the older build or rebuilt. For graphics, include the driver and any patches.
   - type: checkboxes
     id: public_report
     attributes:

@@ -2,7 +2,9 @@
 
 **Installing today?** [Download v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and follow the [instructions for the current public APK](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
-The [New Year Update](../../CHANGELOG.md) (v0.15.29) is still in testing. The upgrade guide explains how to prepare. Screenshots and menu names in the other guides come from the earlier v0.15.0 preview and may differ.
+The guides below preview the **unreleased [v0.15.29 New Year Update](../../CHANGELOG.md)**. The screenshots show actual local builds 120 and 121 on a Galaxy Tab S9. Build 122 has no on-device test results.
+
+![Build 121 library showing the toolbar and Continue card](assets/preview-0.15.29/library-121.png)
 
 ## Start here
 
@@ -13,7 +15,7 @@ The [New Year Update](../../CHANGELOG.md) (v0.15.29) is still in testing. The up
 
 ## While you play
 
-- [Library, queue, and Quick Settings: illustrated walkthroughs](preview-v0.15/README.md)
+- [Follow the build queue and choose a compiler worker count](first-build.md#review-and-queue-the-build)
 - [Save backups, profiles, Vita3K imports, and trophies](saves-and-storage.md)
 - [Playing, controllers, drivers, and performance](playing-and-settings.md)
 - [FAQ: game files, controls, graphics, patches, and updates](faq.md)
@@ -24,4 +26,4 @@ The [New Year Update](../../CHANGELOG.md) (v0.15.29) is still in testing. The up
 - [Known limitations: device, runtime, and input coverage](known-limitations.md)
 - [Report a problem safely](report-a-problem.md)
 
-Vita Native builds and runs supported PS Vita games on Android. It isn't a general-purpose Vita emulator and does not include games or firmware.
+Vita Native recompiles supported games on Android. Supply your own legally obtained games, firmware and any required licenses.

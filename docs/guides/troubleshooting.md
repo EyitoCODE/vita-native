@@ -1,8 +1,8 @@
 # Troubleshoot Vita Native by stage
 
-These steps describe the v0.15.0 test build. For the current public APK, see the [v0.12.0 troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/troubleshooting.md).
+For the current public APK, use the [v0.12.0 troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/troubleshooting.md). The steps below cover the **unreleased v0.15.29 candidate**. Some options vary by version.
 
-Pick the first thing that failed. A firmware error, a compiler crash, and a black screen after a successful build need different checks.
+Start with the first step that failed.
 
 | What you see | Start here |
 | --- | --- |
@@ -10,31 +10,36 @@ Pick the first thing that failed. A firmware error, a compiler crash, and a blac
 | Firmware is missing or rejected | [Firmware](#2-firmware-is-missing-or-rejected) |
 | A title is missing, input is rejected, or the compiler fails | [Library and build](#3-a-game-is-missing-or-wont-build) |
 | A save or trophy seems missing | [Saves and trophies](#4-a-save-or-trophy-does-not-appear) |
-| A built title crashes, has a black screen, or feels slow | [Play and performance](#5-a-built-game-wont-play-or-runs-poorly) |
+| An older-build warning appears, a title crashes or play feels slow | [Play and performance](#5-a-built-game-wont-play-or-runs-poorly) |
 
 ## 1. Android won't install or update
 
-Use the signed APK listed under **Assets** for the current [official GitHub release](https://github.com/EyitoCODE/vita-native/releases/latest). Check ARM64, Android version and free internal space. If you downloaded an APK from elsewhere or used a dev build, a signer mismatch can block an in-place update. Don't uninstall or clear storage as a workaround. See [safe direct upgrade](upgrade.md).
+Check the version and select the signed APK under **Assets** in the [official GitHub release](https://github.com/EyitoCODE/vita-native/releases/latest). Check ARM64 support, Android version and free internal space. A different signer can block an in-place update. Keep your current installation and data intact. Don't uninstall or clear storage. See the [upgrade guide](upgrade.md).
 
 ## 2. Firmware is missing or rejected
 
-In **Firmware setup**, try the official downloader on a working connection where available. If it fails, use a [supported firmware input](setup-and-firmware.md#4-prepare-firmware-once-on-the-android-device). Renaming an official PUP to ZIP doesn't turn it into a prepared firmware archive. If using a linked emulator root for firmware, make sure you're not choosing only its game-data directory. Check the visible firmware error before changing game files.
+In **Firmware setup**, try the official download on a working connection. If it fails, select a [supported firmware input](setup-and-firmware.md#4-prepare-firmware-once-on-the-android-device) and check the verification result. Renaming a PUP to ZIP won't create a prepared archive. If using a linked emulator folder, check that it includes the firmware files. Record the error before changing any game files.
 
 ## 3. A game is missing or won't build
 
-- **Missing game or folder access:** check filters and reconnect the same drive. If the folder moved, reselect it via Android's picker. Don't delete the old copy or rebuild to fix a missing permission.
-- **Wrong title, missing metadata, or missing executable:** pick the exact base-game edition, not its parent directory, DLC, or update. In an extracted folder, check that the executable and **sce_sys/param.sfo** are at the expected levels.
-- **SELF / ARM ELF error:** the app found a Vita executable container the selected builder cannot use as supplied. Use compatible files for your own exact game edition and the format named in the checklist. Renaming the file or adding a standalone license folder does not convert the executable.
-- **Waiting or paused:** open Navigation → **Build Queue**. Check whether the job is paused, waiting for charger power, outside the start window, or queued behind another title.
-- **Out of space or stuck at the same percentage:** check internal storage, even with an SD card. A stage can stay at one percentage while active. Check the current stage and recent progress before restarting. An interrupted build is not proof Android ran out of memory.
-- **Compile or final-link error:** record the failed stage, exact message and last progress. **Copy error summary**, where offered, is a good first report. A final-link **SIGSEGV** is a build failure, not a startup crash. Don't keep changing unrelated settings or rebuilding indefinitely.
+- **Missing game or folder access** — Clear filters and reconnect the same drive. If a folder moved, reselect it through Android's picker. Keep the original copy.
+- **Wrong title or missing files** — Select the base game for the exact title ID, region and revision. Check that you didn't select DLC or an update. For an extracted folder, check the executable and **sce_sys/param.sfo**. For a compatible local PKG, review the matching inputs before confirming.
+- **SELF or ARM ELF error** — The builder couldn't use the supplied executable. Check the format in the [input checklist](first-build.md). Renaming the file or adding a license folder won't convert it.
+- **Waiting or paused** — Open **Build Queue**. Check for another active job, a pause, charging requirements or a scheduled start.
+- **Out of space or little progress** — Check internal storage even if the game is on SD. A stage may stay at one percentage while work continues. Check recent progress and any recovery options before restarting.
+- **Heat or repeated interruptions** — Let the device cool. If you selected several compiler workers, try **1** on the next build. An interruption alone doesn't establish that memory ran out.
+- **Compile or final-link error** — Record the stage, message and last progress. Use **Copy error summary** where available. Report a final-link **SIGSEGV** under the link stage. Avoid repeated retries without a change.
 
 ## 4. A save or trophy does not appear
 
-Check the active profile, exact edition, and whether you launched stock or a separate patched build. For Vita3K imports, confirm the source user and matching trophy set. An emulator save state isn't an in-game save. Back up any surviving data and review the restore preview before replacing anything. [Saves and trophies](saves-and-storage.md).
+Check the active profile, exact edition and whether you launched stock or patched play. For Vita3K imports, confirm the source user and matching trophy set. Use an in-game save. Back up surviving data and review the restore preview before replacing anything. See [saves and trophies](saves-and-storage.md).
 
 ## 5. A built game won't play or runs poorly
 
-First distinguish an install/build failure from a crash **after** a successful build. For a black screen or missing graphics, try once with the system driver, default or native render scale, and optional patches and frame generation off. Note whether the game can reach its title screen and whether sound or input is still working. For slow motion, uneven frames, or crackling audio, note what changed, how long it took, and whether the overlay shows a frame-rate drop. A larger FPS number doesn't prove the game runs at the right speed.
+**Older-build warning after an update** — Choose **Play older build** only when offered for that exact build. You can choose **Update build** later. If a rebuild is required, review the matching game files first. Cancel if you lack a backup or matching source. [Keep the previous build](upgrade.md) until you can load your save.
+
+**Black screen or crash after a successful build** — Try the system driver, native render scale and default settings where available. Disable optional patches and frame generation if enabled. Note whether the title screen appears and whether sound or input works.
+
+**Slow motion, uneven frames or crackling audio** — Record what changed, how long it took and whether the overlay showed a frame-rate drop. Compiler worker settings affect building only.
 
 If the issue persists, [report it with the exact stage and steps](report-a-problem.md). Keep your saves and original game data.

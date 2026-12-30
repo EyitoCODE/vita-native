@@ -3,7 +3,7 @@
 > [!NOTE]
 > **v0.15.29 is still in testing. There is no public APK yet.** If you are installing today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
-You can back up your saves now. Wait for the signed release before updating. **Do not uninstall Vita Native or clear its storage.** A [local test](../../CHANGELOG.md) went directly from v0.12.0 to build 119 without intermediate versions. The future public APK still needs its own upgrade test.
+You can back up your saves now. Wait for the signed release before updating. **Do not uninstall Vita Native or clear its storage.** A [local test](../../CHANGELOG.md) went directly from v0.12.0 to build 119 without intermediate versions. The signed build 122 candidate has no on-device upgrade test result.
 
 ## 1. Save, exit, and export
 
@@ -23,7 +23,12 @@ Once v0.15.29 is published, check the version on the [official release page](htt
 
 ## 4. Review each older build
 
-- **If you see an older-build warning**, choose **Play older build** only if offered for that exact build. You can keep playing an eligible build and choose **Update build** later.
+![Build 121 warning with Update build, Cancel and Play older build](assets/preview-0.15.29/older-build-121.png)
+
+*Local build 121 on a Galaxy Tab S9, reviewing a game built on 120.* The warning applies to that specific compiled game. Eligibility depends on the exact build and runtime, even when two games have the same title and version.
+
+- **Play older build** is optional when offered. An eligible build can still have graphics, audio, stability or save problems. Back up first.
+- **Update build** opens the original-file review. Nothing starts until you confirm. You can also return to this option later.
 - **If a rebuild is required**, follow the review prompts, select the original matching game files and confirm the title ID, region and revision before queuing the build. A compiled game from v0.12.0 may need this step before it can launch.
 - **If you lack a backup or the matching source**, cancel and keep the existing files. An older compiled build may also be unavailable for export.
 

@@ -33,6 +33,39 @@
       "level": "submitted",
       "observation": "A user reported a crash after a completed build. Not reproduced or verified fixed.",
       "source": "https://github.com/EyitoCODE/vita-native/issues/11"
+    },
+    {
+      "game": "Muramasa Rebirth",
+      "title_id": "PCSE00240",
+      "revision": "US 1.00",
+      "app": "Local build 119",
+      "environment": "Galaxy Tab S9",
+      "stage": "Upgrade and save load",
+      "level": "device-tested",
+      "observation": "Updated in place from v0.12.0, reviewed and rebuilt the game and loaded an existing save. No build 122 upgrade test.",
+      "source": "../../CHANGELOG.md"
+    },
+    {
+      "game": "Gravity Rush",
+      "title_id": "PCSA00011",
+      "revision": "US 1.00",
+      "app": "Local build 120",
+      "environment": "Galaxy Tab S9",
+      "stage": "Base PKG to 3D startup",
+      "level": "device-tested",
+      "observation": "Installed a matching local PKG, compiled with one worker, reached a 3D scene and exited normally. No European edition or full playthrough tested.",
+      "source": "../../CHANGELOG.md"
+    },
+    {
+      "game": "Gravity Rush",
+      "title_id": "PCSA00011",
+      "revision": "US 1.00",
+      "app": "Local build 121",
+      "environment": "Galaxy Tab S9",
+      "stage": "Previous game build",
+      "level": "device-tested",
+      "observation": "After an in-place update from 120, Play older build launched the same eligible game after the warning. Normal exit. No build 122 device test.",
+      "source": "../../CHANGELOG.md"
     }
   ]
 }

@@ -1,12 +1,20 @@
 # v0.15 library presentation
 
-The library home now has a Vita Native logo, installed version, Add / Build, Search, Filter and View. Filter retains catalog scope, regions, build status and sorting. The view and sort are saved for the active Vita Native profile; switching layouts does not reset search or filters.
+The [v0.15.29 preview](guides/README.md) puts **Add game**, search, filters, layouts, the queue and settings in the library toolbar. Depending on the screen width, **Add game** may appear as a plus sign. Search by name or title ID and check the region when two editions share a title. Switch between six layouts without losing your filter.
 
-**Continue** opens the most recently played title that's still ready, through the same launch path as Play. It does not restore an in-game save or reopen a missing build. Ready and build-needed tiles use green and yellow checks with spoken labels; game identities and regional filters are unchanged. Title IDs can still be entered into Search and viewed in game details.
+![Library toolbar and Continue card on local build 121](guides/assets/preview-0.15.29/library-121.png)
+
+**Continue** opens the last ready game through the usual launch checks. Load your progress inside the game. If the game is missing, reconnect its storage and check the profile and filters. An [older-build warning](guides/upgrade.md#4-review-each-older-build) can appear before launch.
+
+## Earlier v0.15.0 source notes
+
+The following behavior and development checklist refer to the public v0.15.0 source tree.
 
 **Recently added** uses the first observation of real local game data, source, build or install, not entry into the public catalog. Pre-existing sources discovered together may tie on upgrade. **Playtime** uses measured hosted playtime tracked in this version, with a single-profile upgrade able to seed up to seven days of prior hosted history. The single-profile view also includes recent measured standalone play when optional Android Usage Access is already enabled. No new permission is requested.
 
 ## Device checks before release
+
+These are proposed checks for the earlier interface.
 
 - In portrait and landscape/short handheld orientation, open the home screen and confirm title, installed version, top-right actions, and a usable “Add / Build” entry point even in an empty library.
 - Search by a game name and exact title ID, combine Full Catalog / My Games with region and built filters, then switch all six layouts. Check TalkBack labels, same-name regional editions, partial grid rows, and touch/D-pad focus through cards and back from Play and Game Settings.

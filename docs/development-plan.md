@@ -1,5 +1,7 @@
 # Vita Native development and release plan
 
+> These development notes describe an earlier interface. For the v0.15.29 preview, see the [player guides](guides/README.md).
+
 ## Phase 1 implementation awaiting release testing
 
 These changes are in source. The builder, Android runtime and frame generation library must be repackaged together. Existing guest modules keep their old generated code until rebuilt.

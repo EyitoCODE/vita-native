@@ -1,5 +1,7 @@
 # Hosted in-game pause (v0.14 draft)
 
+> These development notes describe an earlier interface. For the v0.15.29 preview, see the [Quick menu guide](guides/playing-and-settings.md).
+
 The in-game session menu has Pause game. The paused session presents a centered Resume game control; touch or controller Confirm/Start resumes without forwarding that key press to the game. Locking the screen or leaving the game requests the same hold through the Android activity lifecycle. Returning to a retained process does not silently resume. The pause uses the existing native guest clock, vblank, and audio gate, with a separate hold flag so closing the native quick menu cannot release it. An APK must be packaged with the rebuilt runtime implementing the JNI bridge; old native binaries retain their existing behavior. No changes to the build queue or Android OS power/thermal behavior.
 
 Full power-off or Android process death ends the live session. This is not a save state or a substitute for in-game saves. Confirm on a disposable profile: open quick settings and close it, manually pause with touch and gamepad, verify no game time/audio advances, resume; repeat for Home/return and screen lock/unlock; try a background quick-settings state and confirm explicit Resume remains required. Verify pause and return do not inject a game input, playtime excludes the pause, Exit still works and the same in-game save reloads. Do not infer gameplay correctness from Java/UI packaging or from a prebuilt runtime.

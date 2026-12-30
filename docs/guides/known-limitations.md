@@ -1,15 +1,21 @@
 # Known limitations
 
-This is a list of boundaries, not a game compatibility list. See the [compatibility evidence table](../compatibility/README.md) for exact test conditions and submitted reports. Don't assume that a title runs on every device because it appears in the catalog or finishes building.
+The [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) cover the public APK. **v0.15.29 is an unreleased candidate.** See the [compatibility evidence table](../compatibility/README.md) for test conditions and player reports.
+
+The [local device checks](../../CHANGELOG.md) covered a direct upgrade from v0.12.0 to build 119, a reviewed rebuild of Muramasa Rebirth (PCSE00240) and loading an existing save. Build 120 installed US Gravity Rush (PCSA00011) from a compatible PKG, built it and reached a 3D scene. After an in-place update to 121, the same game build launched through **Play older build** and exited normally.
+
+These checks do not cover the European edition, other titles or full playthroughs. Build 122 has no device or upgrade test results.
 
 | Area | What to expect |
 | --- | --- |
-| Android and GPUs | Start with ARM64 Android 13 or newer. Android 11/12 and broad Mali coverage are not verified. Being able to install the APK is not evidence that a device can build or play a title. Start with the system GPU driver. |
-| Games and inputs | Only supported titles and exact editions are build candidates. A game that runs in Vita3K is not necessarily a usable native-build input. Don't assume an encrypted SELF, a package copied from an emulator, or a license folder alone will work. Follow the [input checklist](first-build.md). |
-| Storage | Compatible game data and DLC can live on SD. Active saves, prepared firmware, compiler work, and the active compiled build use private internal storage. [Storage guide](storage.md). |
-| Saves and trophies | Linking isn't continuous sync. Emulator save states are not native saves. Trophy import needs a matching set and the intended source user. [Saves, profiles, and trophies](saves-and-storage.md). |
-| Controls and in-game settings | Menu options vary by runtime and launch type. Compatible hosted games have the illustrated native drawer; isolated patched play can show different controls. DualSense touchpad-to-Vita-touch mapping is not supported. |
-| FPS, frame generation, and patches | The overlay measures rather than changes speed. No universal FPS unlock exists. Frame generation depends on the build and hardware, and patch support depends on the exact edition and revision. Patched Play uses a separate save path. |
-| Online and emulation | Don't assume Vita online services, emulator save states, or arbitrary Vita software are supported. |
+| Android and GPUs | Start with ARM64 Android 13 or newer and the system GPU driver. The candidate can install from Android 11. Android 11/12 and broad Mali compatibility remain unverified. |
+| Games and inputs | Check the title ID, region and revision. Linked Vita3K folders can expose eligible files for review. A library entry alone cannot establish whether the game will build or launch. Follow the [input checklist](first-build.md). |
+| Upgrades | Some older compiled games require a reviewed rebuild. [Back up your saves](upgrade.md) and keep the original matching game files. |
+| Compiler workers | Start with one worker. CPU and available memory can limit the selected count. Thermal behavior and speed at high worker counts remain untested on large games on a physical device. |
+| Storage | Compatible game data and DLC can live on SD. Allow internal space for saves, prepared firmware, compilation and active builds. See the [storage guide](storage.md). |
+| Saves and trophies | Imports do not sync continuously. Use in-game saves. Trophy import needs a matching set and the intended source user. See [saves, profiles and trophies](saves-and-storage.md). |
+| Controls and in-game settings | Options vary by runtime, controller and launch type. Check the controls available in your game before relying on a particular mapping. |
+| FPS, frame generation, and patches | The overlay measures frame rate. There is no universal FPS unlock. Custom drivers, fractional rendering and frame generation may be unavailable. Patches depend on the exact edition and revision. Patched Play can use a separate save path. |
+| Online and emulation | Vita online services, emulator save states and arbitrary Vita software are outside verified coverage. |
 
-If you aren't sure whether you're seeing a limitation or a bug, [pick the stage that failed](troubleshooting.md) and [file a report](report-a-problem.md).
+If something fails, [pick the stage that failed](troubleshooting.md) and [file a report](report-a-problem.md).

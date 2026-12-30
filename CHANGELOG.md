@@ -2,10 +2,12 @@
 
 ## 0.15.29 — New Year Update (unreleased)
 
-[v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) remains the public download. These changes are in local test builds. The public source tree still reflects the earlier v0.15.0 preview.
+[v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) remains the public download. The signed v0.15.29 candidate (build 122) is still under review. The public source tree still reflects the earlier v0.15.0 preview. See the [illustrated player guides](docs/guides/README.md).
 
 - Choose from six library layouts, find games with search and filters, and return to the last game from the compact Continue card.
 - Adjust per-game settings in the two-pane Quick Settings menu. Resolution labels now show the pixel dimensions, such as 1920×1088 at 2×.
+- Use **Add game** to review compatible local PKGs with matching inputs, archives or extracted folders. A linked Vita3K or Vita3K Plus folder can help find games. Each edition still needs compatible files.
+- Choose Quick Setup or Advanced Setup, verify the official firmware when needed and review save imports before confirming.
 - Review game files and startup modules before building. The queue shows the game title, artwork when available and progress. Interrupted builds have recovery options.
 - Select **1–8 compiler workers**. The default is **1**. The builder can lower the count based on your CPU and available memory. More workers can increase heat and battery use, cause throttling, or make a build fail.
 - [Back up saves before upgrading](docs/guides/upgrade.md). The app update does not rebuild games automatically. Some older builds require a reviewed rebuild. Eligible builds can still launch after a warning.
@@ -16,9 +18,15 @@
 - **Local build 120** — We installed US Gravity Rush (PCSA00011) from a compatible PKG, built the game, reached a 3D scene and exited normally.
 - **Local build 121** — After updating in place from 120, we chose **Play older build** at the warning, launched the same Gravity Rush build and exited normally.
 
-These checks cover only those steps and editions. They do not establish compatibility for the European Gravity Rush release, other games or a future public APK.
+These checks covered the listed steps on a Galaxy Tab S9. They do not establish compatibility for the European edition of Gravity Rush, other titles or full playthroughs. Large game builds at high worker counts have no on-device speed or thermal results.
+
+### Build 122 verification
+
+The signed candidate passed static package, signature and compiler cross-checks. There was no on-device upgrade or gameplay test on build 122. The physical observations above belong to builds 119–121. [See the evidence by game and build](docs/compatibility/README.md).
 
 ## 0.15.0 (unreleased)
+
+> This historical section describes an earlier development version. For current controls and layouts, use the [v0.15.29 preview guides](docs/guides/README.md).
 
 Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. The [v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) is still the public download. See the [upgrade guide](docs/guides/upgrade.md) for the planned update.
 

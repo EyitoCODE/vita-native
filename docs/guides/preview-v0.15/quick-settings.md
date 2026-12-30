@@ -2,7 +2,7 @@
 
 **Vita Native v0.15.0 · Android**
 
-Screenshots show the v0.15 RP6 test build; options can vary by runtime.
+> **Archived walkthrough.** These controls and screenshots belong to the earlier v0.15.0 test build on a Retroid Pocket 6. For the v0.15.29 preview, see [Open the Quick menu](../playing-and-settings.md).
 
 These steps show the Project Nativ panel used by regular hosted games in the preview. An isolated patched session may show a smaller set of controls.
 

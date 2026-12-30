@@ -1,5 +1,9 @@
 # Releasing Vita Native
 
+> **Version scope** — The commands, upgrade gate and firmware-only profile below describe the v0.15.0 preview (code 25) in this public tree. Do not use them to package v0.15.29 (code 122). The public download remains [v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) (code 19).
+>
+> The candidate remains unpublished. Confirm its exact source, relink materials, component terms and notices before any distribution decision. Publication requires separate approval. See [test coverage](../TESTING.md) and the [player guides](guides/README.md).
+
 The public release uses the `dev.vitanative.library` application ID. For an explicitly authorized RP6 dev run, use the existing isolated test ID `dev.vitanative.releaseaudit`, which appears as **Vita Native Dev**. Android gives each install its own data directory and document permissions. Use the in-app save ZIP tools to copy a save for a test.
 
 ## Develop on the RP6
@@ -44,9 +48,9 @@ Verify the frozen production APK and its signer against the exact previous APK. 
 
 ## 0.15.0 production distribution profile
 
-**Target, not a verified artifact:** a single ARM64 builder APK named `vita-native-0.15.0.apk`, package `dev.vitanative.library`, version code 25, with the reviewable firmware-only toolkit. Keep the production runtime/profile compatible with existing stock builds. The production updater baseline is the signed v0.12.0 APK, code 19.
+**Historical v0.15.0 target** — A single ARM64 builder APK named `vita-native-0.15.0.apk`, package `dev.vitanative.library`, version code 25, with the reviewable firmware-only toolkit. Keep the production runtime/profile compatible with existing stock builds. The production updater baseline is the signed v0.12.0 APK, code 19.
 
-| Surface | Target for the public APK |
+| Surface | Historical v0.15.0 target |
 | --- | --- |
 | Firmware | Official 3.74 downloader and PUP import, compatible prepared ZIP, and separately verified linked firmware. No bundled PUP or prepared firmware. |
 | Base game inputs | Supported extracted game data / ZIP with a usable ARM ELF from the exact game edition. A linked Vita3K root can discover titles; document what the frozen APK accepts rather than promising every installed Vita3K title works. |

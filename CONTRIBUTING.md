@@ -4,6 +4,8 @@ Vita Native is an Android library and build frontend. Project Nativ supplies the
 
 Start at the [contributor hub](docs/contributing/README.md) for app work, the [one-game patch workflow](docs/contributing/patch-review.md), and [compatibility reports](docs/contributing/compatibility.md).
 
+The public code map describes the v0.15.0 development tree. [v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) remains the released APK. The [v0.15.29 guides](docs/guides/README.md) cover a separate candidate. When reporting a difference, include the exact app version, build number and source of the installation.
+
 ## Code map
 
 | Area | Start here |

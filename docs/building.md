@@ -1,5 +1,7 @@
 # Building Vita Native
 
+> **Source version** — The public tree targets the v0.15.0 preview (code 25). Its commands and firmware-only packaging example cannot reproduce the unreleased v0.15.29 candidate (code 122). See the [player guides](guides/README.md) for the current v0.12.0 download and candidate setup information.
+
 This guide covers local builds. For the launcher, device requirements, and first-run steps, see the [README](../README.md#get-started). For the RP6 dev app, production signing, and public release process, see [Releasing Vita Native](releasing.md).
 
 ## Prepare firmware for the public APK
@@ -36,7 +38,7 @@ Run the [pre-APK checks](pre-apk-checks.md) on Linux or WSL to catch native setu
 The builder-enabled APK needs a compatible shared Android runtime, local title metadata, and a tool bundle. Assemble it on a computer before building games on Android.
 
 1. Use matching Project Nativ and nativ-SP sources and Android tools. The original prototype used nativ-SP commit `93bf3631a779ec239e2b83d6b92bc3b54a9053b6` and the SDL3 3.4.16 source archive. Run `tools/integrate_runtime.py` on the local exporter and then `tools/split_android_runtime.py` to enable a separately loaded guest. Build the runtime with `TARGET=android-arm64` and `VITANATIVE_SPLIT_DIR` pointing to your output directory. The builder needs `libmain.so`, `libSDL3.so`, and the Vulkan and driver helper libraries from the matching Android toolchain.
-2. Use `tools/package_android_builder.py` to assemble the ARM64 Zig toolchain, the Android CPython runner and libraries, Capstone, the selected Project Nativ sources and pack files, and the local Android compiler kit. Run it with `--help` for the required input paths. For the proposed v0.15.0 firmware-only production profile, use a fresh toolkit directory with the reviewed firmware preparation inputs and without optional game-license tooling. See the [v0.15.0 packaging profile](releasing.md#0150-production-distribution-profile) for the artifact checks. The local optional input modes below are not public release promises.
+2. Use `tools/package_android_builder.py` to assemble the ARM64 Zig toolchain, the Android CPython runner and libraries, Capstone, the selected Project Nativ sources and pack files, and the local Android compiler kit. Run it with `--help` for the required input paths. For the historical v0.15.0 firmware-only profile, use a fresh toolkit directory with the reviewed firmware preparation inputs and without optional game-license tooling. See the [v0.15.0 packaging profile](releasing.md#0150-production-distribution-profile) for the artifact checks. The local optional input modes below are not public release promises.
 3. Prepare a title-profile directory with `title.json`, `launch.txt`, `stamp.txt`, and `data.txt`. The JSON specifies `title_id`, `label`, `features`, and an optional `module` basename. Use the matching export's `data.txt` with its data ID and size limit, then add an `eboot_sha256` line containing the SHA-256 digest of the decrypted executable. For a named guest library, set `VITANATIVE_GUEST_NAME` when producing the split runtime so the name matches the profile.
 4. Replace the example paths below to build and install the APK.
 
