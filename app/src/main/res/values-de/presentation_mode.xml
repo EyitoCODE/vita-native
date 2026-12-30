@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="present_mode_help">Automatisch folgt einer kompatiblen Spielempfehlung oder nutzt FIFO. Mailbox ersetzt wartende Bilder ohne Tearing; Immediate kann Tearing verursachen. Vulkan prüft die Unterstützung beim Erstellen der Swapchain; FIFO dient als Rückfall. Das Spieltempo bleibt unverändert.</string>
+    <string name="present_buffer_help">Maximal gleichzeitig verarbeitete Frames (nicht die Anzahl der Swapchain-Bilder). Automatisch nutzt die Spielempfehlung oder einen Frame. Mehr Puffer können den Durchsatz erhöhen, aber verzögern die Ausgabe. Optionale Frame-Generierung hat eine eigene Ausgabesteuerung.</string>
+    <string name="present_external">Eigenständige Spiele nutzen ihre eigene Präsentation und den bisherigen FIFO-Standard. Frame-Pufferung ist in der integrierten Laufzeit verfügbar.</string>
+    <string name="present_adaptive_unavailable">Adaptives VSync (FIFO relaxed) ist in diesem SDL-Build nicht verfügbar. Es benötigt passende SDL-/Vulkan-Unterstützung; Mailbox ist kein adaptives VSync.</string>
+    <string name="present_adaptive_fallback">Adaptives VSync ist nicht verfügbar. FIFO (VSync) wird verwendet.</string>
+    <string name="present_auto">Automatisch</string>
+    <string name="present_fifo">FIFO (VSync)</string>
+    <string name="present_mailbox">Mailbox</string>
+    <string name="present_immediate">Immediate</string>
+    <string name="present_adaptive">Adaptives VSync</string>
+    <string name="present_fallback">Die gewünschte Präsentation war nicht verfügbar. %1$s, bis zu %2$d Frames gleichzeitig.</string>
+    <string name="present_status">SDL beim Start: %1$s, bis zu %2$d Frames gleichzeitig. Unterstützt laut Oberfläche: %3$s. Keine gemessene Bildschirmausgaberate.</string>
+    <string name="present_status_legacy">Der tatsächliche Swapchain-Modus und Pufferstatus sind in dieser Laufzeit nicht verfügbar. Unterstützte Modi werden beim Start geprüft; siehe Renderer-Protokoll.</string>
+</resources>

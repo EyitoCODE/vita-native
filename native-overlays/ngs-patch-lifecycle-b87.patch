@@ -1,0 +1,131 @@
+--- a/runtime/audio/ngs.c
++++ b/runtime/audio/ngs.c
+@@ -92,7 +92,7 @@
+ 	float bq[5][2][2];
+ 	uint64_t at9_waited, at9_decoded;   /* RECOMP_NGS_AT9_LOG: output samples spent waiting for data, source samples decoded */
+ } Voice;
+-typedef struct { uint32_t src, dst, input; float vol[2][2]; int active; int32_t out, sub; } Patch;   /* (out, sub: the source output and its slot -- HLE-PORT-01) */
++typedef struct { uint32_t src, dst, input; float vol[2][2]; int active; int32_t out, sub; uint32_t id; } Patch;   /* (out, sub: the source output and its slot -- HLE-PORT-01) */
+ #define ENV_ID 0x5ce3   /* the envelope module's parameter block id (voice_stages, below) */
+ static int stages_off(void); static int stage_module(const Voice *v, uint32_t id);
+ 
+@@ -243,6 +243,12 @@
+ static int nvoices;
+ static Patch patches[1024];
+ static int npatches;
++/* Handles are monotonic, never array indexes after a stable compaction. Retain
++ * the initial historic 0x60000000 sequence, fail rather than recycle an ID. */
++static uint32_t next_patch_id = 0x60000000u;
++#define NGS_PATCH_CAP ((int)(sizeof patches / sizeof patches[0]))
++#define NGS_PATCH_OUT_OF_ASSETS 0x804a0006u
++#define NGS_PATCH_INVALID_HANDLE 0x804a000cu
+ static uint32_t granularity = 512, sample_rate = 48000;
+ static int logged;
+ 
+@@ -373,23 +379,57 @@
+ static void h_rack_voice(Cpu *c) { uint32_t n = RD32(A0); WR32(A2, A1 < n ? RD32(A0 + 8 + 4 * A1) : 0); RET(A1 < n ? 0 : 0x804a0005u); }
+ 
+ /* ---- patches: (SceNgsPatchSetupInfo*: source voice, output index, sub index, destination, input index, *patch) */
++/* All patch table readers/writers hold lock; stable compaction preserves the
++ * active routes' relative order (including floating-point accumulation order).
++ * No voice/rack lifetime or DSP semantics change in this patch. */
++static Patch *patch_append(void) {
++    if(next_patch_id>=0x80000000u)return 0;
++    if(npatches==NGS_PATCH_CAP) {
++        int n=0;
++        for(int i=0;i<npatches;i++)if(patches[i].active) {
++            if(n!=i)patches[n]=patches[i];
++            n++;
++        }
++        /* No free entries: do not replace a live route or its handle. */
++        if(n==NGS_PATCH_CAP)return 0;
++        memset(patches+n,0,(size_t)(npatches-n)*sizeof patches[0]);
++        npatches=n;
++    }
++    Patch *p=&patches[npatches++];
++    memset(p,0,sizeof *p);p->id=next_patch_id++;
++    return p;
++}
+ static void h_patch_create(Cpu *c) {
+-	pthread_mutex_lock(&lock);
+-	Patch *p = &patches[npatches < 1024 ? npatches++ : 1023];
+-	p->src = RD32(A0); p->dst = RD32(A0 + 12); p->input = RD32(A0 + 16);
+-	{	/* (HLE-PORT-01) SceNgsPatchSetupInfo's source output (+4) and slot (+8; -1: the first free one) */
+-		HleNgsPatchSrc ps[1024]; int n = (int)(p - patches);
+-		for (int k = 0; k < n; k++) ps[k] = (HleNgsPatchSrc){patches[k].src, patches[k].out, patches[k].sub, patches[k].active};
+-		p->out = (int32_t)RD32(A0 + 4); p->sub = hle_ngs_patch_sub(ps, n, p->src, p->out, (int32_t)RD32(A0 + 8));
+-	}
+-	p->vol[0][0] = p->vol[1][1] = 1; p->vol[0][1] = p->vol[1][0] = 0; p->active = 1;
+-	pthread_mutex_unlock(&lock);
+-	dump_setup();
+-	if (dump_log) { Voice *s = voice_of(p->src), *d = voice_of(p->dst); fprintf(dump_log, "upd %llu patch %d: v %d def %u -> v %d def %u input %u\n", (unsigned long long)updates, (int)(p - patches), s ? VIDX(s) : -1, s ? s->def : 0, d ? VIDX(d) : -1, d ? d->def : 0, p->input); fflush(dump_log); }
+-	WR32(A1, 0x60000000u + (uint32_t)(p - patches)); RET(0);
+-}
+-static Patch *patch_of(uint32_t h) { uint32_t i = h - 0x60000000u; return i < (uint32_t)npatches ? &patches[i] : 0; }
+-static void h_patch_remove(Cpu *c) { Patch *p = patch_of(A0); if (p) p->active = 0; RET(0); }
++    if(!A0||!A1){RET(0x804a0002u);return;}
++    pthread_mutex_lock(&lock);
++    Patch *p=patch_append();
++    if(!p){pthread_mutex_unlock(&lock);WR32(A1,0);RET(NGS_PATCH_OUT_OF_ASSETS);return;}
++    p->src=RD32(A0);p->dst=RD32(A0+12);p->input=RD32(A0+16);
++    {
++        HleNgsPatchSrc ps[1024];int n=(int)(p-patches);
++        for(int k=0;k<n;k++)ps[k]=(HleNgsPatchSrc){patches[k].src,patches[k].out,patches[k].sub,patches[k].active};
++        p->out=(int32_t)RD32(A0+4);p->sub=hle_ngs_patch_sub(ps,n,p->src,p->out,(int32_t)RD32(A0+8));
++    }
++    p->vol[0][0]=p->vol[1][1]=1;p->active=1;
++    dump_setup();
++    if(dump_log){Voice *s=voice_of(p->src),*d=voice_of(p->dst);fprintf(dump_log,"upd %llu patch %d: v %d def %u -> v %d def %u input %u\n",(unsigned long long)updates,(int)(p-patches),s?VIDX(s):-1,s?s->def:0,d?VIDX(d):-1,d?d->def:0,p->input);fflush(dump_log);}
++    uint32_t id=p->id;
++    pthread_mutex_unlock(&lock);
++    WR32(A1,id);RET(0);
++}
++/* IDs remain sorted across stable compaction; normal pre-compaction lookup is
++ * still constant-time, and retired entries never alias newly-created routes. */
++static Patch *patch_of(uint32_t h) {
++    uint32_t i=h-0x60000000u;
++    if(i<(uint32_t)npatches && patches[i].id==h)return patches[i].active?&patches[i]:0;
++    int lo=0,hi=npatches;
++    while(lo<hi){int mid=lo+(hi-lo)/2;if(patches[mid].id<h)lo=mid+1;else hi=mid;}
++    return lo<npatches&&patches[lo].id==h&&patches[lo].active?&patches[lo]:0;
++}
++static void h_patch_remove(Cpu *c) {
++    pthread_mutex_lock(&lock);Patch *p=patch_of(A0);int ok=p!=0;if(p)p->active=0;pthread_mutex_unlock(&lock);
++    RET(ok?0:NGS_PATCH_INVALID_HANDLE);
++}
+ /* (HLE-PORT-01) sceNgsVoiceGetOutputPatch(voice, output, slot, SceNgsHPatch *out): the active patch from that output slot,
+  * else SCE_NGS_ERROR_PATCH_NOT_AVAIL with a null handle (vitasdk ngs.h; the placeholder answered 0 and wrote nothing) */
+ static void h_voice_output_patch(Cpu *c) {
+@@ -397,14 +437,18 @@
+ 	pthread_mutex_lock(&lock);
+ 	int found = -1;
+ 	for (int k = 0; k < npatches && found < 0; k++) if (patches[k].active && patches[k].src == A0 && patches[k].out == (int32_t)A1 && patches[k].sub == (int32_t)A2) found = k;
++	uint32_t id=found<0?0:patches[found].id;
+ 	pthread_mutex_unlock(&lock);
+-	WR32(A3, found < 0 ? 0 : 0x60000000u + (uint32_t)found);
++	WR32(A3,id);
+ 	RET(found < 0 ? 0x804A000Eu : 0);
+ }
+ static void h_patch_volumes(Cpu *c) {   /* (patch, SceNgsVolumeMatrix*: float m[2][2]) */
++    pthread_mutex_lock(&lock);
+ 	Patch *p = patch_of(A0);
++    if(!p){pthread_mutex_unlock(&lock);RET(NGS_PATCH_INVALID_HANDLE);return;}
+ 	if (p && A1) for (int i = 0; i < 4; i++) { float f; memcpy(&f, G(A1 + 4 * i), 4); p->vol[i / 2][i % 2] = f; }
+ 	if (p && dump_log) { Voice *s = voice_of(p->src); fprintf(dump_log, "upd %llu patch %d vol: v %d -> v %d  %.3f %.3f / %.3f %.3f\n", (unsigned long long)updates, (int)(p - patches), s ? VIDX(s) : -1, voice_of(p->dst) ? VIDX(voice_of(p->dst)) : -1, p->vol[0][0], p->vol[0][1], p->vol[1][0], p->vol[1][1]); }
++    pthread_mutex_unlock(&lock);
+ 	RET(0);
+ }
+ 
+@@ -1389,9 +1433,11 @@
+ }
+ static void h_ok(Cpu *c) { RET(0); }
+ static void h_patch_info(Cpu *c) {   /* (patch, SceNgsPatchRouteInfo*: output channels, input channels, float matrix[2][2]) */
++    pthread_mutex_lock(&lock);
+ 	Patch *p = patch_of(A0);
+-	if (!p) { RET(0x804a0005u); return; }
++	if (!p) { pthread_mutex_unlock(&lock);RET(NGS_PATCH_INVALID_HANDLE);return; }
+ 	if (A1) { WR32(A1, 2); WR32(A1 + 4, 2); memcpy(G(A1 + 8), p->vol, 16); }
++    pthread_mutex_unlock(&lock);
+ 	RET(0);
+ }
+ /* (start sample, samples, config, SceNgsAT9SkipBufferInfo*: start byte, bytes, samples to skip at

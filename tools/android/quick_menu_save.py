@@ -1,5 +1,45 @@
 # Explicit Save for the Android Project Nativ menu; the desktop keeps auto-save.
 
+def checked_merge(s, replace):
+    # Saving rewrites the whole file, including settings added by another writer.
+    # Never publish a partial merge or clear the pending edits after a short read.
+    s = replace(s, "#include <stdio.h>", "#include <stdio.h>\n#include <errno.h>")
+    s = replace(s, "static void read_file(", "static int read_file(")
+    s = replace(s, "if (!f) return;\n\tchar line[256];",
+                "if (!f) return !path[0] || errno == ENOENT;\n\tchar line[256];")
+    s = replace(s, "while (fgets(line, sizeof line, f)) {", r"""for (;;) {
+        size_t n = 0;
+        int ch;
+        while ((ch = fgetc(f)) != EOF && ch != '\n') {
+            if (!ch || n == sizeof line - 1) { fclose(f); return 0; }
+            line[n++] = (char)ch;
+        }
+        if (ch == EOF && !n) break;
+        line[n] = 0;""")
+    s = replace(s, "fclose(f);\n}\nstatic void load_into", """int ok = !ferror(f);
+    return fclose(f) == 0 && ok;
+}
+static void load_into""")
+    s = replace(s, "struct merged { int n;", "struct merged { int n, overflow;")
+    s = replace(s, "if (m->n == MAXLINE) return;", """if (m->n == MAXLINE || strlen(k) >= sizeof m->key[0] || strlen(v) >= sizeof m->val[0]) {
+        m->overflow = 1;
+        return;
+    }""")
+    s = replace(s, "read_file(file[layer], merge_in, &m);", """m.overflow = 0;
+    if (!read_file(file[layer], merge_in, &m) || m.overflow) return 0;""")
+    s = replace(s, '''else { if (j == m.n && m.n < MAXLINE) snprintf(m.key[m.n++], sizeof m.key[0], "%s", tab[i].key); if (j < m.n) snprintf(m.val[j], sizeof m.val[0], "%s", tab[i].val); }''',
+                """else {
+            if (j == m.n) {
+                if (m.n == MAXLINE) return 0;
+                memcpy(m.key[m.n++], tab[i].key, sizeof tab[i].key);
+            }
+            memcpy(m.val[j], tab[i].val, sizeof tab[i].val);
+        }""")
+    s = replace(s, "if (fclose(f) != 0) return 0;", """int write_error = ferror(f);
+    if (fclose(f) != 0 || write_error) return 0;""")
+    return s
+
+
 def apply(runtime, replace):
     pref = runtime / "core/settings.c"
     panel = runtime / "ui/overlay.cpp"
@@ -8,6 +48,7 @@ def apply(runtime, replace):
     if "settings_vita_preview" in s:
         return
 
+    s = checked_merge(s, replace)
     s = replace(s, "static int ntab;", '''static int ntab;
 enum { SAVE_NORMAL = 1, SAVE_PREVIEW = 2 };
 static _Thread_local int vita_preview;

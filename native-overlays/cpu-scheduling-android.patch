@@ -1,0 +1,135 @@
+--- a/runtime/core/kernel.c
++++ b/runtime/core/kernel.c
+@@ -456,6 +456,9 @@
+ 	return 0;
+ }
+ static int priority_of(uint32_t p);
++#ifdef __ANDROID__
++static void vita_cpu_init(void);
++#endif
+ extern uint32_t process_param;
+ /* start-up (main.c, on the main thread before any guest code): RECOMP_SCHED=vita turns the
+  * scheduler on, gives the main thread the priority and affinity the program's process parameters
+@@ -474,6 +477,9 @@
+ 		if (pp) m->prio = m->init_prio = priority_of(RD32(pp));
+ 		if (ap) m->affinity = RD32(ap);
+ 	}
++#ifdef __ANDROID__
++	vita_cpu_init();   /* capture the native guest-main thread's initial permitted CPUs before guest workers */
++#endif
+ 	if (!e || strcmp(e, "vita")) return;
+ 	if (getenv("RECOMP_SCHED_CORES")) sched_cores = atoi(getenv("RECOMP_SCHED_CORES"));
+ 	if (sched_cores < 1) sched_cores = 1;
+@@ -558,7 +564,112 @@
+ }
+ #ifdef __ANDROID__
+ #include <sched.h>
++#include <sys/resource.h>
++#include <jni.h>
++static int cpu_mode, cpu_prio, cpu_base_nice, cpu_base_nice_valid, cpu_base_valid, cpu_split;
++static cpu_set_t cpu_base, cpu_fast, cpu_slow, cpu_manual;
++static unsigned cpu_ok, cpu_fail, nice_ok, nice_fail;
++static long cpu_number(const char *name, long lo, long hi, long fallback) {
++    const char *v = getenv(name); char *end = 0;
++    if (!v || !*v) return fallback;
++    errno = 0; long n = strtol(v, &end, 10);
++    return !errno && end && !*end && n >= lo && n <= hi ? n : fallback;
++}
++static int cpu_equal(const cpu_set_t *a, const cpu_set_t *b) {
++    for (int i = 0; i < CPU_SETSIZE; i++) if (!!CPU_ISSET(i, a) != !!CPU_ISSET(i, b)) return 0;
++    return 1;
++}
++static void vita_cpu_init(void) {
++    cpu_mode = (int)cpu_number("VITANATIVE_CPU_MODE", 1, 5, 0);
++    cpu_prio = (int)cpu_number("VITANATIVE_CPU_PRIORITY", 1, 3, 1);
++    if (!cpu_mode) return;  /* a legacy caller may still use VITA_BIG_CORES */
++    errno = 0; cpu_base_nice = getpriority(PRIO_PROCESS, 0); cpu_base_nice_valid = errno == 0;
++    CPU_ZERO(&cpu_base);
++    cpu_base_valid = sched_getaffinity(0, sizeof cpu_base, &cpu_base) == 0;
++    if (!cpu_base_valid) return;
++    CPU_ZERO(&cpu_manual); CPU_ZERO(&cpu_fast); CPU_ZERO(&cpu_slow);
++    unsigned mask = (unsigned)cpu_number("VITANATIVE_CPU_MASK", 0, INT_MAX, 0);
++    int manual_valid = mask != 0;
++    for (int i = 0; i < 31; i++) if (mask & (1u << i)) {
++        if (i >= CPU_SETSIZE || !CPU_ISSET(i, &cpu_base)) manual_valid = 0;
++        else CPU_SET(i, &cpu_manual);
++    }
++    if (!manual_valid) CPU_ZERO(&cpu_manual);
++    if (cpu_mode < 2 || cpu_mode > 4) return;
++    unsigned cap[CPU_SETSIZE] = {0}, lo = UINT_MAX, hi = 0;
++    for (int i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &cpu_base)) {
++        char path[96]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", i);
++        FILE *f = fopen(path, "r"); if (!f) return;
++        int got = fscanf(f, "%u", &cap[i]); fclose(f);
++        if (got != 1 || !cap[i] || cap[i] > 1000000u) return;
++        if (cap[i] < lo) lo = cap[i];
++        if (cap[i] > hi) hi = cap[i];
++    }
++    if (!hi || lo == hi) return;
++    /* Compare actual scheduler capacity, never infer core classes by CPU ID
++     * or clock rate. If 70% would include every core, split at the peak. */
++    unsigned cut = hi * 7 / 10;
++    if (cut <= lo) cut = hi;
++    int nf = 0, ns = 0;
++    for (int i = 0; i < CPU_SETSIZE; i++) if (cap[i]) {
++        if (cap[i] >= cut) { CPU_SET(i, &cpu_fast); nf++; }
++        else { CPU_SET(i, &cpu_slow); ns++; }
++    }
++    cpu_split = nf && ns;
++    if (cpu_mode == 2 && nf < 2) cpu_split = 0;  /* Auto never concentrates workers onto one CPU */
++}
++/* The guest worker applies only a mask from the initial native allowed set.
++ * The kernel still enforces cpusets and online CPUs. Check the actual result;
++ * on partial rejection try restoring this worker's prior permission mask.
++ * Main/SDL/driver/render/compiler roles are not directly modified. */
++static void cpu_apply_affinity(const cpu_set_t *want) {
++    cpu_set_t before, actual, empty;
++    CPU_ZERO(&empty);
++    if (!cpu_base_valid || cpu_equal(want, &empty) || sched_getaffinity(0, sizeof before, &before)) {
++        __atomic_add_fetch(&cpu_fail, 1, __ATOMIC_RELAXED); return;
++    }
++    if (cpu_equal(&before, want)) { __atomic_add_fetch(&cpu_ok, 1, __ATOMIC_RELAXED); return; }
++    if (!sched_setaffinity(0, sizeof *want, want)) {
++        if (!sched_getaffinity(0, sizeof actual, &actual) && cpu_equal(&actual, want)) {
++            __atomic_add_fetch(&cpu_ok, 1, __ATOMIC_RELAXED); return;
++        }
++        (void)sched_setaffinity(0, sizeof before, &before);
++    }
++    __atomic_add_fetch(&cpu_fail, 1, __ATOMIC_RELAXED);
++}
++static void cpu_apply_priority(void) {
++    if (cpu_prio == 1) return;
++    if (!cpu_base_nice_valid) { __atomic_add_fetch(&nice_fail, 1, __ATOMIC_RELAXED); return; }
++    int wanted = cpu_base_nice + (cpu_prio == 2 ? -2 : 5);
++    if (wanted < -20) wanted = -20;
++    if (wanted > 19) wanted = 19;
++    /* Normal Linux nice only. Raising priority can be rejected by Android;
++     * do not try realtime policies, root, or modify external threads. */
++    if (setpriority(PRIO_PROCESS, 0, wanted)) { __atomic_add_fetch(&nice_fail, 1, __ATOMIC_RELAXED); return; }
++    errno = 0; int actual = getpriority(PRIO_PROCESS, 0);
++    if (!errno && actual == wanted) __atomic_add_fetch(&nice_ok, 1, __ATOMIC_RELAXED);
++    else __atomic_add_fetch(&nice_fail, 1, __ATOMIC_RELAXED);
++}
++static uint64_t cpu_counter(unsigned *v) {
++    unsigned n = __atomic_load_n(v, __ATOMIC_RELAXED); return n > 65535u ? 65535u : n;
++}
++JNIEXPORT jlong JNICALL Java_dev_vitanative_library_CpuScheduling_snapshot(JNIEnv *env, jclass cls) {
++    (void)env; (void)cls;
++    return (jlong)(cpu_counter(&cpu_ok) | (cpu_counter(&cpu_fail) << 16) |
++                   (cpu_counter(&nice_ok) << 32) | (cpu_counter(&nice_fail) << 48));
++}
+ static void vita_schedule(int priority) {
++    if (cpu_mode) {
++        if (cpu_mode == 5) cpu_apply_affinity(&cpu_manual);
++        else if (cpu_mode >= 2) {
++            if (!cpu_split) __atomic_add_fetch(&cpu_fail, 1, __ATOMIC_RELAXED);
++            else if (cpu_mode == 2) cpu_apply_affinity(priority < 160 ? &cpu_fast : &cpu_base);
++            else cpu_apply_affinity(cpu_mode == 3 ? &cpu_fast : &cpu_slow);
++        }
++        cpu_apply_priority();
++        return;
++    }
++    /* Original Build 55 route for explicitly enabled legacy callers. */
+     if (priority >= 160 || !getenv("VITA_BIG_CORES")) return;
+     cpu_set_t allowed, fast;
+     if (sched_getaffinity(0, sizeof allowed, &allowed)) return;

@@ -1,0 +1,413 @@
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -81,10 +81,12 @@
+ /* (UI-04b) the pad's own axes as SDL gave them, and each stick's curve (settings stick_l_* / stick_r_*: read with the keys,
+  * at start and as the menu closes); a stick's two bytes are made from both its axes (the dead zone is round) */
+ static int16_t raw_axis[4];
++static int android_stick_swap;
+ static float stick_sens[2] = {1.0f, 1.0f}, stick_dead[2] = {0.0f, 0.0f};
+ static void stick_set(int k) {
+ 	uint8_t x, y; stick_curve(raw_axis[2 * k], raw_axis[2 * k + 1], stick_sens[k], stick_dead[k], &x, &y);
+-	sticks[2 * k] = x; sticks[2 * k + 1] = y;
++	const int out = android_stick_swap ? 1-k : k;
++	sticks[2 * out] = x; sticks[2 * out + 1] = y;
+ }
+ static void stick_reload(void) {
+ 	stick_sens[0] = (float)settings_float("stick_l_sens", 1.0); stick_dead[0] = (float)settings_float("stick_l_dead", 0.0);
+@@ -255,6 +257,11 @@
+  * (the touch cursor; a PS TV's L2/R2); "bumpers": the other way round, as a PS TV's own pad has it. Read with the bindings
+  * (kb_reload: at start and as the menu closes, when nothing is held) */
+ static int shoulders_swapped;
++#ifdef __ANDROID__
++#define DEFAULT_SHOULDERS "bumpers"
++#else
++#define DEFAULT_SHOULDERS "triggers"
++#endif
+ static volatile int pad_gyro;               /* the pad has a gyroscope and accelerometer streaming (motion.c) */
+ void motion_feed_accel(const float s[3], uint64_t t_ns); void motion_feed_gyro(const float s[3], uint64_t t_ns);
+ void motion_recenter(void); void motion_pause(void); void motion_lost(void); void motion_feed_virtual(float angle, uint64_t t_ns); int motion_use_virtual(int on, float *roll);
+@@ -368,7 +375,7 @@
+ 		 * know: the default */
+ 		kb_binds[i].kc = !strcmp(name, "none") ? SDLK_UNKNOWN : k != SDLK_UNKNOWN ? k : SDL_GetKeyFromName(kb_defs[i].def);
+ 	}
+-	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", "triggers", sb, sizeof sb), "bumpers");
++	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", DEFAULT_SHOULDERS, sb, sizeof sb), "bumpers");
+ 	osb_reload();
+ 	stick_reload();   /* (UI-04b) */
+ 	{	char b[128]; snprintf(pad_want, sizeof pad_want, "%s", settings_str("pad_device", "", b, sizeof b)); pad_rechoose = 1; }   /* (UI-02b) */
+@@ -405,8 +412,67 @@
+ };
+ enum { PAD_N = (int)(sizeof pad_binds / sizeof pad_binds[0]) };
+ static int pad_map[PADB_N];
++#ifdef __ANDROID__
++static int pad_alt[PADB_N], pad_mod[PADB_N];
++static unsigned char pad_physical[SDL_GAMEPAD_BUTTON_COUNT], pad_action_state[PADB_N];
++static int pad_threshold[2]={37,37}, pad_digital[2]={1,1};
++static unsigned char pad_menu_buttons[SDL_GAMEPAD_BUTTON_COUNT];
++static int pad_menu_triggers[2], pad_menu_ps_on;
++static void pad_menu_clear(void) {
++    memset(pad_menu_buttons,0,sizeof pad_menu_buttons);
++    pad_menu_triggers[0]=pad_menu_triggers[1]=pad_menu_ps_on=0;
++}
++static int pad_menu_held(int b){
++    if(b==PAD_TRIGGER_LEFT||b==PAD_TRIGGER_RIGHT)return pad_menu_triggers[b==PAD_TRIGGER_RIGHT];
++    return b>=0&&b<SDL_GAMEPAD_BUTTON_COUNT&&pad_menu_buttons[b];
++}
++static int pad_menu_ps_event(const SDL_Event *e){
++    if(e->type==SDL_EVENT_GAMEPAD_BUTTON_DOWN||e->type==SDL_EVENT_GAMEPAD_BUTTON_UP){
++        if(e->gbutton.button>=SDL_GAMEPAD_BUTTON_COUNT)return 0;
++        pad_menu_buttons[e->gbutton.button]=e->type==SDL_EVENT_GAMEPAD_BUTTON_DOWN;
++    }else if(e->type==SDL_EVENT_GAMEPAD_AXIS_MOTION&&(e->gaxis.axis==SDL_GAMEPAD_AXIS_LEFT_TRIGGER||e->gaxis.axis==SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)){
++        int k=e->gaxis.axis==SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
++        int pc=pad_menu_triggers[k]?(pad_threshold[k]>12?pad_threshold[k]-12:0):pad_threshold[k];
++        int boundary=pc*32767/100;
++        pad_menu_triggers[k]=pad_digital[k]&&(pad_menu_triggers[k]?e->gaxis.value>boundary:e->gaxis.value>=boundary);
++    }else return 0;
++    int on=(pad_menu_held(pad_map[PADB_PS])&&(pad_mod[PADB_PS]<0||pad_menu_held(pad_mod[PADB_PS])))||pad_menu_held(pad_alt[PADB_PS]);
++    int rise=on&&!pad_menu_ps_on;pad_menu_ps_on=on;return rise;
++}
++static void pad_clear_physical(void) {
++    memset(pad_physical,0,sizeof pad_physical);
++    memset(pad_action_state,0,sizeof pad_action_state);
++}
++static int pad_code(int n) {
++    static const char *const names[]={"none","south","east","west","north","start","back","dpad_up","dpad_down",
++       "dpad_left","dpad_right","left_stick","right_stick","left_shoulder","right_shoulder","left_trigger","right_trigger","guide"};
++    return n>0 && n<(int)(sizeof names/sizeof names[0]) ? pad_bind_name_button(names[n]) : -1;
++}
++static int pad_profile_read(const char *line,size_t len,unsigned *id,int out[60]) {
++    char buf[512],*end; if(len<10||len>=sizeof buf||line[8]!=',')return 0;
++    memcpy(buf,line,len);buf[len]=0;
++    for(int i=0;i<8;i++)if(!((buf[i]>='0'&&buf[i]<='9')||(buf[i]>='a'&&buf[i]<='f')))return 0;
++    *id=(unsigned)strtoul(buf,&end,16); if(end!=buf+8)return 0;
++    char *p=end;
++    for(int i=0;i<60;i++){
++        if(*p++!=','||*p<'0'||*p>'9')return 0;
++        long v=strtol(p,&end,10);if(end==p||v<0||v>200)return 0;
++        out[i]=(int)v;p=end;
++    }
++    if(*p||out[0]>1||out[1]<50||out[2]>30||out[3]<50||out[4]>30
++        ||out[5]<1||out[5]>100||out[6]<1||out[6]>100||out[7]>1||out[8]>1)return 0;
++    for(int i=9;i<60;i++)if(out[i]>17)return 0;
++    for(int i=9;i<60;i+=3)if(out[i+2]&&(!out[i]||out[i]==out[i+2]))return 0;
++    return 1;
++}
++static void pad_profile_apply(SDL_Gamepad *pad);
++#endif
+ static void pad_reload(void) {   /* the bindings from settings (at start, and as the menu closes) */
+-	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", "triggers", sb, sizeof sb), "bumpers");   /* (the shoulders' default pairs) */
++#ifdef __ANDROID__
++    for(int i=0;i<PADB_N;i++)pad_alt[i]=pad_mod[i]=-1;
++    android_stick_swap=0;pad_threshold[0]=pad_threshold[1]=37;pad_digital[0]=pad_digital[1]=1;
++#endif
++	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", DEFAULT_SHOULDERS, sb, sizeof sb), "bumpers");   /* (the shoulders' default pairs) */
+ 	for (int i = 0; i < PADB_N; i++) {
+ 		char b[24]; const char *name = settings_str(pad_binds[i].key, "", b, sizeof b);
+ 		const int def = pad_bind_default_swapped(i, shoulders_swapped);
+@@ -415,6 +481,33 @@
+ 		else { int btn = pad_bind_name_button(name); pad_map[i] = btn >= 0 ? btn : def; }
+ 	}
+ }
++#ifdef __ANDROID__
++static void pad_profile_apply(SDL_Gamepad *pad) {
++    pad_reload();stick_reload();
++    const char *p=getenv("VITANATIVE_CONTROLLER_PROFILES_V1");
++    if(!p||!*p||strlen(p)>16384)return;
++    unsigned wanted=pad?((unsigned)SDL_GetGamepadVendor(pad)<<16)|SDL_GetGamepadProduct(pad):0;
++    int selected[60],found=0;
++    while(*p){
++        const char *q=strchr(p,'\n');size_t len=q?(size_t)(q-p):strlen(p);
++        int values[60];unsigned id;
++        if(pad_profile_read(p,len,&id,values)){
++            if(id==wanted&&wanted){memcpy(selected,values,sizeof selected);found=1;break;}
++            if(!id){memcpy(selected,values,sizeof selected);found=1;}
++        }
++        if(!q)break;p=q+1;
++    }
++    if(!found)return;
++    android_stick_swap=selected[0];
++    stick_sens[0]=selected[1]/100.f;stick_dead[0]=selected[2]/100.f;
++    stick_sens[1]=selected[3]/100.f;stick_dead[1]=selected[4]/100.f;
++    pad_threshold[0]=selected[5];pad_threshold[1]=selected[6];
++    pad_digital[0]=selected[7];pad_digital[1]=selected[8];
++    for(int i=0;i<PADB_N;i++){
++        pad_map[i]=pad_code(selected[9+3*i]);pad_alt[i]=pad_code(selected[10+3*i]);pad_mod[i]=pad_code(selected[11+3*i]);
++    }
++}
++#endif
+ int window_pad_count(void) { return PAD_N; }
+ const char *window_pad_label(int i) { return i >= 0 && i < PAD_N ? pad_rows[i].label : ""; }   /* (MAP-UI: catalog ids, pad_rows.h) */
+ const char *window_pad_group(int i) { return i >= 0 && i < PAD_N ? pad_rows[i].group : ""; }
+@@ -798,6 +891,9 @@
+ static int touchpad_active(void) { for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i]) return 1; return 0; }
+ /* everything gamepad touch holds, let go: the menu opened, or the pad went away */
+ static void gamepad_touch_release(void) {
++#ifdef __ANDROID__
++    pad_clear_physical();
++#endif
+ 	motion_pause();   /* (and the gyro: the next sample starts a fresh interval) */
+ 	for (int i = 0; i < TP_FINGERS; i++) tp_down[i] = 0;
+ 	cur_down = 0; cur_mode = 0; lb_held = rb_held = 0; ltrig_on = rtrig_on = 0; ptrig[0] = ptrig[1] = 0;
+@@ -1601,6 +1697,15 @@
+ 	if (b == PAD_TRIGGER_LEFT || b == PAD_TRIGGER_RIGHT) return ptrig[b == PAD_TRIGGER_RIGHT];
+ 	return pad && b >= 0 && b < SDL_GAMEPAD_BUTTON_COUNT && SDL_GetGamepadButton(pad, (SDL_GamepadButton)b);
+ }
++#ifdef __ANDROID__
++static int pad_held(int button) {
++    if(button==PAD_TRIGGER_LEFT||button==PAD_TRIGGER_RIGHT)return ptrig[button==PAD_TRIGGER_RIGHT];
++    return button>=0&&button<SDL_GAMEPAD_BUTTON_COUNT&&pad_physical[button];
++}
++static int pad_action_down(int row) {
++    return (pad_held(pad_map[row])&&(pad_mod[row]<0||pad_held(pad_mod[row])))||pad_held(pad_alt[row]);
++}
++#endif
+ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
+ 	(void)pad;
+ 	int *on = k ? &rtrig_on : &ltrig_on; const uint32_t bit = k ? RTRIG : LTRIG;
+@@ -1613,7 +1718,13 @@
+ 	if (k) rb_held = dn; else lb_held = dn;
+ 	int m = rb_held ? 2 : lb_held ? 1 : 0;
+ 	if (m != cur_mode) { cur_cross = cur_trig[0] = cur_trig[1] = 0; cur2_on = 0; cur_used_l = cur_used_r = 0; }   /* a cursor touch (and the split) ends with its mode */
+-	if (m && !cur_mode && pad && pad_phys_down(pad, pad_map[PADB_CROSS])) { cur_cross = 1; buttons &= ~CROSS; }   /* Cross already held (on whatever button it is bound -- U11): it's the touch now, not Cross */
++	if (m && !cur_mode && pad &&
++#ifdef __ANDROID__
++        pad_action_down(PADB_CROSS)
++#else
++        pad_phys_down(pad, pad_map[PADB_CROSS])
++#endif
++        ) { cur_cross = 1; buttons &= ~CROSS; }   /* Cross already held (on whatever button it is bound -- U11): it's the touch now, not Cross */
+ 	if (m && !cur_mode) for (int j = 0; j < 2; j++) if (j ? rtrig_on : ltrig_on) { cur_trig[j] = trig_touch[j] = 1; buttons &= ~(j ? RTRIG : LTRIG); }   /* L or R already held: the touch too */
+ 	cur_mode = m;
+ 	cur_down = m && (cur_cross || cur_trig[0] || cur_trig[1]);
+@@ -1621,8 +1732,7 @@
+ /* (PAD-MAP) a physical press or release -- a button, a bumper, a trigger past its point (PAD_TRIGGER_*) -- as the row it is
+  * bound to: L / R the game's (pad_main), L2 / R2 a PS TV's or the touch cursor (pad_second), Cross the cursor's touch while
+  * that is up, the rest their Vita bits. The PS button's row is the menu's: the event loop opens it before the game sees it. */
+-static void pad_press(SDL_Gamepad *pad, int b, int dn) {
+-	const int i = pad_bind_find(pad_map, b);
++static void pad_apply_row(SDL_Gamepad *pad, int i, int dn) {
+ 	if (i < 0 || i == PADB_PS) return;
+ 	if (i == PADB_L || i == PADB_R) { pad_main(pad, i == PADB_R, dn); return; }
+ 	if (i == PADB_L2 || i == PADB_R2) { pad_second(pad, i == PADB_R2, dn); return; }
+@@ -1634,32 +1744,71 @@
+ 	}
+ 	if (dn) buttons |= pad_binds[i].bit; else buttons &= ~pad_binds[i].bit;
+ }
++static void pad_press(SDL_Gamepad *pad,int b,int dn) {
++#ifdef __ANDROID__
++    if(b>=0&&b<SDL_GAMEPAD_BUTTON_COUNT)pad_physical[b]=dn!=0;
++    /* Resolve the two cursor-mode rows before the game actions. Each
++     * logical row transitions once, so releasing one alternative doesn't
++     * clear an action still held by another button or a chord. */
++    for(int pass=0;pass<2;pass++)for(int i=0;i<PADB_N;i++){
++        if((pass==0)!=(i==PADB_L2||i==PADB_R2))continue;
++        int on=pad_action_down(i);
++        if(on!=pad_action_state[i]){pad_action_state[i]=on;pad_apply_row(pad,i,on);}
++    }
++#else
++    pad_apply_row(pad,pad_bind_find(pad_map,b),dn);
++#endif
++}
+ /* display.c's layout card is offered only with a controller there: SDL's own list too, before the loop has seen its event */
+ static int pad_connected;   /* (the window loop's gamepad, for other threads) */
+ static void pad_close(SDL_Gamepad **pp) {   /* the player's controller let go: nothing it held stays held */
+ 	if (!*pp) return;
+ 	SDL_CloseGamepad(*pp); *pp = 0;
+-	__atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost(); gamepad_touch_release(); buttons = 0; for (int i = 0; i < 4; i++) { sticks[i] = 128; raw_axis[i] = 0; }
+-}
+-static void pad_choose(SDL_Gamepad **pp) {   /* (UI-02b) open the chosen controller, else the first connected one */
+-	int n = 0; SDL_JoystickID *ids = SDL_GetGamepads(&n);
+-	const char *names[16]; const int m = n < 16 ? n : 16;
+-	for (int i = 0; i < m; i++) { const char *nm = SDL_GetGamepadNameForID(ids[i]); names[i] = nm ? nm : ""; }
+-	const int k = device_pick(names, m, pad_want);
+-	const SDL_JoystickID want = k >= 0 ? ids[k] : 0, cur = *pp ? SDL_GetGamepadID(*pp) : 0;
+-	if (want != cur) {
+-		pad_close(pp);
+-		if (want && (*pp = SDL_OpenGamepad(want)) != 0) {
+-			__atomic_store_n(&pad_connected, 1, __ATOMIC_RELAXED);
+-			/* a DS4/DualSense's gyroscope and accelerometer stream only once asked for (SDL's HIDAPI driver) */
+-			int g = SDL_GamepadHasSensor(*pp, SDL_SENSOR_GYRO) && SDL_SetGamepadSensorEnabled(*pp, SDL_SENSOR_GYRO, true);
+-			int a = SDL_GamepadHasSensor(*pp, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(*pp, SDL_SENSOR_ACCEL, true);
+-			pad_gyro = g && a;
+-			fprintf(stderr, "gamepad: %s%s%s%s\n", SDL_GetGamepadName(*pp) ? SDL_GetGamepadName(*pp) : "?", SDL_GetNumGamepadTouchpads(*pp) > 0 ? ", touchpad" : "", pad_gyro ? ", gyro" : "",
+-			        pad_want[0] ? (device_present(names, m, pad_want) ? " (the chosen one)" : " (the chosen one isn't connected: the first one instead)") : "");
+-		}
+-	}
+-	SDL_free(ids);
++	__atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost();
++#ifdef __ANDROID__
++    /* Leave unrelated direct touch, OSB and mouse contacts intact. */
++    pad_clear_physical();pad_menu_clear();
++    for(int i=0;i<TP_FINGERS;i++)tp_down[i]=0;
++    cur_down=cur_mode=lb_held=rb_held=ltrig_on=rtrig_on=ptrig[0]=ptrig[1]=0;
++    cur2_on=cur_used_l=cur_used_r=cur_cross=cur_trig[0]=cur_trig[1]=trig_touch[0]=trig_touch[1]=0;
++    twist_pad=0;twist_down=twist_drag;
++    uint32_t keyboard=0;for(int i=0;i<KB_N;i++)if(kb_binds[i].held)keyboard|=kb_binds[i].bit;
++    buttons=keyboard;
++#else
++    gamepad_touch_release();buttons=0;
++#endif
++    for(int i=0;i<4;i++){sticks[i]=128;raw_axis[i]=0;}
++}
++static void pad_select(SDL_Gamepad **pp,SDL_JoystickID want) {
++    SDL_JoystickID cur=*pp?SDL_GetGamepadID(*pp):0;
++    if(want==cur)return;
++    SDL_Gamepad *next=want?SDL_OpenGamepad(want):0;
++    if(want&&!next)return;
++    pad_close(pp);
++    *pp=next;
++    if(next){
++#ifdef __ANDROID__
++        pad_profile_apply(*pp);
++#endif
++        __atomic_store_n(&pad_connected,1,__ATOMIC_RELAXED);
++        int g=SDL_GamepadHasSensor(*pp,SDL_SENSOR_GYRO)&&SDL_SetGamepadSensorEnabled(*pp,SDL_SENSOR_GYRO,true);
++        int a=SDL_GamepadHasSensor(*pp,SDL_SENSOR_ACCEL)&&SDL_SetGamepadSensorEnabled(*pp,SDL_SENSOR_ACCEL,true);
++        pad_gyro=g&&a;
++        fprintf(stderr,"gamepad: %s%s%s\n",SDL_GetGamepadName(*pp)?SDL_GetGamepadName(*pp):"?",
++                SDL_GetNumGamepadTouchpads(*pp)>0?", touchpad":"",pad_gyro?", gyro":"");
++    }
++}
++static void pad_choose(SDL_Gamepad **pp) {
++    int n=0;SDL_JoystickID *ids=SDL_GetGamepads(&n);
++    if(!ids){pad_select(pp,0);return;}
++#ifdef __ANDROID__
++    if(*pp&&!pad_want[0])for(int i=0;i<n;i++)if(ids[i]==SDL_GetGamepadID(*pp)){SDL_free(ids);return;}
++#endif
++    const char *names[16];const int m=n<16?n:16;
++    for(int i=0;i<m;i++){const char *nm=SDL_GetGamepadNameForID(ids[i]);names[i]=nm?nm:"";}
++    const int k=device_pick(names,m,pad_want);
++    pad_select(pp,k>=0?ids[k]:0);
++    SDL_free(ids);
+ }
+ int window_gamepad_connected(void) { return __atomic_load_n(&pad_connected, __ATOMIC_RELAXED) || (active && SDL_HasGamepad()); }
+ /* keyboard or mouse tried to play the game in the PS TV layout, a controller's only: the notice why, once a run */
+@@ -1670,8 +1819,20 @@
+ 	overlay_toast_titled("Controller layout", "The PS TV layout is for a controller: the bound keys play it, the mouse doesn't. For the mouse, choose touch controls when the game starts (or [F10] > Game > Controller layout).", 10.0);
+ }
+ static void pad_resync(SDL_Gamepad *pad) {   /* L and R as held now (the menu closing): no event says so */
++#ifdef __ANDROID__
++    pad_clear_physical();
++    for(int k=0;k<2;k++)ptrig[k]=pad&&pad_digital[k]&&SDL_GetGamepadAxis(pad,k?SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:SDL_GAMEPAD_AXIS_LEFT_TRIGGER)>=pad_threshold[k]*32767/100;
++    /* Retain only the previously supported shoulder resync; other buttons
++     * need a new press after a menu so its Resume key cannot leak. */
++    for(int k=0;k<2;k++)if(pad){
++        int row=PADB_L+k, bs[]={pad_map[row],pad_alt[row],pad_mod[row]};
++        for(int j=0;j<3;j++)if(bs[j]>=0&&bs[j]<SDL_GAMEPAD_BUTTON_COUNT)pad_physical[bs[j]]=pad_phys_down(pad,bs[j]);
++        pad_action_state[row]=pad_action_down(row);pad_main(pad,k,pad_action_state[row]);
++    }
++#else
+ 	for (int k = 0; k < 2; k++) ptrig[k] = pad && SDL_GetGamepadAxis(pad, k ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER : SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000;
+-	for (int k = 0; k < 2; k++) if (pad) pad_main(pad, k, pad_phys_down(pad, pad_map[PADB_L + k]));   /* (on whatever button each is bound -- PAD-MAP) */
++	for (int k = 0; k < 2; k++) if (pad) pad_main(pad, k, pad_phys_down(pad, pad_map[PADB_L + k]));
++#endif   /* (on whatever button each is bound -- PAD-MAP) */
+ }
+ 
+ typedef struct { void *(*fn)(void *); void *arg; } Game;
+@@ -1995,6 +2156,36 @@
+ 				__atomic_store_n(&vita_chime_background, 0, __ATOMIC_RELAXED);
+ 			}
+ #endif
++#ifdef __ANDROID__
++            /* Hotplug is maintenance, never a pause or menu command. Handle
++             * it even while a menu is up; discard old-device input early. */
++            if(e.type==SDL_EVENT_GAMEPAD_REMOVED){
++                if(pad&&SDL_GetGamepadID(pad)==e.gdevice.which){
++                    pad_close(&pad);pad_back=pad_start=pad_combo_latch=pad_start_solo=0;
++                    pad_choose(&pad);
++                }
++                continue;
++            }
++            if(e.type==SDL_EVENT_GAMEPAD_ADDED){
++                if(!pad)pad_choose(&pad);
++                continue;
++            }
++            SDL_JoystickID event_pad=0;int fresh_pad_input=0;
++            if(e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN||e.type==SDL_EVENT_GAMEPAD_BUTTON_UP){
++                event_pad=e.gbutton.which;fresh_pad_input=e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN;
++            }else if(e.type==SDL_EVENT_GAMEPAD_AXIS_MOTION){
++                event_pad=e.gaxis.which;fresh_pad_input=e.gaxis.value>16000||e.gaxis.value<-16000;
++            }else if(e.type==SDL_EVENT_GAMEPAD_SENSOR_UPDATE)event_pad=e.gsensor.which;
++            else if(e.type==SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN||e.type==SDL_EVENT_GAMEPAD_TOUCHPAD_UP||e.type==SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION)event_pad=e.gtouchpad.which;
++            if(event_pad&&(!pad||SDL_GetGamepadID(pad)!=event_pad)){
++                if(!fresh_pad_input||overlay_android_held())continue;
++                /* Use the controller the player actually operates. Do not
++                 * mistake an old release, sensor event or idle drift for a switch. */
++                pad_select(&pad,event_pad);
++                pad_back=pad_start=pad_combo_latch=pad_start_solo=0;
++                if(!pad||SDL_GetGamepadID(pad)!=event_pad)continue;
++            }
++#endif
+ 			/* _exit, not SDL_Quit()+exit(): the game thread is still running and may be mid-call
+ 			 * into SDL (audio_output, window_present) or guest code; tearing down SDL subsystems
+ 			 * out from under it raced into a SIGSEGV at a null host function pointer. The OS
+@@ -2026,12 +2217,17 @@
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.key == SDLK_F10 || e.key.key == SDLK_AC_BACK) && (!java_menu_owner || overlay_is_open())) { overlay_toggle();   /* (AC_BACK: Android's Back button, main.c's android_start) */ if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE) { if (overlay_is_open()) { if (!overlay_modal_open()) overlay_close(); } else overlay_bar_dismiss(); }   /* (closed: Escape hides the menu bar and its menus; a modal up: it cancels instead -- U6) */
+ 			/* the PS button's row (Guide by default; PAD-MAP: any button, a trigger too) -- not while the menu takes a binding */
+-			{	int ps = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad_map[PADB_PS] >= 0 && e.gbutton.button == pad_map[PADB_PS];
++			{
++#ifdef __ANDROID__
++                int ps=pad_menu_ps_event(&e);
++#else
++                int ps = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad_map[PADB_PS] >= 0 && e.gbutton.button == pad_map[PADB_PS];
+ 				if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (pad_map[PADB_PS] == PAD_TRIGGER_LEFT || pad_map[PADB_PS] == PAD_TRIGGER_RIGHT)
+ 				    && e.gaxis.axis == (pad_map[PADB_PS] == PAD_TRIGGER_LEFT ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+ 					static int was[2]; const int k = pad_map[PADB_PS] == PAD_TRIGGER_RIGHT, now = was[k] ? e.gaxis.value > 8000 : e.gaxis.value > 12000;
+ 					ps = now && !was[k]; was[k] = now;
+ 				}
++#endif
+ 				if (ps && !overlay_pad_capturing() && (!java_menu_owner || overlay_is_open())) { overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
+ 			}
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) pad_back = 1;
+@@ -2128,9 +2324,11 @@
+ 					if (dn) { kbm_used(); kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the key %s", SDL_GetKeyName(e.key.key)); }
+ 				}
+ 			}
++#ifndef __ANDROID__
+ 			if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) pad_close(&pad);
+ 			if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_choose(&pad);   /* (UI-02b: the chosen one, else the first) */
+ 			if (e.type == SDL_EVENT_GAMEPAD_ADDED) overlay_pad_added();   /* (HINT-01: its menu buttons, briefly) */
++#endif
+ 			if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
+ 				if (e.gsensor.sensor == SDL_SENSOR_ACCEL) motion_feed_accel(e.gsensor.data, e.gsensor.sensor_timestamp);
+ 				else if (e.gsensor.sensor == SDL_SENSOR_GYRO) motion_feed_gyro(e.gsensor.data, e.gsensor.sensor_timestamp);
+@@ -2146,8 +2344,15 @@
+ 			if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+ 				/* a trigger is pressed past ~37%, released under ~24% (no chatter at the edge) */
+ 				const int k = e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, was = ptrig[k];
++#ifdef __ANDROID__
++                int press=pad_threshold[k]*32767/100, release=(pad_threshold[k]>12?pad_threshold[k]-12:0)*32767/100;
++                if(!pad_digital[k])ptrig[k]=0;
++                else if(!was&&e.gaxis.value>=press)ptrig[k]=1;
++                else if(was&&e.gaxis.value<=release)ptrig[k]=0;
++#else
+ 				if (!was && e.gaxis.value > 12000) ptrig[k] = 1;
+ 				else if (was && e.gaxis.value < 8000) ptrig[k] = 0;
++#endif
+ 				if (ptrig[k] != was) pad_press(pad, k ? PAD_TRIGGER_RIGHT : PAD_TRIGGER_LEFT, ptrig[k]);   /* (PAD-MAP: a trigger is a button of the mapping) */
+ 			}
+ 			if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN || e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION || e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP) {
+@@ -2219,7 +2424,11 @@
+ 		{	/* keyboard + mouse, once a loop: which scheme, the capture, WASD as the left stick, the look's stand-in */
+ 			static uint64_t last; uint64_t t = now_us(); double dt = last ? (t - last) / 1e6 : 0; last = t;
+ 			if (dt > 0.1) dt = 0.1;
+-			static int loaded; if (!loaded) { loaded = 1; kb_reload(); pad_reload(); }
++			static int loaded; if (!loaded) { loaded = 1; kb_reload(); pad_reload();
++#ifdef __ANDROID__
++                pad_profile_apply(pad);
++#endif
++            }
+ 			if (pad_rechoose) { pad_rechoose = 0; pad_choose(&pad); }   /* (UI-02b: "pad_device" read anew -- at start, and as the menu closes) */
+ 			char mb[8]; const char *mode = settings_str("input_mode", "auto", mb, sizeof mb);
+ 			int on = !strcmp(mode, "kbm") ? 1 : !strcmp(mode, "pad") ? 0 : kbm_auto;
+@@ -2445,6 +2654,9 @@
+ 			if (was_open && !open) {
+ 				overlay_input_lost();   /* (a press that closed it -- Cross on Resume -- is released to the game: ImGui must not keep it held) */
+ 				kb_reload(); pad_reload();   /* (the Controls page may have rebound keys, or the "L and R buttons" swap changed the pad's defaults) */
++#ifdef __ANDROID__
++                pad_profile_apply(pad);
++#endif
+ 				for (int i = 0; i < 4; i++) raw_axis[i] = pad ? SDL_GetGamepadAxis(pad, (SDL_GamepadAxis)i) : 0;
+ 				stick_set(0); stick_set(1);   /* (UI-04b; with no pad: 128, as before) */
+ 				pad_resync(pad);   /* and L and R: one held through the menu sends no new event (the other pair, held through, waits for a new press) */

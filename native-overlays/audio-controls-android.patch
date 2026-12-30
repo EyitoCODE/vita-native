@@ -1,0 +1,319 @@
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -1185,8 +1185,42 @@
+ static pthread_mutex_t vita_audio_lock = PTHREAD_MUTEX_INITIALIZER;
+ static unsigned vita_audio_generation[8];
+ static int vita_paused_stream[8];
++static int vita_audio_focus=100; /* Android host primes before guest start */
++static float vita_base_gain[8];
++static SDL_AudioDeviceID vita_explicit_device[8];
++static uint64_t vita_route_check[8];
++static int vita_route_missing[8];
++static int vita_audio_frames(void) {
++    const char *v=getenv("VITANATIVE_AUDIO_FRAMES");
++    int n=v?atoi(v):0;
++    if(n==128||n==256||n==512||n==1024||n==2048)return n;
++    /* Preserve original title-specific hint when no explicit adjustment. */
++    return getenv("RECOMP_AUDIO_FRAMES")?atoi(getenv("RECOMP_AUDIO_FRAMES")):256;
++}
++static float vita_focus_gain(void){return (float)__atomic_load_n(&vita_audio_focus,__ATOMIC_RELAXED)/100.0f;}
++static float vita_gain_value(float game) {
++    const char *m=getenv("VITANATIVE_AUDIO_MASTER"),*mute=getenv("VITANATIVE_AUDIO_MUTE");
++    float master=m?(float)atof(m):1.0f;
++    if(!isfinite(master)||master<0||master>1)master=1;
++    if(!isfinite(game))game=1;
++    if(game<0)game=0;if(game>1)game=1;
++    return mute&&!strcmp(mute,"1")?0:master*game;
++}
+ #define AUDIO_LOCK() pthread_mutex_lock(&vita_audio_lock)
+ #define AUDIO_UNLOCK() pthread_mutex_unlock(&vita_audio_lock)
++/* Focus loss changes only the game's private logical streams, not guest clock,
++ * Android routing or global mixer. SDL/Android handles the physical route. */
++JNIEXPORT void JNICALL Java_dev_vitanative_library_GameplayAudioFocus_setNativeFocus(
++        JNIEnv *env,jclass cls,jint level) {
++    (void)env;(void)cls;if(level<0||level>100)return;
++    AUDIO_LOCK();
++    int old=__atomic_exchange_n(&vita_audio_focus,(int)level,__ATOMIC_RELAXED);
++    for(int i=0;i<nstreams;i++)if(streams[i]){
++        SDL_SetAudioStreamGain(streams[i],vita_base_gain[i]*vita_focus_gain());
++        if(level==0&&old!=0)SDL_ClearAudioStream(streams[i]);
++    }
++    AUDIO_UNLOCK();
++}
+ /* Clear pending samples immediately, including ports whose guest thread
+  * has already stopped submitting. Pausing the private logical SDL devices
+  * never touches Android's global volume or any other app's audio. */
+@@ -1209,10 +1243,112 @@
+ #define AUDIO_UNLOCK() ((void)0)
+ #endif
+ static int av_applied[8];   /* (defined with its initialiser below, at the A/V sync) */
++static float vita_game_base_volume(void) {
++    const char *override=getenv("RECOMP_VOLUME");
++    float v=override?(float)atof(override):(float)settings_float("volume",1.0);
++#ifdef __ANDROID__
++    return vita_gain_value(v);
++#else
++    return v;
++#endif
++}
+ static float vita_game_audio_volume(void) {
+-	const char *override = getenv("RECOMP_VOLUME");
+-	return override ? (float)atof(override) : (float)settings_float("volume", 1.0);
+-}
++#ifdef __ANDROID__
++    return vita_game_base_volume()*vita_focus_gain();
++#else
++    return vita_game_base_volume();
++#endif
++}
++#ifdef __ANDROID__
++/* Device IDs are SDL's physical enumeration, never Android's transient IDs.
++ * Select only one exact match; default playback migrates with system routing. */
++static SDL_AudioDeviceID vita_output_device(void){
++    const char *wanted=getenv("VITANATIVE_AUDIO_OUTPUT");
++    if(!wanted||!*wanted)return SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
++    int n=0,matches=0;SDL_AudioDeviceID found=0;
++    SDL_AudioDeviceID *ids=SDL_GetAudioPlaybackDevices(&n);
++    for(int i=0;ids&&i<n;i++){
++        const char *label=SDL_GetAudioDeviceName(ids[i]);
++        if(label&&!strcmp(label,wanted)){found=ids[i];matches++;}
++    }
++    SDL_free(ids);
++    return matches==1?found:SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
++}
++static void vita_audio_format(int slot,SDL_AudioStream *stream,uint32_t freq){
++    SDL_AudioSpec ds;int frames=0;adev_frames[slot]=0;
++    if(SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream),&ds,&frames)&&ds.freq>0&&frames>0)
++        adev_frames[slot]=(int)((int64_t)frames*freq/ds.freq);
++}
++/* Called with AUDIO_LOCK. Explicit devices are not necessarily migrated by
++ * SDL when physically disconnected. Check at bounded cadence and replace
++ * with a default-route stream without releasing the guest's port handle.
++ * If opening temporarily fails, the caller drops/paces PCM and retries; it
++ * must never wait forever on a disconnected device's queue. */
++static int vita_audio_route_ready(int slot) {
++    uint64_t now=SDL_GetTicks();
++    if(now<vita_route_check[slot])return !vita_route_missing[slot];
++    vita_route_check[slot]=now+250;
++    if(!vita_explicit_device[slot]){
++        vita_audio_format(slot,streams[slot],afreq[slot]);return 1;
++    }
++    if(!vita_route_missing[slot]){
++        int n=0,found=0;SDL_AudioDeviceID *ids=SDL_GetAudioPlaybackDevices(&n);
++        for(int i=0;ids&&i<n;i++)if(ids[i]==vita_explicit_device[slot])found=1;
++        SDL_free(ids);
++        if(found){vita_audio_format(slot,streams[slot],afreq[slot]);return 1;}
++    }
++    vita_route_missing[slot]=1;
++    SDL_AudioSpec want={SDL_AUDIO_S16,(int)achan[slot],(int)afreq[slot]};
++    SDL_AudioStream *replacement=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&want,0,0);
++    if(!replacement){SDL_ClearAudioStream(streams[slot]);return 0;}
++    SDL_SetAudioStreamGain(replacement,vita_base_gain[slot]*vita_focus_gain());
++    const int held=overlay_game_paused();
++    if(!held&&!SDL_ResumeAudioStreamDevice(replacement)){
++        SDL_DestroyAudioStream(replacement);return 0;
++    }
++    SDL_DestroyAudioStream(streams[slot]);streams[slot]=replacement;
++    ++vita_audio_generation[slot];vita_paused_stream[slot]=held;
++    vita_explicit_device[slot]=0;vita_route_missing[slot]=0;
++    av_applied[slot]=-1;vita_audio_format(slot,replacement,afreq[slot]);
++    SDL_Log("Vita audio output disconnected; using default playback");
++    return 1;
++}
++/* Optional short, pitch-preserving overlap splice: choose a low-error splice
++ * near the centre, crossfade two overlapping waveform segments, and add or
++ * remove at most 2% of frames. No oscillator, pitch resampling or enhancement.
++ * Only for bounded complete S16 mono/stereo buffers under explicit opt-in. */
++static bool vita_audio_stretch(SDL_AudioStream *stream,const void *pcm,uint32_t bytes,
++        uint32_t channels,int direction) {
++    if(!pcm||((uintptr_t)pcm%sizeof(int16_t))||!channels||channels>2||bytes%(2*channels)||!direction)return false;
++    int frames=(int)(bytes/(2*channels));if(frames<128||frames>4096)return false;
++    int delta=frames/50,fade=frames/8;if(fade>32)fade=32;
++    if(delta<2)return false;
++    int shift=direction>0?-delta:delta, out_frames=frames-shift;
++    const int16_t *src=pcm;
++    int best=frames/2;uint64_t score=UINT64_MAX;
++    /* Compare corresponding waveform regions across both channels.
++     * Bounds hold for every candidate even at the smallest eligible buffer. */
++    for(int at=frames/3;at<=frames*2/3;at+=4){
++        if(at+shift<0||at+shift+fade>frames||at+fade>frames)continue;
++        uint64_t error=0;
++        for(int j=0;j<fade;j++)for(unsigned ch=0;ch<channels;ch++){
++            int d=(int)src[(at+j)*channels+ch]-(int)src[(at+shift+j)*channels+ch];
++            error+=(uint64_t)((int64_t)d*d);
++        }
++        if(error<score){score=error;best=at;}
++    }
++    if(score==UINT64_MAX)return false;
++    int16_t *dst=malloc((size_t)out_frames*channels*2);if(!dst)return false;
++    memcpy(dst,src,(size_t)best*channels*2);
++    for(int j=0;j<fade;j++)for(unsigned ch=0;ch<channels;ch++)
++        dst[(best+j)*channels+ch]=(int16_t)(((int)src[(best+j)*channels+ch]*(fade-1-j)
++            +(int)src[(best+shift+j)*channels+ch]*j)/(fade-1));
++    int end=best+shift+fade;
++    memcpy(dst+(best+fade)*channels,src+end*channels,(size_t)(frames-end)*channels*2);
++    bool ok=SDL_PutAudioStreamData(stream,dst,out_frames*(int)channels*2);
++    free(dst);return ok;
++}
++#endif
+ #ifdef __ANDROID__
+ #include "vita_trophy_chime.h"
+ /* The trophy thread posts a short-lived signal. One game output port claims it.
+@@ -1385,13 +1521,27 @@
+ 	SDL_AudioSpec want = {SDL_AUDIO_S16, (int)channels, (int)freq};
+ 	/* the device's own buffer, in sample frames (before the first stream opens it): small, so what the
+ 	 * game hears as "played" is close to what the speakers play (RECOMP_AUDIO_FRAMES overrides) */
+-	if (!nstreams) SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, getenv("RECOMP_AUDIO_FRAMES") ? getenv("RECOMP_AUDIO_FRAMES") : "256");
+-	SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, 0, 0);
++	#ifdef __ANDROID__
++    if(!nstreams){char hint[24];snprintf(hint,sizeof hint,"%d",vita_audio_frames());
++        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,hint);}
++    SDL_AudioDeviceID route=vita_output_device();
++    SDL_AudioStream *s=SDL_OpenAudioDeviceStream(route,&want,0,0);
++    if(!s&&route!=SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK){
++        route=SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;s=SDL_OpenAudioDeviceStream(route,&want,0,0);
++    }
++#else
++    if (!nstreams) SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, getenv("RECOMP_AUDIO_FRAMES") ? getenv("RECOMP_AUDIO_FRAMES") : "256");
++    SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, 0, 0);
++#endif
+ 	if (!s) { fprintf(stderr, "    audio: no playback device (%s, driver %s): the game runs silent\n", SDL_GetError(), SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none"); AUDIO_UNLOCK(); return 0; }
+ #ifdef __ANDROID__
+     ++vita_audio_generation[slot];
++    vita_explicit_device[slot]=route==SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK?0:route;
++    vita_route_check[slot]=0;vita_route_missing[slot]=0;
++    vita_base_gain[slot]=vita_game_base_volume();
++    SDL_SetAudioStreamGain(s,vita_base_gain[slot]*vita_focus_gain());
+     vita_paused_stream[slot] = overlay_game_paused() ? 1 : 0;
+-    if (!vita_paused_stream[slot]) SDL_ResumeAudioStreamDevice(s);
++    if (!vita_paused_stream[slot]&&!SDL_ResumeAudioStreamDevice(s))vita_paused_stream[slot]=1;
+ #else
+ 	SDL_ResumeAudioStreamDevice(s);
+ #endif
+@@ -1419,6 +1569,7 @@
+ #ifdef __ANDROID__
+     ++vita_audio_generation[dev-1];
+     vita_paused_stream[dev-1]=0;
++    vita_explicit_device[dev-1]=0;vita_route_missing[dev-1]=0;vita_route_check[dev-1]=0;
+ #endif
+     AUDIO_UNLOCK();
+ #ifdef __ANDROID__
+@@ -1480,6 +1631,12 @@
+ 		return;
+ 	}
+ #ifdef __ANDROID__
++    if(!vita_audio_route_ready(dev-1)){
++        uint64_t ms=afreq[dev-1]&&achan[dev-1]?(uint64_t)bytes*1000/(2*achan[dev-1]*afreq[dev-1]):1;
++        AUDIO_UNLOCK();int b=sched_block_begin();SDL_Delay(ms>100?100:ms<1?1:(uint32_t)ms);
++        if(b)sched_block_end();return;
++    }
++    s=streams[dev-1];generation=vita_audio_generation[dev-1];
+     if (vita_paused_stream[dev-1]) {
+         if (!SDL_ResumeAudioStreamDevice(s)) {
+             AUDIO_UNLOCK();
+@@ -1499,7 +1656,34 @@
+ 	static float applied[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+ 	float vol = vita_game_audio_volume();
+ 	if (vol < 0) vol = 0; if (vol > 1) vol = 1;
+-	if (vol != applied[dev - 1]) { SDL_SetAudioStreamGain(s, vol); applied[dev - 1] = vol; }
++	#ifdef __ANDROID__
++    vita_base_gain[dev-1]=vita_game_base_volume();
++    /* Focus callback and recreated streams can change gain independently of
++     * the last volume; compare the actual stream gain, not a stale slot cache. */
++    vol=vita_base_gain[dev-1]*vita_focus_gain();
++    if(SDL_GetAudioStreamGain(s)!=vol)SDL_SetAudioStreamGain(s,vol);
++    (void)applied;
++#else
++    if (vol != applied[dev - 1]) { SDL_SetAudioStreamGain(s, vol); applied[dev - 1] = vol; }
++#endif
++	/* pacing: the call returns once at most `depth` buffers wait behind the one playing -- the Vita's
++	 * output is double-buffered (one pending), and a game times its cutscenes by the buffers it has
++	 * handed over. Three (until 2026-10-09) put Uncharted's dialogue port (1024-sample buffers) up to
++	 * ~85 ms behind the lips. settings "audio_buffers" 1..4 (default 1; RECOMP_AUDIO_QUEUE wins): more if
++	 * a slow machine crackles. The pacing sleep gives the guest thread's run slot up (RECOMP_SCHED). */
++	static int depth = -1;
++	if (depth < 0) {
++#ifdef __ANDROID__
++        const char *requested=getenv("VITANATIVE_AUDIO_QUEUE");
++        if(requested)depth=atoi(requested);else
++#endif
++        depth=getenv("RECOMP_AUDIO_QUEUE")?atoi(getenv("RECOMP_AUDIO_QUEUE")):settings_int("audio_buffers",1);
++        /* Auto keeps the original single-pending-buffer pacing with the
++         * actual SDL device buffer. Explicit presets/manual depth 1..4. */
++        if(depth<1)depth=1;if(depth>4)depth=4;
++    }
++	/* and at least one device buffer (its real size) plus one of these ahead: audio_pace.h */
++	int margin = audio_pace_margin(depth, (int)bytes, adev_frames[dev - 1] * (int)achan[dev - 1] * 2);
+ 	/* the audio delay: av_auto_delay's measured A/V sync (plus settings.ini's "audio_sync_trim_ms" fine-tune),
+ 	 * that much audio held in the port's queue beyond the pacing depth, so everything the game hands over
+ 	 * reaches the speakers that much later while the game's own timing (the buffers it has handed over)
+@@ -1514,7 +1698,13 @@
+ 		{	/* this port's own latency for the new buffer, our delay excluded (av_auto_delay) */
+ 			float bpms = (float)afreq[dev - 1] / 1000.0f * (float)frame, held = av_applied[dev - 1] > 0 ? (float)av_applied[dev - 1] * bpms : 0;
+ 			float lat = ((float)q - held) / bpms; if (lat < 0) lat = 0;
+-			lat += (float)dev_frames * 1000.0f / (float)afreq[dev - 1];
++			#ifdef __ANDROID__
++            int measured=adev_frames[dev-1]>0?adev_frames[dev-1]:vita_audio_frames();
++            lat+=(float)measured*1000.0f/(float)afreq[dev-1];
++            (void)dev_frames;
++#else
++            lat += (float)dev_frames * 1000.0f / (float)afreq[dev - 1];
++#endif
+ 			av_audio_ms[dev - 1] += (lat - av_audio_ms[dev - 1]) * 0.05f;
+ 		}
+ 		int dms = av_auto_delay(dev - 1);
+@@ -1538,23 +1728,30 @@
+ 			}
+ 		}
+ 	}
+-	#ifdef __ANDROID__
+-	if (!vita_trophy_chime_mix(dev, s, buf, bytes, afreq[dev - 1], achan[dev - 1], vol))
+-#endif
+-		SDL_PutAudioStreamData(s, buf, (int)bytes);
++    #ifdef __ANDROID__
++    if (!vita_trophy_chime_mix(dev,s,buf,bytes,afreq[dev-1],achan[dev-1],vol)) {
++        const char *stretch=getenv("VITANATIVE_AUDIO_STRETCH");
++        int queued=SDL_GetAudioStreamQueued(s),direction=0;
++        /* Correction only around the existing delay target; leave guest
++         * buffer accounting and the normal pacing budget unchanged. */
++        if(stretch&&!strcmp(stretch,"1")&&extra>0&&vol>0&&queued>=0&&bytes<=16384){
++            /* Compare pre-submit queued bytes against the expected queue
++             * after one guest buffer was consumed, not the delay alone. */
++            int expected=extra+(margin>(int)bytes?margin-(int)bytes:0);
++            int deadband=(int)bytes/2;
++            if(queued>expected+deadband)direction=-1;
++            else if(queued<expected-deadband)direction=1;
++        }
++        if(!vita_audio_stretch(s,buf,bytes,achan[dev-1],direction))
++            SDL_PutAudioStreamData(s,buf,(int)bytes);
++    }
++#else
++    SDL_PutAudioStreamData(s,buf,(int)bytes);
++#endif
+ 	{	uint32_t ms = 0;
+ 		for (int i = 0; i < nstreams; i++) { if (!streams[i]) continue; int q = SDL_GetAudioStreamQueued(streams[i]);   /* (a released port's slot: no stream) */ uint32_t bps = achan[i] * 2 * (afreq[i] / 1000); if (bps) ms += (uint32_t)q / bps; }
+ 		metrics_set_audio(ms, (uint32_t)nstreams, underruns);
+ 	}
+-	/* pacing: the call returns once at most `depth` buffers wait behind the one playing -- the Vita's
+-	 * output is double-buffered (one pending), and a game times its cutscenes by the buffers it has
+-	 * handed over. Three (until 2026-10-09) put Uncharted's dialogue port (1024-sample buffers) up to
+-	 * ~85 ms behind the lips. settings "audio_buffers" 1..4 (default 1; RECOMP_AUDIO_QUEUE wins): more if
+-	 * a slow machine crackles. The pacing sleep gives the guest thread's run slot up (RECOMP_SCHED). */
+-	static int depth = -1;
+-	if (depth < 0) { depth = getenv("RECOMP_AUDIO_QUEUE") ? atoi(getenv("RECOMP_AUDIO_QUEUE")) : settings_int("audio_buffers", 1); if (depth < 1) depth = 1; if (depth > 4) depth = 4; }
+-	/* and at least one device buffer (its real size) plus one of these ahead: audio_pace.h */
+-	int margin = audio_pace_margin(depth, (int)bytes, adev_frames[dev - 1] * (int)achan[dev - 1] * 2);
+ #ifdef __ANDROID__
+     int queued = SDL_GetAudioStreamQueued(s);
+     AUDIO_UNLOCK();
+@@ -1564,6 +1761,10 @@
+             while (overlay_game_paused()) SDL_Delay(5);
+             AUDIO_LOCK();
+             int same = streams[dev-1] == s && vita_audio_generation[dev-1] == generation;
++            if(same&&vita_explicit_device[dev-1]){
++                int ready=vita_audio_route_ready(dev-1);
++                same=ready&&streams[dev-1]==s&&vita_audio_generation[dev-1]==generation;
++            }
+             queued = same ? SDL_GetAudioStreamQueued(s) : 0;
+             AUDIO_UNLOCK();
+             if (!same || queued <= margin + extra) break;

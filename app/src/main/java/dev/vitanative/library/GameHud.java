@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -19,16 +18,26 @@ import java.util.Locale;
 /** Game flips measure guest frame production. Posted frames are not panel refreshes. */
 public final class GameHud extends View {
     static native long snapshot(long[] times);
-    private static native long shaderCounts();
-    private static native long pipelineCounts();
+    static native long shaderCounts();
+    static native long pipelineCounts();
+    static native long renderDimensions();
+    private boolean renderTelemetry = true, frameTelemetry = true;
+    private String renderBuffer = "-";
     private boolean pipelineTelemetry = true;
+    private long priorShaderMiss=-1, priorLivePipeline=-1;
+    private String shaderActivity="-", pipelineActivity="-";
+    private static String activity(long previous,long total) {
+        return previous >=0 && total>=previous ? "+"+(total-previous)+" / "+total : Long.toString(total);
+    }
     private String pipelineColumns() {
         if (pipelineTelemetry) {
             try {
-                long totals = pipelineCounts();
-                return (totals >>> 32) + "," + (totals & 0xffffffffL);
+                long totals = pipelineCounts(), live = totals & 0xffffffffL;
+                pipelineActivity = activity(priorLivePipeline, live);
+                priorLivePipeline = live;
+                return (totals >>> 32) + "," + live;
             } catch (UnsatisfiedLinkError olderRuntime) {
-                pipelineTelemetry = false;
+                pipelineTelemetry = false; pipelineActivity = "-";
             }
         }
         return ",";
@@ -39,37 +48,35 @@ public final class GameHud extends View {
         if (shaderTelemetry) {
             try {
                 long counters = shaderCounts();
-                long hits = counters >>> 32;
-                return hits + "," + ((counters & 0xffffffffL) - hits);
+                long hits = counters >>> 32, misses = Math.max(0,(counters & 0xffffffffL) - hits);
+                shaderActivity = activity(priorShaderMiss, misses);
+                priorShaderMiss = misses;
+                return hits + "," + misses;
             } catch (UnsatisfiedLinkError olderRuntime) {
-                shaderTelemetry = false;
+                shaderTelemetry = false; shaderActivity = "-";
             }
         }
         return ",";
     }
-    private static final String[] LABELS = {"GPU", "CPU clock", "Temp", "Power", "Battery", "Game", "RAM"};
-    private final int[] rows = new int[12];
-    private final int fullHeight;
-    private final boolean showSensors;
-    private static final int SUMMARY_SCHEMA = 2;
-    private static final String SUMMARY_HEADER =
-            "elapsed_ms,game_fps,generated_fps,posted_fps,frame_ms,low_1pct,low_0_1pct,hitches_50ms,engine,"
-            + "spirv_hits_total,runtime_translations_total,pipelines_prepared_total,pipelines_live_total,"
-            + "session_elapsed_ms,long_stalls_over_500ms,overwritten_intervals,schema_version";
-    private final long sessionStart = SystemClock.elapsedRealtime();
+    private final int[] rows = new int[HudMetrics.COUNT], columns = new int[HudMetrics.COUNT];
+    private int fullHeight=64, fullWidth=320;
+    private int metricMask; // UI-thread owned; sensor worker receives a snapshot
+    private final HudMetrics.Theme theme;
+    private final boolean showFgCounters;
     private final long[] times = new long[HudFrameSamples.RING_SIZE];
     private final HudFrameSamples frameSamples = new HudFrameSamples();
     private final java.util.function.LongConsumer acceptFrame = this::acceptFrame;
-    private boolean foreground, sessionHeld, newTraceSegment;
-    private final GuestFrameTrace guestTrace = new GuestFrameTrace();
-    private long[] pendingGuestTrace;
+    private static final java.util.function.LongConsumer IGNORE_FRAME = ns -> {};
+    private boolean foreground, sessionHeld;
+    private final PerformanceLog performance;
     private final float[] history = new float[4096], sorted = new float[4096];
-    private final java.util.ArrayDeque<String> recording = new java.util.ArrayDeque<>();
     private final HudSensors sensors = new HudSensors();
     private final java.util.concurrent.atomic.AtomicBoolean sampling = new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile long sensorEpoch, completedSensorEpoch = -1;
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path traces = new Path(), bolt = new Path();
-    private static final int WIDTH = 320, FPS_HEIGHT = 64, BASIC_HEIGHT = 104;
+    private static final int WIDTH = 444, FPS_HEIGHT = 92, LINE = 54;
+    private static final int BASIC_HEIGHT = FPS_HEIGHT + LINE * (HudMetrics.BASIC_SYSTEM.length + 2);
+    private final android.graphics.Path trace = new android.graphics.Path();
     private final float desiredScale;
     private float scale;
     private final boolean right, bottom;
@@ -77,61 +84,47 @@ public final class GameHud extends View {
     private final String placementKey;
     private final int touchSlop;
     private float fractionX, fractionY, downX, downY, startX, startY;
+    private int cardX, cardY, dragX, dragY;
+    private boolean dragFramePosted;
+    private final Runnable dragFrame = this::applyDragFrame;
     private int touchPointer = -1;
     private boolean dragging, tapEligible;
     private ViewGroup container;
     private final int[] location = new int[2];
     private final OnLayoutChangeListener containerLayout = (v, l, t, r, b, ol, ot, or, ob) -> {
-        if ((r - l) != (or - ol) || (b - t) != (ob - ot)) layoutCard();
+        if ((r - l) != (or - ol) || (b - t) != (ob - ot)) { cancelTouch(); layoutCard(); }
     };
     private final String driver;
     private final int background;
     private final Runnable tick = this::sample;
     private int cursor, count;
     private HudPresentation.Mode mode;
+    private HudPresentation.Mode rememberedMode=HudPresentation.Mode.FPS_ONLY;
+    record OverlayState(HudPresentation.Mode displayed,HudPresentation.Mode remembered) {}
     private long last, generated, posted, nextResources;
-    private String fps = "-", low = "-", frame = "-";
+    private String fps = "-", low = "-", frame = "-", generatedFps = "-", postedFps = "-";
+    private boolean generatedPostedCounter, previousGeneratedPosted;
+    private long lastCounterSession = -1;
     private boolean slow;
     private final Activity activity;
-    private static native void conserve(boolean enabled);
-    private boolean saving;
-    private int clearSamples;
-    private final Runnable guard = new Runnable() {
-        @Override public void run() {
-            if (!isAttachedToWindow() || getWindowVisibility() != VISIBLE) return;
-            boolean limited = GraphicsPolicy.constrained(activity);
-            if (limited) clearSamples = 0;
-            else if (saving && ++clearSamples < 3) limited = true;
-            saving = limited;
-            FrameGeneration.setConserving(saving);
-            try { conserve(saving); }
-            catch (UnsatisfiedLinkError olderRuntime) { /* Frame generation still responds. */ }
-            postDelayed(this, 5000);
-        }
-    };
 
-    public GameHud(Activity activity) {
+    public GameHud(Activity activity, PerformanceLog performance) {
         super(activity);
         this.activity = activity;
+        this.performance = performance;
         Intent intent = activity.getIntent();
-        int mask = intent.getIntExtra("vita_hud_mask", 0) & 4095;
-        showSensors = mask == 0 || (mask & 0x7f0) != 0;
-        // Selected Full metrics retain their existing bit assignments. FPS and
-        // graph, when shown, align exactly with the FPS-only and Basic cards.
-        if (mask == 0 || (mask & 1) != 0) rows[0] = 46;
-        if (mask == 0 || (mask & 2) != 0) rows[1] = 86;
-        int y = rows[1] != 0 ? rows[1] : rows[0] != 0 ? rows[0] : 10;
-        for (int i=2; i<rows.length; i++) {
-            if (mask != 0 && (mask & (1 << i)) == 0) continue;
-            y += (i == 2 && rows[1] != 0) ? 47 : (i == 6 || i == 11) && y > 10 ? 50 : 36;
-            rows[i] = y;
-        }
-        fullHeight = Math.max(FPS_HEIGHT, y + 25);
+        showFgCounters = intent.getBooleanExtra("vita_lsfg", false) || intent.getBooleanExtra("vita_zerofg", false);
+        metricMask = HudMetrics.decode(intent.getIntExtra("vita_hud_mask", 0));
+        int palette=intent.getIntExtra("vita_hud_color",1);
+        theme=palette==1?new HudMetrics.Theme(0xff0b1326,0xff344660,0xfff1f5ff,0xffb5c4dc,0xff6af2cf)
+                :HudMetrics.theme(palette);
         var options = intent.getBundleExtra("dev.vitanative.graphics.v1");
         mode = HudPresentation.fromSetting(options == null ? 1 : options.getInt("fps_overlay", 1));
+        if (mode != HudPresentation.Mode.OFF) rememberedMode=mode;
         int size = intent.getIntExtra("vita_hud_size", 2);
         var display = getResources().getDisplayMetrics();
-        desiredScale = display.density * (size == 1 ? 0.33f : size == 3 ? 0.57f : 0.45f);
+        desiredScale = display.density * (size == 1 ? 0.36f : size == 3 ? 0.62f : 0.5f);
+        layoutMetrics(display.widthPixels, display.heightPixels);
         scale = fittedScale(display.widthPixels, display.heightPixels);
         int position = Math.max(1, Math.min(4, intent.getIntExtra("vita_hud_position", 1)));
         right = position % 2 == 0;
@@ -144,24 +137,12 @@ public final class GameHud extends View {
         touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
         int opacity = intent.getIntExtra("vita_hud_opacity", 2);
         background = opacity == 1 ? 140 : opacity == 3 ? 255 : 217;
-        pen.setTypeface(android.graphics.Typeface.create("sans-serif", 0));
+        pen.setTypeface(android.graphics.Typeface.MONOSPACE);
         pen.setTextSize(26);
         String name = intent.getStringExtra("vita_driver_name");
         driver = android.text.TextUtils.ellipsize(name == null || name.isEmpty() ? "System driver" : name,
                 new android.text.TextPaint(pen), 284, android.text.TextUtils.TruncateAt.END).toString();
-        for (int i = 0; i < 6; i++) {
-            float x = 28 + i*28;
-            traces.moveTo(x, 0);
-            traces.lineTo(x, 172 - i*15);
-            traces.lineTo(x+82, 254 - i*15);
-            traces.lineTo(x+82, 318 - i*15);
-            traces.lineTo(x+242, 478 - i*15);
-            traces.lineTo(x+242, 520);
-            traces.addCircle(x, 56 + i*9, 9, Path.Direction.CW);
-        }
-        bolt.moveTo(1,-12); bolt.lineTo(-8,2); bolt.lineTo(-1,2);
-        bolt.lineTo(-3,12); bolt.lineTo(9,-3); bolt.lineTo(2,-3); bolt.close();
-        setClickable(true);
+        setClickable(true); // Tap cycles visible detail; drag retains existing placement.
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         updateModeView();
@@ -175,15 +156,46 @@ public final class GameHud extends View {
 
     public void setOverlaySetting(int setting) {
         HudPresentation.Mode next = HudPresentation.fromSetting(setting);
+        if (next != HudPresentation.Mode.OFF) rememberedMode=next;
         if (next == mode) return;
         boolean discontinuity = mode == HudPresentation.Mode.OFF || next == HudPresentation.Mode.OFF;
+        cancelTouch();
+        boolean minimalTransition = mode == HudPresentation.Mode.FPS_ONLY || next == HudPresentation.Mode.FPS_ONLY;
         mode = next;
+        sensorEpoch++;
+        nextResources = 0;
+        last = 0;
+        lastCounterSession = -1;
+        generatedFps = postedFps = "-";
+        if (minimalTransition) { count = cursor = 0; low = frame = "-"; slow = false; }
         updateModeView();
         restart(discontinuity);
     }
 
-    public void cycle() {
-        setOverlaySetting(HudPresentation.next(mode, true).setting);
+    /** Session-only visibility toggle. Do not change prefs or metric choices. */
+    public boolean toggleOverlay() {
+        setOverlaySetting(mode==HudPresentation.Mode.OFF ? rememberedMode.setting : HudPresentation.Mode.OFF.setting);
+        return mode != HudPresentation.Mode.OFF;
+    }
+
+    public boolean overlayEnabled(){return mode != HudPresentation.Mode.OFF;}
+
+    OverlayState overlayState(){return new OverlayState(mode,rememberedMode);}
+    void restoreOverlayState(OverlayState state) {
+        setOverlaySetting(state.displayed().setting);
+        rememberedMode=state.remembered();
+    }
+
+    int metricSetting(){return HudMetrics.encode(metricMask);}
+    void setMetricSetting(int stored) {
+        if (!HudMetrics.validStored(stored)) throw new IllegalArgumentException("Invalid overlay metrics");
+        int selected=HudMetrics.decode(stored);
+        if (selected==metricMask) return;
+        cancelTouch();
+        metricMask=selected;
+        sensorEpoch++;
+        nextResources=0;
+        restart(false);
     }
 
     private void updateModeView() {
@@ -194,22 +206,47 @@ public final class GameHud extends View {
             case BASIC -> "Basic";
             case FULL -> "Full";
         };
-        setContentDescription("Performance overlay: " + label + ". Tap to change detail.");
+        setContentDescription(getResources().getString(R.string.quick_overlay_accessible,label));
     }
 
     private int heightUnits() {
         return switch (mode) {
-            case BASIC -> BASIC_HEIGHT;
+            case BASIC -> BASIC_HEIGHT + (showFgCounters ? LINE*2 : 0);
             case FULL -> fullHeight;
             default -> FPS_HEIGHT;
         };
     }
 
+    /** Full metrics are compact rows, split into two columns only when
+     * landscape has enough width and the selected list is long. */
+    private void layoutMetrics(int width,int height) {
+        Arrays.fill(rows,0); Arrays.fill(columns,0);
+        int selected=Integer.bitCount(metricMask);
+        boolean dual=selected>=12 && width>height*1.25f;
+
+        int[] y={2,2};
+        int at=0;
+        for(int metric: HudMetrics.ORDER){
+            if(!HudMetrics.has(metricMask,metric))continue;
+            int col=dual?at++%2:0;
+            columns[metric]=col;
+            y[col]+=LINE;
+            rows[metric]=y[col];
+        }
+        fullWidth=dual?WIDTH*2:WIDTH;
+        fullHeight=Math.max(FPS_HEIGHT,Math.max(y[0],y[1])+34);
+    }
+    private int widthUnits(){
+        if(mode==HudPresentation.Mode.FULL)return fullWidth;
+        return mode==HudPresentation.Mode.BASIC?366:258;
+    }
     private float fittedScale(int width, int height) {
-        return Math.min(desiredScale, Math.min(width / 332f, height / 530f));
+        float density=getResources().getDisplayMetrics().density;
+        float scale=desiredScale*(height<450*density?.80f:height>width?.87f:1f);
+        return Math.min(scale,Math.min(width/(widthUnits()+12f),height/(heightUnits()+12f)));
     }
 
-    private int cardWidth() { return Math.max(1, (int)Math.ceil(WIDTH * scale)); }
+    private int cardWidth() { return Math.max(1, (int)Math.ceil(widthUnits() * scale)); }
     private int cardHeight() { return Math.max(1, (int)Math.ceil(heightUnits() * scale)); }
 
     private void trackContainer() {
@@ -223,20 +260,42 @@ public final class GameHud extends View {
     private void layoutCard() {
         if (container == null || container.getWidth() == 0 || container.getHeight() == 0) return;
         int width = container.getWidth(), height = container.getHeight();
+        layoutMetrics(width,height);
         scale = fittedScale(width, height);
-        var params = getLayoutParams();
         int cardW = cardWidth(), cardH = cardHeight();
-        if (params.width != cardW || params.height != cardH) {
-            params.width = cardW;
-            params.height = cardH;
-            requestLayout();
-        }
         if (!dragging) {
-            float margin = 6 * getResources().getDisplayMetrics().density;
-            setTranslationX(HudPresentation.offset(fractionX, width, cardW, right, margin));
-            setTranslationY(HudPresentation.offset(fractionY, height, cardH, bottom, margin));
+
+            cardX = Math.round(HudPresentation.offset(fractionX, width, cardW, right, width*.02f));
+            cardY = Math.round(HudPresentation.offset(fractionY, height, cardH, bottom, height*.03f));
         }
+        positionCard(cardX, cardY, cardW, cardH);
         invalidate();
+    }
+
+    private void positionCard(int x, int y, int width, int height) {
+        if (!(getLayoutParams() instanceof FrameLayout.LayoutParams params)) return;
+        if (params.leftMargin == x && params.topMargin == y
+                && params.width == width && params.height == height) return;
+        // Android composites siblings over SDL's SurfaceView using actual
+        // layout geometry. Translating a sibling after layout can clip it.
+        params.leftMargin = x;
+        params.topMargin = y;
+        params.width = width;
+        params.height = height;
+        requestLayout();
+    }
+
+    private void applyDragFrame() {
+        dragFramePosted = false;
+        if (!dragging || container == null) return;
+        cardX = Math.round(HudPresentation.clamp(dragX, container.getWidth(), cardWidth()));
+        cardY = Math.round(HudPresentation.clamp(dragY, container.getHeight(), cardHeight()));
+        positionCard(cardX, cardY, cardWidth(), cardHeight());
+    }
+
+    private void stopDragFrame() {
+        removeCallbacks(dragFrame);
+        dragFramePosted = false;
     }
 
     private boolean interactive() {
@@ -245,12 +304,23 @@ public final class GameHud extends View {
     }
 
     private boolean inside(float x, float y) {
-        if (scale <= 0 || x < 0 || y < 0 || x >= WIDTH * scale || y >= heightUnits() * scale) return false;
-        // Respect the rounded visible surface as well as the panel bounds.
-        float radius = 15 * scale;
-        float dx = x - Math.max(radius, Math.min(x, WIDTH * scale - radius));
-        float dy = y - Math.max(radius, Math.min(y, heightUnits() * scale - radius));
-        return dx * dx + dy * dy <= radius * radius;
+        return HudPresentation.insideCard(x, y, widthUnits(), heightUnits(), scale);
+    }
+
+    @Override public boolean performClick() {
+        if (!interactive()) return false;
+        super.performClick();
+        setOverlaySetting(HudPresentation.next(mode, false).setting);
+        return true;
+    }
+
+    private void cancelTouch() {
+        boolean releaseIntercept = dragging;
+        touchPointer = -1;
+        tapEligible = false;
+        dragging = false;
+        stopDragFrame();
+        if (releaseIntercept && container != null) container.requestDisallowInterceptTouchEvent(false);
     }
 
     /** Let the activity reserve its edge-swipe gesture only outside the visible HUD. */
@@ -267,57 +337,62 @@ public final class GameHud extends View {
             touchPointer = event.getPointerId(0);
             downX = event.getRawX();
             downY = event.getRawY();
-            startX = getTranslationX();
-            startY = getTranslationY();
+            startX = cardX;
+            startY = cardY;
             dragging = false;
             tapEligible = true;
             return true;
         }
         if (touchPointer < 0) return false;
-        if (action == MotionEvent.ACTION_POINTER_DOWN) tapEligible = false;
         int index = event.findPointerIndex(touchPointer);
         boolean pointerLifted = action == MotionEvent.ACTION_POINTER_UP
                 && event.getPointerId(event.getActionIndex()) == touchPointer;
         if (!interactive() || action == MotionEvent.ACTION_CANCEL || index < 0 || pointerLifted) {
-            touchPointer = -1;
-            dragging = false;
+            cancelTouch();
             layoutCard();
             return true;
         }
+        if (event.getPointerCount() != 1 || action == MotionEvent.ACTION_POINTER_DOWN)
+            tapEligible = false;
         if (action == MotionEvent.ACTION_MOVE && container != null) {
             float dx = event.getRawX(index) - downX, dy = event.getRawY(index) - downY;
-            if (!dragging && Math.hypot(dx, dy) > touchSlop) {
+            if (!HudPresentation.withinTapSlop(dx, dy, touchSlop)) tapEligible = false;
+            if (!dragging && !HudPresentation.withinTapSlop(dx, dy, touchSlop)) {
                 dragging = true;
                 container.requestDisallowInterceptTouchEvent(true);
             }
             if (dragging) {
-                setTranslationX(HudPresentation.clamp(startX + dx, container.getWidth(), cardWidth()));
-                setTranslationY(HudPresentation.clamp(startY + dy, container.getHeight(), cardHeight()));
+                dragX = Math.round(startX + dx);
+                dragY = Math.round(startY + dy);
+                if (!dragFramePosted) {
+                    dragFramePosted = true;
+                    postOnAnimation(dragFrame);
+                }
             }
         } else if (action == MotionEvent.ACTION_UP) {
-            touchPointer = -1;
+            boolean tap = tapEligible && !dragging && event.getPointerCount() == 1
+                    && HudPresentation.withinTapSlop(event.getRawX(index)-downX,
+                            event.getRawY(index)-downY, touchSlop)
+                    && inside(event.getX(index), event.getY(index));
             if (dragging && container != null
                     && container.getWidth() > 0 && container.getHeight() > 0) {
-                fractionX = getTranslationX() / container.getWidth();
-                fractionY = getTranslationY() / container.getHeight();
+                // Include a last move even when UP arrives before the next
+                // display frame, then save the final clamped placement.
+                dragX = Math.round(startX + event.getRawX(index) - downX);
+                dragY = Math.round(startY + event.getRawY(index) - downY);
+                applyDragFrame();
+                fractionX = (float) cardX / container.getWidth();
+                fractionY = (float) cardY / container.getHeight();
                 placement.edit().putFloat(placementKey + ".x", fractionX)
                         .putFloat(placementKey + ".y", fractionY).apply();
-            } else if (!dragging && tapEligible && inside(event.getX(), event.getY())
-                    && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) <= touchSlop) {
-                performClick();
             }
-            dragging = false;
-            layoutCard();
+            cancelTouch();
+            if (tap) performClick();
+            else layoutCard();
         }
         return true;
     }
 
-    @Override public boolean performClick() {
-        if (!interactive()) return false;
-        super.performClick();
-        setOverlaySetting(HudPresentation.next(mode, false).setting);
-        return true;
-    }
     public void setForeground(boolean value) {
         if (foreground == value) return;
         foreground = value;
@@ -339,31 +414,37 @@ public final class GameHud extends View {
     }
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(tick);
-        removeCallbacks(guard);
+        if(performance!=null)performance.pause();
+        cancelTouch();
         if (container != null) {
             container.removeOnLayoutChangeListener(containerLayout);
             container = null;
         }
-        touchPointer = -1;
-        dragging = false;
         super.onDetachedFromWindow();
     }
     private void restart(boolean discontinuity) {
         removeCallbacks(tick);
-        removeCallbacks(guard);
-        if (activity != null && activity.getIntent().getIntExtra("vita_power_guard", 0) == 2
-                && isAttachedToWindow() && getWindowVisibility() == VISIBLE) post(guard);
+        if (discontinuity) {
+            cancelTouch();
+            sensorEpoch++;
+            nextResources = 0;
+        }
         layoutCard();
         if (discontinuity) {
             frameSamples.discontinuity();
-            newTraceSegment = true;
             last = 0;
             generated = -1;
-            fps = "-";
+            posted = -1;
+            lastCounterSession = -1;
+            priorShaderMiss = priorLivePipeline = -1;
+            shaderActivity = pipelineActivity = "-";
+            count=cursor=0; low=frame="-";
+            fps = generatedFps = postedFps = "-";
         }
         invalidate();
-        if (foreground && !sessionHeld && mode != HudPresentation.Mode.OFF && isAttachedToWindow()
-                && getWindowVisibility() == VISIBLE) post(tick);
+        boolean playing=foreground&&!sessionHeld&&isAttachedToWindow()&&getWindowVisibility()==VISIBLE;
+        if (performance!=null) { if(playing)performance.resume();else performance.pause(); }
+        if (playing && mode != HudPresentation.Mode.OFF) post(tick);
     }
 
     private void acceptFrame(long ns) {
@@ -373,51 +454,65 @@ public final class GameHud extends View {
     }
 
     private void sample() {
-        long flips;
-        try { flips = snapshot(times); }
+        long flips=0;
+        if (frameTelemetry) try { flips = snapshot(times); }
         catch (UnsatisfiedLinkError absent) {
-            fps = "-";
-            invalidate();
-            return;
+            fps = low = frame = "-";
+            frameTelemetry=false;
         }
-        if (newTraceSegment) {
-            guestTrace.reset();
-            newTraceSegment = false;
+        boolean framesAvailable=frameTelemetry;
+        if (mode == HudPresentation.Mode.FULL && HudMetrics.has(metricMask,HudMetrics.RESOLUTION) && renderTelemetry) {
+            try {
+                var size = RenderResolution.unpack(renderDimensions());
+                renderBuffer = size == null ? "-" : size.label();
+            } catch (UnsatisfiedLinkError olderRuntime) {
+                renderTelemetry = false; renderBuffer = "-";
+            }
         }
-        guestTrace.sample(flips, times);
         long now = SystemClock.elapsedRealtime();
-        frameSamples.sample(flips, times, acceptFrame);
-        double rate = frameSamples.recentRate(times, System.nanoTime());
+        if(framesAvailable)frameSamples.sample(flips, times, mode == HudPresentation.Mode.FPS_ONLY ? IGNORE_FRAME : acceptFrame);
+        double rate = framesAvailable?frameSamples.recentRate(times, System.nanoTime()):Double.NaN;
         if (last == 0 || now-last >= 950) {
-            long[] fg = FrameGeneration.counters();
-            boolean valid = fg != null && generated >= 0 && fg[0] >= generated && fg[1] >= posted && now > last;
-            double extra = valid ? (fg[0]-generated)*1000.0/(now-last) : 0;
-            double output = valid ? (fg[1]-posted)*1000.0/(now-last) : rate;
-            posted = fg == null ? 0 : fg[1];
-            generated = fg == null ? -1 : fg[0];
-            fps = HudPresentation.fps(rate, extra, output);
-            double ms = rate == 0 ? 0 : 1000/rate;
-            frame = rate == 0 ? "—" : String.format(Locale.US, "%.1f ms", ms);
-            System.arraycopy(history, 0, sorted, 0, count);
-            Arrays.sort(sorted, 0, count);
-            double one = HudPercentiles.lowRate(sorted, count, 100);
-            low = Double.isFinite(one) ? Long.toString(Math.round(one)) : "—";
-            slow = one > 0 && one < rate * 0.85;
-            if (recording.size() == 1800) recording.removeFirst();
-            recording.addLast(String.format(Locale.US, "%d,%.2f,%s,%s,%s,%s,%s,%d,%s,%s,%d,%d,%d,%d\n",
-                    now, rate, valid ? Math.round(extra) : "", valid ? Math.round(output) : "",
-                    rate == 0 ? "" : String.format(Locale.US, "%.2f", ms), HudPercentiles.csvValue(one),
-                    HudPercentiles.csvValue(HudPercentiles.lowRate(sorted, count, 1000)),
-                    frameSamples.hitches(), fg == null ? "Off" : FrameGeneration.engineName(),
-                    shaderColumns() + "," + pipelineColumns(), now - sessionStart,
-                    frameSamples.longStalls(), frameSamples.overwritten(), SUMMARY_SCHEMA));
+            boolean needFg = mode == HudPresentation.Mode.BASIC && showFgCounters
+                    || mode == HudPresentation.Mode.FULL && (HudMetrics.has(metricMask,HudMetrics.GENERATED)
+                    || HudMetrics.has(metricMask,HudMetrics.POSTED));
+            var fg = needFg ? FrameGeneration.counters() : null;
+            boolean sameSession = fg != null && last > 0 && fg.session() == lastCounterSession;
+            boolean comparable = sameSession && fg.generatedPosted() == previousGeneratedPosted;
+            double extra = comparable ? HudPresentation.counterRate(generated, fg.generated(), now-last) : Double.NaN;
+            double output = sameSession ? HudPresentation.counterRate(posted, fg.posted(), now-last) : Double.NaN;
+            lastCounterSession = fg == null ? -1 : fg.session();
+            generatedPostedCounter = fg != null && fg.generatedPosted();
+            previousGeneratedPosted = generatedPostedCounter;
+            generated = fg == null ? -1 : fg.generated();
+            posted = fg == null ? -1 : fg.posted();
+            fps = HudPresentation.rateText(rate);
+            generatedFps = HudPresentation.rateText(extra);
+            postedFps = HudPresentation.rateText(output);
+            if (mode == HudPresentation.Mode.BASIC || mode == HudPresentation.Mode.FULL
+                    && HudMetrics.has(metricMask,HudMetrics.FRAME)) {
+                double ms = rate == 0 ? 0 : 1000/rate;
+                frame = rate > 0 && Double.isFinite(rate) ? String.format(Locale.US, "%.1f ms", ms) : "-";
+            }
+            if (mode == HudPresentation.Mode.FULL && HudMetrics.has(metricMask,HudMetrics.LOW)) {
+                System.arraycopy(history, 0, sorted, 0, count);
+                Arrays.sort(sorted, 0, count);
+                double one = HudPercentiles.lowRate(sorted, count, 100);
+                low = Double.isFinite(one) ? Long.toString(Math.round(one)) : "-";
+                slow = one > 0 && one < rate * 0.85;
+            }
+            if(mode==HudPresentation.Mode.FULL && HudMetrics.has(metricMask,HudMetrics.SHADERS))shaderColumns();
+            if(mode==HudPresentation.Mode.FULL && HudMetrics.has(metricMask,HudMetrics.PIPELINES))pipelineColumns();
             last = now;
         }
-        if (mode == HudPresentation.Mode.FULL && showSensors && now >= nextResources && sampling.compareAndSet(false, true)) {
+        int requestedSensors = mode == HudPresentation.Mode.BASIC ? HudMetrics.BASIC_SENSORS
+                : mode == HudPresentation.Mode.FULL ? metricMask & HudMetrics.SENSORS : 0;
+        if (requestedSensors!=0 && now >= nextResources && sampling.compareAndSet(false, true)) {
             nextResources = now + 2000;
             var context = activity.getApplicationContext();
+            long requestEpoch = sensorEpoch;
             java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
-                try { sensors.sample(context); }
+                try { sensors.sample(context, requestedSensors); completedSensorEpoch = requestEpoch; }
                 catch (RuntimeException unavailable) { android.util.Log.d("VitaHUD", "Counters unavailable", unavailable); }
                 finally { sampling.set(false); }
             });
@@ -426,156 +521,120 @@ public final class GameHud extends View {
         postDelayed(tick, mode == HudPresentation.Mode.FULL ? 200 : 500);
     }
 
+    /** Exports use the explicit local logger, never the visual HUD window. */
     public void exportGuestFrames(int request) {
-        long[] capture = guestTrace.snapshot();
-        if (capture.length < 101) {
-            message("Enable the FPS overlay and collect at least 100 continuous guest frames.");
-            return;
-        }
-        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("text/csv").putExtra(Intent.EXTRA_TITLE, "vita-native-guest-frame-times.csv");
-        try {
-            pendingGuestTrace = capture;
-            activity.startActivityForResult(picker, request);
-        } catch (android.content.ActivityNotFoundException unavailable) {
-            pendingGuestTrace = null;
-            message("File picker unavailable.");
-        }
+        if(performance!=null)performance.chooseGuestFrames(activity,request);
+        else android.widget.Toast.makeText(activity,R.string.perf_enable_first,android.widget.Toast.LENGTH_LONG).show();
     }
-
     public void saveGuestFrames(android.net.Uri uri) {
-        var capture = pendingGuestTrace;
-        pendingGuestTrace = null;
-        if (uri == null || capture == null) return;
-        new Thread(() -> {
-            try (var stream = activity.getContentResolver().openOutputStream(uri, "wt")) {
-                if (stream == null) throw new java.io.IOException("No output stream");
-                var out = new java.io.BufferedWriter(new java.io.OutputStreamWriter(stream,
-                        java.nio.charset.StandardCharsets.UTF_8));
-                out.write("elapsed_guest_ns,guest_frame_ns\n");
-                for (int i = 1; i < capture.length; i++) {
-                    out.write((capture[i] - capture[0]) + "," + (capture[i] - capture[i - 1]) + "\n");
-                }
-                out.flush();
-                post(() -> message("Guest frame times exported."));
-            } catch (Exception failure) {
-                post(() -> message("Could not export guest frame times."));
-            }
-        }, "vita-guest-frame-export").start();
+        if(performance!=null)performance.saveGuestFrames(activity,uri);
     }
-
     public void export(int request) {
-        if (recording.isEmpty()) { message("Enable the FPS overlay to collect samples."); return; }
-        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("text/csv").putExtra(Intent.EXTRA_TITLE, "vita-native-performance.csv");
-        try { activity.startActivityForResult(picker, request); }
-        catch (android.content.ActivityNotFoundException e) { message("File picker unavailable."); }
+        if(performance!=null)performance.chooseExport(activity,request);
+        else android.widget.Toast.makeText(activity,R.string.perf_enable_first,android.widget.Toast.LENGTH_LONG).show();
     }
-
-    private void message(String text) {
-        android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show();
-    }
-
     public void save(android.net.Uri uri) {
-        var rows = new java.util.ArrayList<>(recording);
-        new Thread(() -> {
-            try (var out = activity.getContentResolver().openOutputStream(uri, "wt")) {
-                if (out == null) throw new java.io.IOException("No output stream");
-                out.write((SUMMARY_HEADER + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                for (String row : rows) out.write(row.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            } catch (Exception failure) {
-                post(() -> message("Could not export performance data."));
-                return;
-            }
-            post(() -> message("Performance data exported."));
-        }, "vita-hud-export").start();
+        if(performance!=null)performance.saveReport(activity,uri);
     }
 
-    private void row(Canvas c, String label, String value, int y, int color, int x) {
+    private void row(Canvas c,String label,String value,int y,int color,int x) {
+        int right=(mode==HudPresentation.Mode.FULL?WIDTH:widthUnits())-25;
         pen.setTextAlign(Paint.Align.LEFT);
-        pen.setColor(BrandColors.SUBTLE);
-        c.drawText(label, x, y, pen);
+        pen.setColor(theme.text());
+        if("-".equals(value))value="—";
+        float available=right-x-16;
+        float labelWidth=Math.min(available*.82f,Math.max(available*.38f,available-pen.measureText(value)));
+        label=android.text.TextUtils.ellipsize(label,new android.text.TextPaint(pen),labelWidth,
+                android.text.TextUtils.TruncateAt.END).toString();
+        c.drawText(label,x,y,pen);
         pen.setTextAlign(Paint.Align.RIGHT);
         pen.setColor(color);
-        pen.setFakeBoldText(y == 46);
-        float width = 294 - x - pen.measureText(label);
-        pen.setTextScaleX(Math.min(1f, width / Math.max(1f, pen.measureText(value))));
-        c.drawText(value, 299, y, pen);
+        pen.setFakeBoldText(true);
+        float width=Math.max(30,available-pen.measureText(label));
+        pen.setTextScaleX(Math.max(.72f,Math.min(1f,width/Math.max(1f,pen.measureText(value)))));
+        value=android.text.TextUtils.ellipsize(value,new android.text.TextPaint(pen),width,
+                android.text.TextUtils.TruncateAt.END).toString();
+        c.drawText(value,right,y,pen);
         pen.setTextScaleX(1);
         pen.setFakeBoldText(false);
     }
 
-    private void icon(Canvas c, int index, int y) {
-        c.save();
-        c.translate(22, y-10);
-        pen.setColor(BrandColors.HIGHLIGHT);
-        pen.setStyle(Paint.Style.STROKE);
-        pen.setStrokeWidth(2.4f);
-        if (index == 2) {
-            c.drawRoundRect(-3,-11,3,5,3,3,pen);
-            c.drawCircle(0,7,5,pen);
-        } else if (index == 3) {
-            pen.setStyle(Paint.Style.FILL);
-            c.drawPath(bolt, pen);
-        } else if (index == 4) {
-            c.drawRoundRect(-10,-6,9,6,2,2,pen);
-            c.drawLine(12,-3,12,3,pen);
-            pen.setStyle(Paint.Style.FILL);
-            c.drawRect(-7,-3,3,3,pen);
-        } else if (index == 5) {
-            c.drawRoundRect(-11,-6,11,6,6,6,pen);
-            c.drawLine(-8,0,-2,0,pen); c.drawLine(-5,-3,-5,3,pen);
-            c.drawCircle(5,0,1,pen);
-        } else {
-            c.drawRoundRect(-11,-5,11,5,1,1,pen);
-            for (int x=-7; x<=8; x+=5) { c.drawLine(x,-2,x,2,pen); c.drawLine(x,6,x,9,pen); }
+    private void graph(Canvas c,int y) {
+        // Only draw measured frame times. An unavailable counter leaves the graph empty.
+        trace.rewind();
+        for(int i=0;i<Math.min(count,49);i++){
+            float ms=history[(cursor+history.length-1-i)%history.length];
+            float x=338-i*6.35f,top=y-Math.min(36,ms*.85f);
+            if(i==0)trace.moveTo(x,top);else trace.lineTo(x,top);
         }
+        pen.setColor(theme.accent());
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeWidth(4);
+        c.drawPath(trace,pen);
         pen.setStyle(Paint.Style.FILL);
-        c.restore();
     }
 
     @Override protected void onDraw(Canvas c) {
-        if (mode == HudPresentation.Mode.OFF) return;
+        if(mode==HudPresentation.Mode.OFF)return;
         c.scale(scale,scale);
-        float bottom = heightUnits();
-        pen.setColor(BrandColors.DEEP);
-        pen.setAlpha(background);
-        c.drawRoundRect(0,0,320,bottom,15,15,pen);
-        pen.setStyle(Paint.Style.STROKE);
-        pen.setColor(BrandColors.OUTLINE);
-        pen.setStrokeWidth(1.6f);
-        c.drawRoundRect(0,0,320,bottom,15,15,pen);
-        c.save();
-        c.clipRect(3,2,317,bottom-2);
-        pen.setStrokeWidth(8);
-        pen.setAlpha(42);
-        c.drawPath(traces,pen);
-        c.restore();
+        float bottom=heightUnits(),width=widthUnits();
         pen.setStyle(Paint.Style.FILL);
+        pen.setColor(theme.panel());pen.setAlpha(background);
+        c.drawRoundRect(1,1,width-1,bottom-1,28,28,pen);
+        pen.setStyle(Paint.Style.STROKE);pen.setColor(theme.outline());pen.setStrokeWidth(1.6f);
+        c.drawRoundRect(1,1,width-1,bottom-1,28,28,pen);
+        c.save();
+        c.clipRect(0,0,20,bottom);
+        pen.setColor(theme.accent());pen.setStrokeWidth(8);
+        c.drawRoundRect(4,4,width-4,bottom-4,24,24,pen);
+        c.restore();
+        pen.setStyle(Paint.Style.FILL);pen.setTextSize(27);
+        if(mode!=HudPresentation.Mode.FULL){
+            row(c,getResources().getString(R.string.fg_actual_fps),fps,56,theme.accent(),32);
+            if(mode==HudPresentation.Mode.BASIC){
+                int y=56;
+                if(showFgCounters){
+                    row(c,getResources().getString(generatedPostedCounter?R.string.fg_generated_fps:R.string.fg_engine_generated),generatedFps,y+=LINE,theme.accent(),32);
+                    row(c,getResources().getString(R.string.fg_posted_fps),postedFps,y+=LINE,theme.accent(),32);
+                }
+                row(c,HudMetrics.label(activity,HudMetrics.FRAME),frame,y+=LINE,theme.accent(),32);
+                boolean current=completedSensorEpoch==sensorEpoch;
+                String[] values=sensors.values;
+                for(int metric:HudMetrics.BASIC_SYSTEM)
+                    row(c,HudMetrics.label(activity,metric),current?values[metric]:"-",y+=LINE,theme.accent(),32);
+                graph(c,y+LINE);
+            }
+            return;
+        }
         pen.setTextSize(27);
-        if (mode != HudPresentation.Mode.FULL || rows[0] != 0) row(c,"FPS",fps,46,BrandColors.TEXT,6);
-        if (mode == HudPresentation.Mode.FPS_ONLY) return;
-        int graph = mode == HudPresentation.Mode.BASIC ? 86 : rows[1];
-        pen.setColor(BrandColors.HIGHLIGHT);
-        for (int i=0; graph != 0 && i<Math.min(count,49); ++i) {
-            float ms = history[(cursor+history.length-1-i)%history.length];
-            float x = 293-i*6;
-            c.drawRect(x,graph-Math.min(31,ms*0.85f),x+5,graph,pen);
+        boolean currentSensors=completedSensorEpoch==sensorEpoch;
+        String[] values=sensors.values;
+        for(int metric:HudMetrics.ORDER){
+            if(rows[metric]==0)continue;
+            c.save();c.translate(columns[metric]*WIDTH,0);
+            int y=rows[metric];
+            String label=HudMetrics.label(activity,metric), value;
+            if(metric==HudMetrics.GRAPH){
+                graph(c,y+6);
+                c.restore();
+                continue;
+            }
+            value=switch(metric){
+                case HudMetrics.FPS->fps;
+                case HudMetrics.GENERATED->generatedFps;
+                case HudMetrics.POSTED->postedFps;
+                case HudMetrics.LOW->low;
+                case HudMetrics.FRAME->frame;
+                case HudMetrics.DRIVER->driver;
+                case HudMetrics.RESOLUTION->renderBuffer;
+                case HudMetrics.SHADERS->shaderActivity;
+                case HudMetrics.PIPELINES->pipelineActivity;
+                default->currentSensors?values[metric]:"-";
+            };
+            if(metric==HudMetrics.GENERATED)
+                label=getResources().getString(generatedPostedCounter?R.string.fg_generated_fps:R.string.fg_engine_generated);
+            row(c,label,value,y,metric==HudMetrics.LOW&&slow?0xffff9877:theme.accent(),columns[metric]==0?32:22);
+            c.restore();
         }
-        if (mode == HudPresentation.Mode.BASIC) return;
-        if (rows[2] != 0) row(c,"1% low",low,rows[2],slow ? 0xffff9877 : BrandColors.HIGHLIGHT,6);
-        if (rows[3] != 0) row(c,"Frame",frame,rows[3],BrandColors.TEXT,6);
-        String[] values = sensors.values;
-        for (int i=0; i<LABELS.length; i++) {
-            int bottomY = rows[i+4];
-            if (bottomY == 0) continue;
-            if (i>=2) icon(c,i,bottomY);
-            String value = i == 0 ? values[i] + "  — ms" : values[i];
-            row(c,LABELS[i],value,bottomY,BrandColors.TEXT,i>=2 ? 46 : 6);
-        }
-        pen.setColor(BrandColors.SUBTLE);
-        pen.setTextSize(26);
-        pen.setTextAlign(Paint.Align.CENTER);
-        if (rows[11] != 0) c.drawText(driver,160,rows[11],pen);
     }
 }

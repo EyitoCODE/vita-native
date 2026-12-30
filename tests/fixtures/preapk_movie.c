@@ -1,5 +1,6 @@
 /* Exercise the actual AvPlayer bridge with a deterministic NDK substitute.
  * The fixed payload below is a synthetic sample, not a real H.264/AAC decode. */
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -14,6 +15,10 @@
 
 #define AMEDIA_OK 0
 #define AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED -2
+#define AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED -3
+#define AMEDIACODEC_INFO_TRY_AGAIN_LATER -1
+#define AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC 0
+#define AMEDIAEXTRACTOR_SAMPLE_FLAG_SYNC 1
 #define AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM 4
 #define AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG 2
 #define AMEDIAFORMAT_KEY_WIDTH "width"
@@ -25,9 +30,10 @@
 #define AMEDIAFORMAT_KEY_MIME "mime"
 typedef struct { int sample; } AMediaExtractor;
 typedef struct { int video; } AMediaFormat;
-typedef struct { int video, format, queued, eos; uint8_t data[32]; } AMediaCodec;
+typedef struct { int video, format, queued, eos, late; uint8_t data[32]; } AMediaCodec;
 typedef struct { int32_t offset, size; int64_t presentationTimeUs; uint32_t flags; } AMediaCodecBufferInfo;
-static int open_extractors, open_codecs, invalid_color;
+static int open_extractors, open_codecs, invalid_color, fail_source, video_only, audio_late, bad_dequeue, bad_release;
+static int fail_seek, fail_flush, bad_sync, bad_pts, seeks, flushes;
 static uint64_t time_us;
 
 static AMediaExtractor *AMediaExtractor_new(void) {
@@ -38,9 +44,9 @@ static void AMediaExtractor_delete(AMediaExtractor *x) {--open_extractors; free(
 static int AMediaExtractor_setDataSourceFd(AMediaExtractor *x,int fd,off_t off,off_t len) {
     char bytes[4];
     (void)x;
-    return len==4 && pread(fd,bytes,4,off)==4 && !memcmp(bytes,"VN01",4) ? 0 : -1;
+    return !fail_source && len==4 && pread(fd,bytes,4,off)==4 && !memcmp(bytes,"VN01",4) ? 0 : -1;
 }
-static size_t AMediaExtractor_getTrackCount(AMediaExtractor *x) {(void)x; return 2;}
+static size_t AMediaExtractor_getTrackCount(AMediaExtractor *x) {(void)x; return video_only?1:2;}
 static AMediaFormat *AMediaExtractor_getTrackFormat(AMediaExtractor *x,size_t idx) {
     (void)x;
     AMediaFormat *f=calloc(1,sizeof *f);
@@ -55,6 +61,12 @@ static ssize_t AMediaExtractor_readSampleData(AMediaExtractor *x,uint8_t *d,size
     return 1;
 }
 static void AMediaExtractor_advance(AMediaExtractor *x) {++x->sample;}
+static int AMediaExtractor_seekTo(AMediaExtractor *x,int64_t pts,int mode) {
+    ++seeks;
+    if(fail_seek || pts || mode!=AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC)return -1;
+    x->sample=bad_pts?1:0;return 0;
+}
+static unsigned AMediaExtractor_getSampleFlags(AMediaExtractor *x) {(void)x;return bad_sync?0:AMEDIAEXTRACTOR_SAMPLE_FLAG_SYNC;}
 
 static int AMediaFormat_getString(AMediaFormat *f,const char *key,const char **p) {
     if (strcmp(key,"mime")) return 0;
@@ -86,6 +98,11 @@ static int AMediaCodec_configure(AMediaCodec *c,AMediaFormat *f,void *surface,vo
     return c->video==f->video?0:-1;
 }
 static int AMediaCodec_start(AMediaCodec *c) {(void)c; return 0;}
+static int AMediaCodec_flush(AMediaCodec *c) {
+    ++flushes;
+    if(fail_flush || !c->eos || c->queued)return -1;
+    c->format=c->queued=c->eos=c->late=0;return 0;
+}
 static void AMediaCodec_stop(AMediaCodec *c) {(void)c;}
 static void AMediaCodec_delete(AMediaCodec *c) {--open_codecs; free(c);}
 static ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c,int64_t t) {
@@ -104,6 +121,8 @@ static int AMediaCodec_queueInputBuffer(AMediaCodec *c,size_t i,off_t off,size_t
 static ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c,AMediaCodecBufferInfo *p,int64_t t) {
     (void)t;
     if (!c->format++) return -2;
+    if (bad_dequeue && c->eos) return -999;
+    if (audio_late && !c->video && c->eos && c->late++<3) return c->late==1?-3:-1;
     memset(p,0,sizeof *p);
     if (c->queued) {p->size=c->video?6:4; p->presentationTimeUs=25000;return 0;}
     if (c->eos) {p->flags=4;return 0;}
@@ -113,7 +132,7 @@ static uint8_t *AMediaCodec_getOutputBuffer(AMediaCodec *c,size_t i,size_t *len)
     (void)i; *len=sizeof c->data; memset(c->data,0x36,sizeof c->data); return c->data;
 }
 static int AMediaCodec_releaseOutputBuffer(AMediaCodec *c,size_t i,int render) {
-    (void)i; (void)render; c->queued=0; return 0;
+    (void)i; (void)render; c->queued=0; return bad_release&&c->eos?-999:0;
 }
 static AMediaFormat *AMediaCodec_getOutputFormat(AMediaCodec *c) {
     return AMediaExtractor_getTrackFormat(NULL,c->video?0:1);
@@ -217,6 +236,65 @@ static int check_run(int custom,int stop,int bad,int color) {
     REQUIRE(!failed && !open_extractors && !open_codecs);
     return 0;
 }
+static int fd_count(void) {
+    DIR *d=opendir("/proc/self/fd"); int n=0;
+    if(!d)return -1;
+    while(readdir(d))++n;
+    closedir(d); return n;
+}
+static int check_loop(int custom,int mode,int no_audio) {
+    const uint32_t init=256,name=512,frame=768;
+    memset(G(init),0,72);
+    if(custom) { WR32(init+24,3); WR32(init+28,5); WR32(init+32,7); WR32(init+36,9); }
+    WR32(init+40,22); WR32(init+44,11); G(init)[60]=1;
+    strcpy((char*)G(name),custom?"app0:/virtual.mp4":"app0:/real.mp4");
+    time_us=1000000; event_count=0; stop_on_ready=bad_snapshot=invalid_color=fail_source=bad_dequeue=bad_release=0;
+    video_only=no_audio; audio_late=!no_audio;
+    seeks=flushes=fail_seek=fail_flush=bad_sync=bad_pts=0;
+    reads=closes=failed=0; int before=fd_count(); REQUIRE(before>0);
+    handle=invoke(h_avplayer_init,init,0,0); REQUIRE(handle);
+    REQUIRE(invoke(h_avplayer_loop,0,1,0)==VN_AV_ERROR);
+    REQUIRE(invoke(h_avplayer_loop,handle,1,0)==0);
+    REQUIRE(invoke(h_avplayer_add_source,handle,name,0)==0);
+    REQUIRE(fd_count()==before);
+    AMediaCodec *vcodec=vn_player(handle)->track[0].codec,*acodec=vn_player(handle)->track[1].codec;
+    AMediaExtractor *vdemux=vn_player(handle)->track[0].demux,*ademux=vn_player(handle)->track[1].demux;
+    for (int cycle=0;cycle<3;cycle++) {
+        time_us+=25000;
+        REQUIRE(invoke(h_avplayer_video,handle,frame,0)==1 && RD32(frame+8)==25);
+        REQUIRE(invoke(h_avplayer_audio,handle,frame,0)==!no_audio);
+        if(!no_audio) REQUIRE(RD32(frame+8)==25);
+        /* No extra GetAudioData poll: IsActive must pump late audio EOS. */
+        if(cycle==2 || mode) {
+            if(mode==1) fail_seek=1;
+            else if(mode==2) bad_dequeue=1;
+            else if(mode==3) bad_release=1;
+            else if(mode==4) fail_flush=1;
+            else if(mode==5) bad_sync=1;
+            else if(mode==6) bad_pts=1;
+            else REQUIRE(invoke(h_avplayer_loop,handle,0,0)==0);
+            unsigned active=1;
+            for(int poll=0;poll<8 && active;poll++) active=invoke(h_avplayer_active,handle,0,0);
+            REQUIRE(!active);
+            REQUIRE(event_count==3 && events[2]==1 && fd_count()==before);
+            if(mode==1 || mode==5 || mode==6) REQUIRE(seeks>=1 && !flushes);
+            if(mode==4) REQUIRE(seeks==2 && flushes==1);
+            break;
+        }
+        uint64_t prev=vn_player(handle)->start;
+        for(int poll=0;poll<8 && vn_player(handle)->start==prev;poll++)
+            REQUIRE(invoke(h_avplayer_active,handle,0,0)==1);
+        REQUIRE(vn_player(handle)->start!=prev);
+        REQUIRE(event_count==2 && open_codecs==2-no_audio && open_extractors==2-no_audio && fd_count()==before);
+        REQUIRE(vn_player(handle)->track[0].codec==vcodec && vn_player(handle)->track[1].codec==acodec);
+        REQUIRE(vn_player(handle)->track[0].demux==vdemux && vn_player(handle)->track[1].demux==ademux);
+        REQUIRE(seeks==(cycle+1)*(2-no_audio) && flushes==seeks);
+        REQUIRE(reads==custom && closes==custom);
+    }
+    REQUIRE(invoke(h_avplayer_close,handle,0,0)==0);
+    REQUIRE(!failed && !open_extractors && !open_codecs && fd_count()==before);
+    return 0;
+}
 int main(int argc,char **argv) {
     REQUIRE(argc==2); root=argv[1];
     REQUIRE(check_run(0,0,0,0)==0);
@@ -224,6 +302,16 @@ int main(int argc,char **argv) {
     REQUIRE(check_run(1,1,0,0)==0);
     REQUIRE(check_run(1,0,1,0)==0);
     REQUIRE(check_run(0,0,0,1)==0);
+    REQUIRE(check_loop(0,0,0)==0);
+    REQUIRE(check_loop(1,0,0)==0);
+    REQUIRE(check_loop(1,1,0)==0);
+    REQUIRE(check_loop(1,2,0)==0);
+    REQUIRE(check_loop(1,3,0)==0);
+    REQUIRE(check_loop(1,4,0)==0);
+    REQUIRE(check_loop(1,5,0)==0);
+    REQUIRE(check_loop(1,6,0)==0);
+    REQUIRE(check_loop(0,0,1)==0);
+    puts("AvPlayer looping, reopen failure and FD balance passed");
     puts("AvPlayer direct and virtual playback, READY/PLAY/STOP and failures passed");
     return 0;
 }

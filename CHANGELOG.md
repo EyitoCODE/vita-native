@@ -2,7 +2,7 @@
 
 ## 0.15.29 — New Year Update (unreleased)
 
-[v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) remains the public download. The signed v0.15.29 candidate (build 122) is still under review. The public source tree still reflects the earlier v0.15.0 preview. See the [illustrated player guides](docs/guides/README.md).
+[v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) remains the public download. The signed v0.15.29 candidate (build 122) is still under review. The public tree now includes the reviewable v0.15.29 (build 122) source update; production APK reproduction still requires additional matching inputs. See the [illustrated player guides](docs/guides/README.md).
 
 - Choose from six library layouts, find games with search and filters, and return to the last game from the compact Continue card.
 - Adjust per-game settings in the two-pane Quick Settings menu. Resolution labels now show the pixel dimensions, such as 1920×1088 at 2×.

@@ -48,20 +48,27 @@ final class GpuDrivers {
     }
 
     boolean mismatch(Driver driver) {
-        return driver != null && DriverFamilies.mismatch(driver.family(), DriverFamilies.device(
-                GraphicsPolicy.qualcomm(), Build.HARDWARE + " " + Build.BOARD + " " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : "")));
+        return driver != null && DriverFamilies.mismatch(
+                driver.family() == DriverFamilies.Family.UNKNOWN ? DriverFamilies.Family.ADRENO : driver.family(),
+                DriverFamilies.device(GraphicsPolicy.qualcomm(), Build.HARDWARE + " " + Build.BOARD + " "
+                        + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : "")));
     }
 
     String compatibility(Driver driver) {
+        if (mismatch(driver)) return "Incompatible GPU family";
         return driver.family() == DriverFamilies.Family.UNKNOWN
-                ? "Unverified · GPU family unknown"
-                : "Unverified · " + driver.family().label;
+                ? "Unverified - unspecified family (Adreno package format)"
+                : "Unverified - " + driver.family().label;
     }
 
     // Check metadata and the ELF header without loading native code during library import.
     Driver inspect(Uri uri) throws Exception {
         InputStream source = context.getContentResolver().openInputStream(uri);
         if (source == null) throw new IOException("The driver ZIP could not be opened.");
+        return inspect(source, uri.toString());
+    }
+
+    Driver inspect(InputStream source, String identity) throws Exception {
         java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
         try (var archive = new java.security.DigestInputStream(source, digest);
                 ZipInputStream zip = new ZipInputStream(archive)) {
@@ -116,9 +123,14 @@ final class GpuDrivers {
                 throw new IOException("The ZIP does not contain the named ARM64 Vulkan driver.");
             }
             String revision = android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP);
-            return new Driver(uri.toString(), version.isEmpty() ? name : name + " (" + version + ")",
+            return new Driver(identity, version.isEmpty() ? name : name + " (" + version + ")",
                     revision, DriverFamilies.declared(library, name));
         }
+    }
+
+    boolean addVerified(Driver driver) {
+        return store.edit().putString(driver.uri(), driver.label()).putString("revision." + driver.uri(), driver.revision())
+                .putString("family." + driver.uri(), driver.family().name()).commit();
     }
 
     void add(Driver driver) {

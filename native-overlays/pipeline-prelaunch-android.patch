@@ -1,0 +1,150 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -787,6 +787,22 @@
+ 	}
+ 	return on;
+ }
++/* Android separates learned recipe recording, shader module replay and
++ * proactive pipeline creation. Existing desktop behavior is unchanged. */
++static int pipeline_prebuild_on(void) {
++#ifdef __ANDROID__
++	const char *e = getenv("VITANATIVE_PIPELINE_PRECOMPILE");
++	if (e && *e == '0') return 0;
++#endif
++	return 1;
++}
++static int shader_replay_on(void) {
++#ifdef __ANDROID__
++	const char *e = getenv("VITANATIVE_SHADER_REPLAY");
++	if (e && *e == '0') return 0;
++#endif
++	return 1;
++}
+ static int predict_on(void) {   /* (Metal by default, where the shader library is most of the cost; on Vulkan only for predicted pipelines -- a module alone compiles nothing; RECOMP_SHADER_PREDICT=1 forces it) */
+ 	static int on = -1;
+ 	if (on < 0) { const char *e = getenv("RECOMP_SHADER_PREDICT"); on = canon_vary_on() && (e && *e ? *e != '0' : (SDL_GetGPUShaderFormats(gpu()) & SDL_GPU_SHADERFORMAT_MSL) != 0 || pipe_predict_on()); }
+@@ -950,7 +966,7 @@
+ 	}
+ 	pthread_mutex_unlock(&bq_m);
+ }
+-static int build_enqueue(BuildJob *src) {   /* 0: no worker -- the caller builds it */
++static int build_workers_start(void) {
+ 	if (!bq_workers) {
+ 		const char *e = getenv("RECOMP_GPU_ASYNC_THREADS"); long ncpu = plat_cpu_count();
+ 		int n = e && *e ? atoi(e) : (int)(ncpu * 2 / 3); if (n < 1) n = 1; if (n > 8) n = 8;   /* frame_3408's 336 cold builds: 1 worker 20.8 s, 4 ~4.5 s, 8 ~2.3 s, 12 no faster (this 12-core Mac) */
+@@ -960,7 +976,10 @@
+ 		  pthread_mutex_lock(&bq_m); bq_low_cap = bq_workers - keep < 1 ? 1 : bq_workers - keep; pthread_mutex_unlock(&bq_m); }
+ 		fprintf(stderr, "    gpu: shaders and pipelines build asynchronously on %d worker thread%s (RECOMP_GPU_ASYNC=0: on the render thread)\n", bq_workers, bq_workers == 1 ? "" : "s");
+ 	}
+-	if (bq_workers < 0) return 0;
++	return bq_workers > 0;
++}
++static int build_enqueue(BuildJob *src) {   /* 0: no worker -- the caller builds it */
++	if (!build_workers_start()) return 0;
+ 	BuildJob *j = malloc(sizeof *j); if (!j) return 0;
+ 	*j = *src; j->next = 0; j->sj.async = j->pj.async = 1; j->prebuild = j->low;
+ 	int q = j->low == 2 ? 3 : j->low ? 2 : j->is_pipe ? 0 : 1;
+@@ -5946,6 +5965,7 @@
+ 	d->depth_bias_factor = (int8_t)v[24]; d->depth_bias_units = (int8_t)v[25];
+ }
+ static void recipe_try_pipe(int i) {
++	if (!pipeline_prebuild_on()) return;
+ 	PipeRecipe *q = &rc.p[i]; const Recipe *a = &rc.r[q->vs], *b = &rc.r[q->fs];
+ 	if (q->done || a->state != 1 || b->state != 1) return;
+ 	q->done = 1;
+@@ -6309,7 +6329,7 @@
+ 	warm_archive();
+ 	if (predict_on() && gxp_index_count()) {
+ 		rc.warm_phase = 6; rc.pred_at = 0; rc.pred_t0 = rc_us(); pred_throttle(1);
+-		if (pipe_predict_on()) {
++		if (pipeline_prebuild_on() && pipe_predict_on()) {
+             pred_states();
+             if (!rc.npst && getenv("VITA_PIPELINE_SEED")) {
+                 GfxDraw vita_pipeline_seed = {0};
+@@ -6325,7 +6345,7 @@
+ static void recipes_warm_slice(uint64_t t0, uint64_t budget) {
+ 	while (rc.warm_phase == 2 && rc_us() - t0 < budget) {   /* each recipe's keys */
+ 		if (rc.warm_at == rc.nr) {   /* which builds aren't warm yet */
+-			for (int i = 0; i < rc.np; i++) {
++			for (int i = 0; pipeline_prebuild_on() && i < rc.np; i++) {
+ 				PipeRecipe *q = &rc.p[i];
+ 				if (rc.r[q->vs].wstate != 1 || rc.r[q->fs].wstate != 1) continue;
+ 				q->wkey = warm_pipe_key(q); q->wneed = !*rc_slot(q->wkey ^ WTAG_P);
+@@ -6393,7 +6413,10 @@
+ }
+ static int cmp_int(const void *a, const void *b) { const int x = *(const int *)a, y = *(const int *)b; return (x > y) - (x < y); }
+ static void recipes_step(void) {   /* each present: the programs registered since, and a slice of the builds they allow */
+-	if (!recipes_on() || (recipes_load(), rc.state <= 0) || bq_workers < 0) { pthread_mutex_lock(&reg_m); reg_qn = 0; pthread_mutex_unlock(&reg_m); return; }   /* (no build workers: it would all be built on the render thread) */
++	if (!recipes_on() || (recipes_load(), rc.state <= 0) || bq_workers < 0 ||
++	    (!pipeline_prebuild_on() && !shader_replay_on())) {
++		pthread_mutex_lock(&reg_m); reg_qn = 0; pthread_mutex_unlock(&reg_m); return;
++	}   /* Recording remains available on demand; no proactive builds in that mode. */
+ 	if (recipes_verify() && gpu_frame_no % 300 == 0)
+ 		fprintf(stderr, "    gpu: recipes: frame %llu: draws waited %.0f ms for builds so far; %d prebuilt shaders and %d pipelines used; %d records new this session; %d fragment shaders the prediction missed\n",
+ 		        (unsigned long long)gpu_frame_no, __atomic_load_n(&build_wait_total, __ATOMIC_RELAXED) / 1e6, rc.used_sh, rc.used_pp, rc.recorded, rc.p_missed);
+@@ -6431,6 +6454,26 @@
+ 	}
+ 	rc.t_render += rc_us() - t0;
+ }
++#ifdef __ANDROID__
++/* Called by the window thread before the guest thread starts. Only recorded
++ * pipelines enter this bounded pass. The file index and low-priority workers
++ * may continue after the budget; prediction follows recorded work in play. */
++int gfx_gpu_prelaunch_pipelines_step(void) {
++	if (!gpu() || !gpu_async() || !pipeline_prebuild_on() || !recipes_on()) return 0;
++	if (!rc.state) {
++		const char *local = recipes_file(), *shipped = getenv("RECOMP_SHADER_RECIPES_SHIPPED");
++		struct stat st;
++		/* No first-install stall, and no large recipe parse on the startup path. */
++		if (!local || stat(local, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > (8L << 20)) return 0;
++		if (shipped && *shipped && !stat(shipped, &st) && (!S_ISREG(st.st_mode) || st.st_size > (8L << 20))) return 0;
++		recipes_load();
++	}
++	if (rc.state <= 0 || !rc.np || rc.warm_phase < 1 || rc.warm_phase > 4 || !build_workers_start()) return 0;
++	recipes_step();
++	return rc.warm_phase >= 1 && rc.warm_phase <= 4;
++}
++#endif
++
+ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
+ 	const uint64_t t = __atomic_load_n(&build_wait_since, __ATOMIC_RELAXED), now = SDL_GetTicksNS();
+ 	*wait_ms = t ? (now - t) / 1e6 : 0;
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -1561,6 +1561,25 @@
+ 	active = 1;
+ 	#ifdef __ANDROID__
+ 	vita_chime_load_config();
++	/* The Java profile selects a short pre-guest budget; never delay a fresh
++	 * title without recorded pipelines. Unfinished work continues in play. */
++	const char *pre = getenv("VITANATIVE_PIPELINE_PRELAUNCH_MS");
++	uint64_t ms = pre && !strcmp(pre, "500") ? 500 :
++	              pre && !strcmp(pre, "1500") ? 1500 :
++	              pre && !strcmp(pre, "3000") ? 3000 : 0;
++	if (gpu && ms) {
++		extern int gfx_gpu_prelaunch_pipelines_step(void);
++		extern void gfx_lock_enter(void), gfx_lock_leave(void);
++		uint64_t until = SDL_GetTicks() + ms;
++		do {
++			gfx_lock_enter();
++			int pending = gfx_gpu_prelaunch_pipelines_step();
++			gfx_lock_leave();
++			if (!pending || SDL_GetTicks() >= until) break;
++			SDL_PumpEvents(); /* retain events for the normal window loop */
++			SDL_Delay(4);
++		} while (SDL_GetTicks() < until);
++	}
+ #endif
+ 	Game g = {fn, arg};
+ 	pthread_t t;
+--- a/runtime/platform/sdl-patches/nativ_vk_pcache.h
++++ b/runtime/platform/sdl-patches/nativ_vk_pcache.h
+@@ -78,7 +78,7 @@
+ /* a whole file's bytes: NVPC_OK and the payload's place, or why not */
+ static int nvpc_check(const uint8_t *f, size_t n, const NvpcDevice *dev, size_t *pl_off, size_t *pl_n) {
+ 	if (n < NVPC_HDR) return NVPC_SHORT;
+-	if (memcmp(f, NVPC_MAGIC, 8)) return NVPC_MAGIC_BAD;
++	if (memcmp(f, NVPC_MAGIC, 8) || nvpc_rd32(f + 20) != 0) return NVPC_MAGIC_BAD;
+ 	uint64_t psz = nvpc_rd64(f + 24);
+ 	if (psz > NVPC_MAX_PAYLOAD) return NVPC_TOOBIG;
+ 	if (psz != (uint64_t)(n - NVPC_HDR)) return NVPC_SIZE;

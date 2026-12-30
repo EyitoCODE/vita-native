@@ -1,0 +1,204 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -2043,48 +2043,78 @@
+  * upload replicates each pixel up the same way. Textures from guest memory are unchanged (sampled
+  * at the finer rate, they pick finer mip levels). RECOMP_GFX_CHECK compares per guest pixel: 1x. */
+ static int rscale = 1, rscale_req;
+-static int vita_ceiling, vita_goal, vita_next, vita_adjusting;
++static int vita_floor = 1, vita_ceiling, vita_goal, vita_next, vita_adjusting;
++static int vita_dynamic_next, vita_live_scale = 1;
++static uint64_t vita_sample_us = 1000000u, vita_recovery_us = 5000000u;
+ static int vita_conserve, vita_restore;
+ #ifdef __ANDROID__
+ #include <jni.h>
++static uint64_t vita_render_dimensions;
++JNIEXPORT jlong JNICALL Java_dev_vitanative_library_GameHud_renderDimensions(JNIEnv *env, jclass cls) {
++    (void)env; (void)cls;
++    return (jlong)__atomic_load_n(&vita_render_dimensions, __ATOMIC_RELAXED);
++}
++static void vita_note_render_dimensions(uint32_t w, uint32_t h) {
++    __atomic_store_n(&vita_render_dimensions, ((uint64_t)w << 32) | h, __ATOMIC_RELAXED);
++}
+ JNIEXPORT void JNICALL Java_dev_vitanative_library_GameHud_conserve(JNIEnv *env, jclass cls, jboolean state) {
+     (void)env; (void)cls;
+     __atomic_store_n(&vita_conserve, state == JNI_TRUE, __ATOMIC_RELAXED);
+ }
++#else
++static void vita_note_render_dimensions(uint32_t w, uint32_t h) { (void)w; (void)h; }
+ #endif
++/* Guest present intervals, never generated frames or panel refreshes. Use elapsed
++ * sample windows rather than a fixed number of frames, so each speed behaves
++ * similarly at 30 and 120 FPS. Each request moves one whole scale at a scene boundary. */
+ static void vita_dynamic_tick(void) {
+-    static uint64_t last, elapsed, cooldown;
+-    static unsigned samples, good;
++    static uint64_t last, elapsed, good_since;
++    static unsigned samples;
++    static int measured_scale;
++    uint64_t now = us_now(), dt = last ? now - last : 0;
++    last = now;
++    int scale = __atomic_load_n(&vita_live_scale, __ATOMIC_RELAXED);
+     if (__atomic_load_n(&vita_conserve, __ATOMIC_RELAXED)) {
+-        if (!vita_restore) vita_restore = rscale;
+-        if (rscale > 1) vita_next = 1;
+-        elapsed = samples = good = 0;
++        int expected = 0;
++        __atomic_compare_exchange_n(&vita_restore, &expected, scale, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++        if (scale > 1) __atomic_store_n(&vita_next, 1, __ATOMIC_RELAXED);
++        __atomic_store_n(&vita_dynamic_next, 0, __ATOMIC_RELAXED);
++        elapsed = samples = good_since = 0; measured_scale = 0;
+         return;
+     }
+-    if (vita_restore) {
+-        vita_next = vita_restore;
+-        vita_restore = 0;
+-        cooldown = us_now() + 5000000;
++    int restore = __atomic_exchange_n(&vita_restore, 0, __ATOMIC_RELAXED);
++    if (restore) {
++        __atomic_store_n(&vita_next, restore, __ATOMIC_RELAXED);
++        __atomic_store_n(&vita_dynamic_next, 0, __ATOMIC_RELAXED);
++        elapsed = samples = good_since = 0; measured_scale = 0;
+         return;
+     }
+-    if (!vita_goal || vita_ceiling <= 1) return;
+-    uint64_t now = us_now(), dt = now - last;
+-    last = now;
+-    if (now < cooldown || dt > 200000 || dt < 1000) {
+-        elapsed = samples = good = 0;
++    int goal = __atomic_load_n(&vita_goal, __ATOMIC_RELAXED);
++    if (!goal || vita_ceiling <= vita_floor || scale != measured_scale ||
++        __atomic_load_n(&vita_next, __ATOMIC_RELAXED) ||
++        __atomic_load_n(&vita_dynamic_next, __ATOMIC_RELAXED) || dt > 200000 || dt < 1000) {
++        elapsed = samples = good_since = 0; measured_scale = scale;
+         return;
+     }
+-    elapsed += dt;
+-    if (++samples < 60) return;
+-    uint64_t avg = elapsed / samples;
++    elapsed += dt; samples++;
++    if (elapsed < vita_sample_us || samples < 8) return;
++    uint64_t window = elapsed, avg = elapsed / samples;
+     elapsed = samples = 0;
+-    if (avg > 1100000u / vita_goal) {
+-        good = 0;
+-        if (rscale > 1) vita_next = rscale - 1;
+-    } else if (avg <= 1010000u / vita_goal && rscale < vita_ceiling) {
+-        if (++good >= 5) vita_next = rscale + 1;
+-    } else good = 0;
+-    if (vita_next) { good = 0; cooldown = now + 5000000; }
++    int next = 0;
++    if (avg > 1100000u / (unsigned)goal) {
++        good_since = 0;
++        if (scale > vita_floor) next = scale - 1;
++    } else if (avg <= 1010000u / (unsigned)goal && scale < vita_ceiling) {
++        if (!good_since) good_since = now - window;
++        if (now - good_since >= vita_recovery_us) next = scale + 1;
++    } else good_since = 0;
++    if (next) {
++        good_since = 0;
++        /* Manual scale requests disable the governor. The render-thread consumer
++         * also verifies this flag, so a late measurement cannot override a manual pick. */
++        if (__atomic_load_n(&vita_goal, __ATOMIC_RELAXED))
++            __atomic_store_n(&vita_dynamic_next, next, __ATOMIC_RELAXED);
++    }
+ }
+ #define RSCALE_MAX 6   /* 5760x3264 for a 960x544 frame; at 8x a 2048-wide target would pass Metal's 16384-texel limit */
+ int gfx_gpu_render_scale_max(void) { return RSCALE_MAX; }
+@@ -2148,15 +2178,38 @@
+ 	return v;
+ }
+ static int present_nosync(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PRESENT_NOSYNC"); v = !(e && *e && *e == '0'); } return v; }   /* headless present default: lazy (2026-11-07); =0 restores the eager guest-memory present */
++/* Strict bounded decimal parsing: no signs, suffixes, overflow or partial values. */
++static int vita_render_number(const char *key, int lo, int hi, int fallback) {
++    const char *v = getenv(key);
++    if (!v || !*v) return fallback;
++    int n = 0, digits = 0;
++    for (; *v; ++v) {
++        if (*v < '0' || *v > '9' || ++digits > 6) return fallback;
++        n = n * 10 + (*v - '0');
++        if (n > hi) return fallback;
++    }
++    return n >= lo ? n : fallback;
++}
+ static void render_scale_init(void) {
+ 	static int done; if (done) return; done = 1;
+ 	const char *e = getenv("RECOMP_RENDER_SCALE"); int n = e ? atoi(e) : settings_int("render_scale", 1);   /* the environment over the game's settings.ini */
+ 	if (n < 1) n = 1; if (n > RSCALE_MAX) n = RSCALE_MAX;
+ 	if (getenv("RECOMP_GFX_CHECK")) n = 1;
+-    const char *goal = getenv("VITA_DYNAMIC_FPS");
++    int goal = vita_render_number("VITA_DYNAMIC_FPS", 15, 240, 0);
+     vita_ceiling = n;
+-    if (goal && (atoi(goal) == 30 || atoi(goal) == 60)) vita_goal = atoi(goal);
++    if (!getenv("RECOMP_GFX_CHECK") && goal) {
++        int floor = vita_render_number("VITA_DYNAMIC_MIN", 1, RSCALE_MAX, 1);
++        int ceiling = vita_render_number("VITA_DYNAMIC_MAX", 1, RSCALE_MAX, n);
++        if (floor <= ceiling) { vita_floor = floor; vita_ceiling = ceiling; }
++        int speed = vita_render_number("VITA_DYNAMIC_SPEED", 1, 3, 2);
++        vita_sample_us = speed == 1 ? 2000000u : speed == 3 ? 500000u : 1000000u;
++        vita_recovery_us = (uint64_t)vita_render_number("VITA_DYNAMIC_RECOVERY_MS", 0, 60000, 5000) * 1000u;
++        if (n < vita_floor) n = vita_floor;
++        if (n > vita_ceiling) n = vita_ceiling;
++        __atomic_store_n(&vita_goal, goal, __ATOMIC_RELAXED);
++    }
+ 	rscale = n; rscale_x = want_rscale_x(n); metrics_set_render_scale(n);
++    __atomic_store_n(&vita_live_scale, n, __ATOMIC_RELAXED);
+ 	if (n > 1 || rscale_x > 1) fprintf(stderr, "gpu: render scale %dx (%dx horizontally)\n", n, rscale_x);
+ }
+ /* F2 (window.c): the next scale, 1 -> 2 -> ... -> RSCALE_MAX -> 1, applied after the frame being presented (gfx_gpu_present) */
+@@ -3683,10 +3736,15 @@
+ 	 * begin it before the flip), and dropping every surface there left that scene drawing into a
+ 	 * released target */
+ 	{ int req = __atomic_exchange_n(&rscale_req, 0, __ATOMIC_RELAXED);
+-      if (req) { vita_goal = 0; if (vita_restore) vita_restore = req; }
+-      vita_adjusting = !req && vita_next;
+-      if (!req) req = vita_next;
+-      vita_next = 0;
++      int power = __atomic_exchange_n(&vita_next, 0, __ATOMIC_RELAXED);
++      int adaptive = __atomic_exchange_n(&vita_dynamic_next, 0, __ATOMIC_RELAXED);
++      if (req) {
++          __atomic_store_n(&vita_goal, 0, __ATOMIC_RELAXED);
++          if (__atomic_load_n(&vita_restore, __ATOMIC_RELAXED)) __atomic_store_n(&vita_restore, req, __ATOMIC_RELAXED);
++      }
++      int automatic = power ? power : (__atomic_load_n(&vita_goal, __ATOMIC_RELAXED) ? adaptive : 0);
++      vita_adjusting = !req && automatic;
++      if (!req) req = automatic;
+       if (req && req != rscale && gpu()) { batch_flush("render scale change"); apply_render_scale(req); }
+ 	  else if (gpu() && want_rscale_x(rscale) != rscale_x) { batch_flush("aspect change"); apply_render_scale(rscale); } }   /* the aspect ratio setting moved: the targets' width with it */
+ 	{ int a = aniso_want(); if (a != aniso_cur && gpu()) {   /* the anisotropy setting (first scene, or changed): samplers rebuilt */
+@@ -7013,6 +7071,7 @@
+ 	nviews = 0;
+ 	scene_entry = 0; scene_depth_entry = 0;
+ 	rscale = n; rscale_x = want_rscale_x(n); metrics_set_render_scale(n);
++    __atomic_store_n(&vita_live_scale, n, __ATOMIC_RELAXED);
+ 	if (!vita_adjusting) { settings_set_int("render_scale", n); settings_save(); }   /* F2 / the menu: kept for the next run */
+ 	fprintf(stderr, "gpu: render scale %dx (%dx horizontally)\n", n, rscale_x);
+ }
+@@ -7123,6 +7182,7 @@
+ 	pthread_detach(t);
+ }
+ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pitch, uint32_t format) {
++    uint32_t vita_frame_w = width, vita_frame_h = height;
+ 	fsr_update();   /* (FSR's setting, once a frame) */
+ 	static int stats = -1; if (stats < 0) stats = getenv("RECOMP_GPU_STATS") != 0;
+ 	render_scale_init();
+@@ -7197,6 +7257,12 @@
+ 		 * plain forms of a format: Vulkan does. Through guest memory instead, Killzone's windowed frames each cost a download
+ 		 * and a wait for the whole frame, and the window showed the 1x frame at any render scale (2026-10-26) */
+ 		static int srgb_copy = -1; if (srgb_copy < 0) { const char *dv = SDL_GetGPUDeviceDriver(gpu()); srgb_copy = dv && !strcmp(dv, "vulkan"); }
++        /* Measure the actual display render buffer, not output/window size or
++         * the requested nominal scale. Other passes can use different scales. */
++        if (e->color && e->gpu_dirty) {
++            vita_frame_w = TSX(e, width);
++            vita_frame_h = TSY(e, height);
++        }
+ 		const int via_gpu = e->gpu_dirty && !gfx_soft_shot_due() && format == 0 && window_active() && window_gpu_direct_present() && !no_gpu_present && (e->kind != TK_U8S || srgb_copy);
+ 		hist_record(base, e, TSX(e, width), TSY(e, height), via_gpu);
+ 		{ const int m = __atomic_exchange_n(&hist_save_mark, 0, __ATOMIC_ACQ_REL); if (m) hist_save(m); }
+@@ -7224,6 +7290,7 @@
+ 		t_total = t_vfetch = t_texhash = t_texup = t_tsync = t_view = t_submit = t_shader = t_pipe = t_bind = t_setup = t_vbuf = t_pass = t_map = t_acq = t_scene_sync = 0;
+ 		t_pipe_build = t_tgt_download = t_readback_wait = t_ring_wait = t_shader_xlate = t_shader_msl = t_shader_compile = t_vfetch_max = 0; n_shader_cached = 0;
+ 	}
++    vita_note_render_dimensions(vita_frame_w, vita_frame_h);
+ 	/* RECOMP_SHOT, RECOMP_USSE_PROFILE and (unless done above) window_present all live in gfx_soft_present */
+ 	gfx_soft_present(base, width, height, pitch, format);
+ 	{	/* RECOMP_RENDER_SCALE_SWITCH=frame:n,...: request scale n after that present -- F2 without a window, for tests */

@@ -14,14 +14,14 @@ public final class UpdateCachePublicationTest {
         Path pending = root.resolve("pending.apk");
         var pointer = new AtomicReference<>(previous);
         try {
-            Files.writeString(previous, "old");
+            FixtureFiles.write(previous, "old");
             try {
                 UpdateCachePublication.publish(pending, verified, previous, () -> {
                     throw new AssertionError("Pointer written before APK publication");
                 });
                 throw new AssertionError("Missing staged APK accepted");
             } catch (IOException expected) { }
-            Files.writeString(pending, "new");
+            FixtureFiles.write(pending, "new");
             try {
                 UpdateCachePublication.publish(pending, verified, previous, () -> false);
                 throw new AssertionError("Failed pointer commit reported success");
@@ -30,7 +30,7 @@ public final class UpdateCachePublicationTest {
                 expect(pointer.get(), "old");
                 expect(verified, "new");
             }
-            Files.writeString(pending, "new");
+            FixtureFiles.write(pending, "new");
             UpdateCachePublication.publish(pending, verified, previous, () -> {
                 if (!Files.isRegularFile(previous) || !Files.isRegularFile(verified))
                     throw new AssertionError("A verified APK was missing at the pointer switch");
@@ -39,7 +39,7 @@ public final class UpdateCachePublicationTest {
             });
             expect(pointer.get(), "new");
             if (Files.exists(previous)) throw new AssertionError("Retired APK not cleaned up");
-            Files.writeString(pending, "new");
+            FixtureFiles.write(pending, "new");
             UpdateCachePublication.publish(pending, verified, verified, () -> true);
             expect(verified, "new");
             System.out.println("Update cache: failed move, failed commit, successful switch and same digest passed");
@@ -49,6 +49,6 @@ public final class UpdateCachePublicationTest {
     }
 
     private static void expect(Path path, String value) throws IOException {
-        if (!value.equals(Files.readString(path))) throw new AssertionError("Incorrect cached bytes");
+        if (!value.equals(FixtureFiles.read(path))) throw new AssertionError("Incorrect cached bytes");
     }
 }

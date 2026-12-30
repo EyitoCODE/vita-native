@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="texture_pack_title">HD texture packs</string>
+    <string name="texture_enable">Enable replacements</string>
+    <string name="texture_disable">Disable replacements</string>
+    <string name="texture_import_zip">Import texture pack ZIP</string>
+    <string name="texture_import_single">Import custom PNG/DDS replacement</string>
+    <string name="texture_memory">Replacement budget: %1$d MiB</string>
+    <string name="texture_size">Replacement size limit: %1$d px</string>
+    <string name="texture_memory_title">Replacement memory limit</string>
+    <string name="texture_size_title">Maximum texture side</string>
+    <string name="texture_pack_enabled">Enabled: %1$s · %2$d textures · %3$s</string>
+    <string name="texture_pack_disabled">Disabled: %1$s · %2$d textures · %3$s</string>
+    <string name="texture_pack_info">How packs work</string>
+    <string name="texture_pack_help">Imports are private to this profile, title and version; new packs are disabled. Enable individual packs and the master switch. Newer enabled packs win duplicate hashes; PNG is preferred over DDS within a pack. Use Vita3K-style 16-hex texture hashes, PNG or BC1/2/3/7 DDS. Actual matches and GPU support vary by game; unsupported replacements use original textures. The budget is capped by available RAM and excludes original textures. No game files are modified.</string>
+    <string name="texture_pack_compatibility">Assigned to title %1$s, version %2$s. Matching texture hashes and supported GPU formats are required; this is not a gameplay compatibility guarantee.</string>
+    <string name="texture_hash_help">Enter the exact 16 hexadecimal digits of the original texture hash, for example from an exported dump. Then select your replacement PNG or DDS.</string>
+    <string name="texture_hash_invalid">Enter exactly 16 hexadecimal digits.</string>
+    <string name="texture_pack_imported">Imported %1$d texture files (%2$s). Pack is disabled until you enable it.</string>
+    <string name="texture_pack_saved">Texture settings saved for the next launch.</string>
+    <string name="texture_pack_launch_fallback">Texture packs unavailable; using original game textures.</string>
+    <string name="texture_dump_arm">Dump original textures next launch</string>
+    <string name="texture_dump_disarm">Cancel next-launch dump</string>
+    <string name="texture_dump_unavailable">Texture dumping (native rebuild required)</string>
+    <string name="texture_dump_requires">Hash-named texture dumping requires the rebuilt and verified native runtime. Replacement imports already use the existing native path.</string>
+    <string name="texture_dump_manage">Manage texture dumps</string>
+    <string name="texture_dump_export">Export dump ZIP</string>
+    <string name="texture_dump_exported">Texture dump exported with title/version manifest.</string>
+    <string name="texture_dump_empty">No dumped textures available.</string>
+    <string name="texture_dump_full">Texture dump storage limit reached. Export and remove an older dump first.</string>
+    <string name="texture_remove_copy">Remove imported/generated copy</string>
+    <string name="texture_remove_help">Remove only this private copy. To restore it you must re-import the original pack or use an exported dump ZIP. Original game files and source documents remain untouched.</string>
+    <string name="texture_copy_removed">Private texture copy removed.</string>
+    <string name="texture_cache_clear">Clear decoded texture cache</string>
+    <string name="texture_cache_clear_help">Clear only the regenerable decoded texture archive for this title. Imported packs, dumped textures, shaders and saves are kept. Exit the game first.</string>
+    <string name="texture_cache_cleared">Decoded texture cache cleared.</string>
+</resources>

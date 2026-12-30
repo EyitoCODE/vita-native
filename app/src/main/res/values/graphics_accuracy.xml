@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accuracy_title">Rendering accuracy</string>
+    <string name="accuracy_balanced">Balanced</string>
+    <string name="accuracy_accurate">Accurate</string>
+    <string name="accuracy_fast">Fast</string>
+    <string name="accuracy_help">Balanced keeps the renderer and title defaults. Accurate uses exact half-float conversion, CPU decoding of original BC textures and the general full-float target-view path; this may reduce performance and use more memory. Resolution, texture filtering, upscaling, anti-aliasing and FPS remain manual.</string>
+    <string name="accuracy_fast_warning">Fast permits native half-float rounding on a conservatively compatible selected GPU. Colors, lighting or shader results may differ. Exact title or manual overrides take priority; reset to Balanced or Accurate if a game shows issues.</string>
+    <string name="accuracy_fast_unavailable">Fast needs the rebuilt native selected-device compatibility gate. Saved Fast settings use Balanced until supported.</string>
+    <string name="accuracy_fast_fallback">Fast accuracy unavailable; using Balanced.</string>
+    <string name="accuracy_fast_device">Fast conversion not supported by the selected GPU; retaining the compatible precision path.</string>
+    <string name="accuracy_fast_override">Fast conversion deferred to an explicit title or precise-shader override.</string>
+    <string name="accuracy_force_exact">Force precise shader conversion</string>
+    <string name="accuracy_force_help">Optional exact F16 override for lighting or shader issues. Accurate already enables it. If enabled, it takes priority over Fast and may reduce performance.</string>
+    <string name="accuracy_external">Standalone games manage their own rendering accuracy.</string>
+</resources>

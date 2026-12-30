@@ -21,6 +21,22 @@ def archive(items):
 
 
 class InventoryApkTest(unittest.TestCase):
+    def test_prepared_inventory_and_marker_contract(self):
+        files = {name: b"fixture" for name in audit.PREPARED_FILES}
+        entries = {audit.PREPARED: archive(files), "assets/prepared-only.txt": b"1\r\n",
+                   "assets/prepared-compatibility.txt": b"a" * 64 + b"\n"}
+        self.assertEqual(audit.check_policy(self.inspect(entries), release_content=True), [])
+        for key, bad in [(audit.TOOLKIT, archive(files)), ("assets/prepared-only.txt", b"0"),
+                         ("assets/prepared-compatibility.txt", b"no"),
+                         ("assets/prepared-compatibility.txt", b"a" * 64),
+                         ("assets/prepared-only.txt", b" 1")]:
+            with self.assertRaises(ValueError):
+                self.inspect({**entries, key: bad})
+        files.pop("guest_module.c")
+        files["python/lib/_testbuffer.so"] = b"fixture"
+        report = self.inspect({**entries, audit.PREPARED: archive(files)})
+        self.assertEqual(len(audit.check_policy(report, release_content=True)), 2)
+
     def inspect(self, entries):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "fixture.apk"
@@ -70,3 +86,21 @@ class InventoryApkTest(unittest.TestCase):
                 self.inspect({audit.TOOLKIT: archive({"a": b"fixture"})})
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.inspect({"assets/a": b"file", "assets/a/": b""})
+
+    def test_review_markers_are_read_only(self):
+        files = {name: b"synthetic" for name in audit.PREPARED_FILES}
+        prepared = {audit.PREPARED: archive(files), "assets/prepared-only.txt": b"1\n",
+                    "assets/prepared-compatibility.txt": b"a" * 64 + b"\n"}
+        for marker in sorted(audit.REVIEW_REQUIRED_MARKERS):
+            with self.subTest(marker=marker):
+                report = self.inspect({**prepared, marker: b"synthetic capability"})
+                self.assertIn(marker, report["review_required_markers"])
+                self.assertTrue(audit.check_policy(report))
+                self.assertTrue(audit.check_policy(report, release_content=True))
+                with self.assertRaises(ValueError):
+                    self.inspect({**prepared, marker.upper(): b"synthetic capability"})
+        for companion in (audit.PKG_INSTALLER, audit.FIRMWARE_EXTRACTOR):
+            with self.subTest(companion=companion):
+                report = self.inspect({**prepared, companion: archive({"fixture.txt": b"synthetic"})})
+                self.assertTrue(audit.check_policy(report))
+                self.assertTrue(audit.check_policy(report, release_content=True))

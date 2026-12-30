@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_rebuild_title">Spiel mit gespeicherten Einstellungen neu erstellen?</string>
+    <string name="settings_rebuild_message">Compileroptimierung, profilgeführtes Layout oder Shader-Erstellung betreffen das kompilierte Spiel. Vorhandene Spieldateien und kompatible generierte Quellen können wiederverwendet werden. Jetzt neu erstellen beendet die Sitzung und öffnet die geprüfte Build-Übersicht. Speichere zuerst deinen Fortschritt im Spiel. Später neu erstellen behält den spielbaren Build.</string>
+    <string name="settings_rebuild_now">Jetzt neu erstellen</string>
+    <string name="settings_rebuild_later">Später neu erstellen</string>
+    <string name="settings_rebuild_unavailable">Die Build-Einstellungen wurden gespeichert, aber dieser Build kann derzeit nicht sicher neu erstellt werden. Spiele mit dem vorhandenen Build weiter und prüfe die Einstellungen in der Bibliothek.</string>
+    <string name="settings_rebuild_stale">Das geprüfte Spiel, Profil oder die Build-Einstellungen haben sich geändert. Es wurde nichts neu erstellt.</string>
+</resources>

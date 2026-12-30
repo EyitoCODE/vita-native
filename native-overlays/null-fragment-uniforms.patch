@@ -1,0 +1,110 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -2967,6 +2967,7 @@
+ 	int depth_ok, stencil_ok;   /* the bound depth/stencil surface's own format: an S8-only surface
+ 	                             * must not depth-test, a depth-only one must not stencil-test */
+ 	uint8_t fp_disabled;       /* sceGxmSetFrontFragmentProgramEnable(..., DISABLED): no colour write */
++	uint8_t null_fs;          /* actual built-in no-input/no-output fragment shader, not merely fp_disabled */
+ 	int8_t dbf, dbu;           /* GfxDraw.depth_bias_factor / _units */
+ 	uint8_t dbs;               /* the render scale the slope factor was multiplied by (bias_scale; 0 without a slope factor) */
+ 	SDL_GPUGraphicsPipeline *pipe; int pending;   /* pending: a build worker is creating pipe (gpu_async) */
+@@ -3218,6 +3219,7 @@
+ 
+ 	int null_fs = null_fs_rec; SDL_GPUGraphicsPipelineCreateInfo ci; SDL_GPUColorTargetDescription ctd;
+ 	pipe_create_info(d, vs, fs, has_depth, ckind, depth_ok, stencil_ok, cull_sdl, &null_fs, &ci, &ctd);
++	p->null_fs = (uint8_t)null_fs;
+ 	if (null_fs) { p->nsmp = 0; p->smp_units = 0; p->fetch = 0; }   /* gfx_gpu_draw binds nothing and takes no framebuffer copy for it */
+ 	int32_t v[NPV]; pipe_state(d, has_depth, ckind, depth_ok, stencil_ok, cull_sdl, null_fs, v);
+ 	BuildJob bj = { .is_pipe = 1, .low = low, .pj = { p, ci, ctd, d->vprog, d->fprog, us_now(), 0, (ShaderEntry *)vs, null_fs ? 0 : (ShaderEntry *)fs, null_fs, 0, vs->wkey && fs->wkey ? pipe_warm_key(vs->wkey, fs->wkey, v) : 0 } };
+@@ -5750,6 +5752,12 @@
+ 	uint8_t mv;   /* drawn again in the motion pass (RECOMP_MV: an opaque, depth-writing draw of the main scene) */
+ 	UsseDrawUniforms pvu;   /* the motion pass's second uniform block: vu with the same draw's SA of the previous frame (mv_prev) */
+ } BatchDraw;
++/* The built-in null fragment shader declares no uniforms. Keep the last *actually pushed* real
++ * block across it: SDL preserves uniform buffer contents across pipeline binds (including zero
++ * uniform layouts), restoring descriptors/bindings as needed. A new render pass resets last_fu. */
++static int fragment_uniform_push_needed(const UsseDrawUniforms *last_fu, const BatchDraw *b) {
++	return !b->pipe->null_fs && (!last_fu || memcmp(last_fu, &b->fu, sizeof b->fu));
++}
+ /* between draws pos-1 and pos: the FRAGCOLOR copy of src into dst (view 0; the region (x, y, w, h): the draw's
+  * scissor rectangle, all its fragments can read), or a view pass of src into dst (hoisted: a view of another
+  * scene's target, put at pos 0 ahead of the scene's first render pass -- see batch_add_view). Kept sorted by pos. */
+@@ -6106,7 +6114,7 @@
+ 			 * pass in between pushes its own, so every pass starts from nothing) */
+ 			uint64_t record0 = us_now();
+ 			uint32_t ndraw=0, nbind=0, npush=0;
+-			PipeEntry *lpipe = 0; const BatchDraw *last = 0; SDL_GPUBuffer *last_fbuf = 0; int ibound = 0;
++			PipeEntry *lpipe = 0; const BatchDraw *last = 0; const UsseDrawUniforms *last_fu = 0; SDL_GPUBuffer *last_fbuf = 0; int ibound = 0;
+ 			for (int i = pos; i < end && !batch.debug_clear; i++) {
+ 				BatchDraw *b = &batch.d[i];
+ 				if (!b->pipe->pipe) continue;   /* (gpu_overlap: its pipeline failed to build -- dropped, the state before it still current) */
+@@ -6122,7 +6130,7 @@
+ 					SDL_BindGPUVertexStorageBuffers(rp, 0, sbufs, (uint32_t)b->nsbuf);
+ 				}
+ 				if (!last || memcmp(&last->vu, &b->vu, sizeof b->vu)) { SDL_PushGPUVertexUniformData(cmd, 0, &b->vu, sizeof b->vu); npush++; }
+-				if (!last || memcmp(&last->fu, &b->fu, sizeof b->fu)) { SDL_PushGPUFragmentUniformData(cmd, 0, &b->fu, sizeof b->fu); npush++; }
++				if (fragment_uniform_push_needed(last_fu, b)) { SDL_PushGPUFragmentUniformData(cmd, 0, &b->fu, sizeof b->fu); last_fu = &b->fu; npush++; }
+ 				if (b->ntsb && (!last || last->ntsb != b->ntsb || memcmp(last->tsb, b->tsb, (size_t)b->ntsb * sizeof b->tsb[0]))) SDL_BindGPUFragmentSamplers(rp, 0, b->tsb, (uint32_t)b->ntsb);
+ 				if (b->nvtsb && (!last || last->nvtsb != b->nvtsb || memcmp(last->vtsb, b->vtsb, (size_t)b->nvtsb * sizeof b->vtsb[0]))) SDL_BindGPUVertexSamplers(rp, 0, b->vtsb, (uint32_t)b->nvtsb);
+ 				SDL_GPUBuffer *fbuf = b->qslot >= 0 ? qbuf : b->fwring ? (wring ? wring : vring) : 0;
+@@ -7864,12 +7872,12 @@
+ 	memcpy(b->tsb, tsb, (size_t)ntsb * sizeof tsb[0]);
+ 	b->nvtsb = vs->nsmp < 16 ? vs->nsmp : 16; memcpy(b->vtsb, vtsb, (size_t)b->nvtsb * sizeof vtsb[0]);
+ 	{	/* the SA words plus the viewport z mapping (see emit_vert_epilogue); the fragment stage's block has the same shape */
+-		memcpy(b->vu.sa, vdraw.sa, sizeof b->vu.sa); memcpy(b->fu.sa, fdraw.sa, sizeof b->fu.sa);
+-		memset(b->vu.vfetch, 0, sizeof b->vu.vfetch); memset(b->vu.stream, 0, sizeof b->vu.stream); memset(b->fu.vfetch, 0, sizeof b->fu.vfetch); memset(b->fu.stream, 0, sizeof b->fu.stream);   /* (before the point sprites' size and flip below: cleared after them, both were zeroed since 7b823b5) */
++		memcpy(b->vu.sa, vdraw.sa, sizeof b->vu.sa);
++		memset(b->vu.vfetch, 0, sizeof b->vu.vfetch); memset(b->vu.stream, 0, sizeof b->vu.stream);   /* (before the point sprites' size and flip below: cleared after them, both were zeroed since 7b823b5) */
+ 		b->vu.vfetch[3] = 0x3f800000u;   /* the fetch prologue's opaque 0 and 1.0f in .z/.w (emit_vertex_fetch; every draw, harmless for the rest) */
+ 		int vz_on = d->viewport_set && !d->viewport_disabled;
+-		b->vu.viewport_z[0] = b->fu.viewport_z[0] = vz_on ? d->vp_zoff : 0.0f; b->vu.viewport_z[1] = b->fu.viewport_z[1] = vz_on ? d->vp_zscale : 1.0f;
+-		b->vu.viewport_z[2] = b->vu.viewport_z[3] = b->fu.viewport_z[2] = b->fu.viewport_z[3] = 0;
++		b->vu.viewport_z[0] = vz_on ? d->vp_zoff : 0.0f; b->vu.viewport_z[1] = vz_on ? d->vp_zscale : 1.0f;
++		b->vu.viewport_z[2] = b->vu.viewport_z[3] = 0;
+ 		if (d->viewport_set && d->viewport_disabled && !g_points_draw) vp_disabled_factors((float)vw, (float)scene_entry->height, &b->vu.viewport_z[2], &b->vu.viewport_z[3]);   /* (VPDIS-01: pixels -> NDC in the vertex epilogue; 0 for every other draw) */
+ 		if (g_points_draw) {   /* point sprites: half a target pixel in NDC per axis, signed for the screen's directions (gfx_soft.c's render_points_interp) */
+ 			float kx, ky; int ydown, xleft = 0;
+@@ -7882,21 +7890,28 @@
+ 			float size = d->point_line_width ? (float)d->point_line_width : 1.0f, flip = d->polygon_mode == 2 ? 1.0f : 0.0f;   /* POINT_10UV */
+ 			memcpy(&b->vu.vfetch[0], &size, 4); memcpy(&b->vu.vfetch[1], &flip, 4);
+ 		}
+-		memset(b->vu.win, 0, sizeof b->vu.win); memset(b->fu.win, 0, sizeof b->fu.win); memcpy(b->vu.win, win, (size_t)nwin * sizeof win[0]);
+-		if (fs->nldst) memcpy(b->fu.win, ldst_win, (size_t)(fs->nldst < 8 ? fs->nldst : 8) * sizeof ldst_win[0]);   /* the fragment LDST targets (emit_ldst_target) */
+-		b->fu.tex_srgb[0] = srgb_dec; b->fu.tex_srgb[1] = srgb_enc; b->fu.tex_srgb[2] = scaled_units;
+-		for (int u = 0; u < 16; u++) {   /* each unit's texture LOD bias (usse_spirv.c sample_lod) */
+-			b->fu.lod_bias[u] = d->tex[u].data ? GFX_TEX_LOD_BIAS(d->tex[u].format) : 0.0f;
+-			if (texture_lod_units & (1u << u)) b->fu.lod_bias[u] = texture_lod_adjust(b->fu.lod_bias[u]);
+-			b->vu.lod_bias[u] = d->vtex[u].data ? GFX_TEX_LOD_BIAS(d->vtex[u].format) : 0.0f;
+-		}
+-		b->vu.tex_srgb[0] = v_srgb_dec; b->vu.tex_srgb[1] = v_srgb_enc; b->vu.tex_srgb[2] = v_scaled;   /* the vertex stage's own units */ b->vu.tex_srgb[3] = b->fu.tex_srgb[3] = snap_scale(snap_mask);   /* snap_fetch: x | y << 16, the snapped target's scale */
+-		/* the GPU-side fetch's lowest index and each stream copy's ring word offset (emit_vertex_fetch); zeros for the packer's records (cleared above) */
+-		if (canon_vary_on()) { b->fu.vfetch[2] = usse_spirv_vary_ncomp(vl, 0); b->fu.vfetch[3] = usse_spirv_vary_ncomp(vl, 1); }   /* (the vertex program's component counts: canonical varyings) */
+-		if (fs->pcf && d->tex[fs->pcf_unit].width && d->tex[fs->pcf_unit].height) {   /* filtered shadows: the grid step in UV (usse_spirv_set_pcf), in the shadow map's 1x texels */
+-			float texels = shadow_filter_want() >= 2 ? 2.0f : 1.0f, su = texels / d->tex[fs->pcf_unit].width, sv = texels / d->tex[fs->pcf_unit].height;
+-			memcpy(&b->fu.vfetch[0], &su, 4); memcpy(&b->fu.vfetch[1], &sv, 4);
+-		}
++		memset(b->vu.win, 0, sizeof b->vu.win); memcpy(b->vu.win, win, (size_t)nwin * sizeof win[0]);
++		for (int u = 0; u < 16; u++) b->vu.lod_bias[u] = d->vtex[u].data ? GFX_TEX_LOD_BIAS(d->vtex[u].format) : 0.0f;
++		b->vu.tex_srgb[0] = v_srgb_dec; b->vu.tex_srgb[1] = v_srgb_enc; b->vu.tex_srgb[2] = v_scaled; b->vu.tex_srgb[3] = snap_scale(snap_mask);
++		/* Prepare actual fragment blocks only. The guest secondary setup above still runs unchanged.
++		 * A LERP_ALL draw can generate a second pipeline: keep its original block even if the first is null.
++		 * The visibility-query copy explicitly zeroes/replaces its own fragment block. */
++		if (pipe->null_fs && fs->fzero != USSE_FB_LERP_ALL) memset(&b->fu, 0, sizeof b->fu);
++		else {
++			memcpy(b->fu.sa, fdraw.sa, sizeof b->fu.sa);
++			memset(b->fu.vfetch, 0, sizeof b->fu.vfetch); memset(b->fu.stream, 0, sizeof b->fu.stream);
++			b->fu.viewport_z[0] = b->vu.viewport_z[0]; b->fu.viewport_z[1] = b->vu.viewport_z[1]; b->fu.viewport_z[2] = b->fu.viewport_z[3] = 0;
++			memset(b->fu.win, 0, sizeof b->fu.win);
++			if (fs->nldst) memcpy(b->fu.win, ldst_win, (size_t)(fs->nldst < 8 ? fs->nldst : 8) * sizeof ldst_win[0]);
++			b->fu.tex_srgb[0] = srgb_dec; b->fu.tex_srgb[1] = srgb_enc; b->fu.tex_srgb[2] = scaled_units; b->fu.tex_srgb[3] = b->vu.tex_srgb[3];
++			for (int u = 0; u < 16; u++) { b->fu.lod_bias[u] = d->tex[u].data ? GFX_TEX_LOD_BIAS(d->tex[u].format) : 0.0f; if (texture_lod_units & (1u << u)) b->fu.lod_bias[u] = texture_lod_adjust(b->fu.lod_bias[u]); }
++			if (canon_vary_on()) { b->fu.vfetch[2] = usse_spirv_vary_ncomp(vl, 0); b->fu.vfetch[3] = usse_spirv_vary_ncomp(vl, 1); }
++			if (fs->pcf && d->tex[fs->pcf_unit].width && d->tex[fs->pcf_unit].height) {
++				float texels = shadow_filter_want() >= 2 ? 2.0f : 1.0f, su = texels / d->tex[fs->pcf_unit].width, sv = texels / d->tex[fs->pcf_unit].height;
++				memcpy(&b->fu.vfetch[0], &su, 4); memcpy(&b->fu.vfetch[1], &sv, 4);
++			}
++		}
++		/* the GPU-side fetch's lowest index and each stream copy's ring word offset (emit_vertex_fetch) */
+ 		if (plan.gpu) { b->vu.vfetch[0] = lo; b->vu.vfetch[1] = (uint32_t)plan.nst;   /* (point sprites never fetch on the GPU: vf_plan) */ for (int m = 0; m < plan.nst; m++) { b->vu.stream[plan.st[m].s][0] = vf_stream_w[plan.st[m].s]; b->vu.stream[plan.st[m].s][1] = d->stride[plan.st[m].s]; } }
+ 	}
+ 	if (b->mv) {   /* the motion pass's vertex shader (the program's motion variant) and the draw's SA of the previous frame */

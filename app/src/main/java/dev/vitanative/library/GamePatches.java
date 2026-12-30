@@ -18,7 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Authenticates remote byte edits and tracks the separate native variant they produced. */
+/** Authenticates explicitly requested remote byte edits and keeps verified payloads for offline builds. */
 final class GamePatches {
     private static final String REPOSITORY = "https://raw.githubusercontent.com/EyitoCODE/vita-native/";
     private static final int MAX_PAYLOAD = 128 * 1024;
@@ -91,15 +91,12 @@ final class GamePatches {
         }
     }
 
-    static Path apply(Patch patch, Path original, Path destination) throws Exception {
+    static Path apply(Context context, Patch patch, Path original, Path destination) throws Exception {
         if (Files.size(original) > MAX_EXECUTABLE) throw new IOException("Game executable exceeds the patch limit.");
         if (!fileHash(original).equals(patch.sourceHash())) throw new IOException("Game patch executable hash does not match.");
-        byte[] data = download(patch);
-        JSONObject payload = new JSONObject(new String(data, StandardCharsets.UTF_8));
-        if (payload.getInt("format") != 1 || !patch.id().equals(payload.getString("id"))
-                || !patch.sourceHash().equals(payload.getString("source_sha256"))) {
-            throw new IOException("Invalid game patch payload.");
-        }
+        byte[] data = cachedPayload(context, patch);
+        if (data == null) throw new IOException("Optional patch payload not cached.");
+        JSONObject payload = checkedPayload(patch, data);
         JSONArray edits = payload.getJSONArray("edits");
         int end = 0;
         if (edits.length() == 0) throw new IOException("Game patch contains no edits.");
@@ -151,6 +148,67 @@ final class GamePatches {
         } catch (java.security.NoSuchAlgorithmException unavailable) {
             throw new IllegalStateException(unavailable);
         }
+    }
+
+    private static java.io.File payloadFile(Context context, Patch patch) throws IOException {
+        if (!patch.payloadHash().matches("[a-f0-9]{64}")) throw new IOException("Invalid patch digest.");
+        return new java.io.File(new java.io.File(context.getFilesDir(), "remote-fps-patches"),
+                patch.payloadHash() + ".json");
+    }
+
+    private static JSONObject checkedPayload(Patch patch, byte[] data) throws Exception {
+        if (data.length > MAX_PAYLOAD || !hash(data).equals(patch.payloadHash()))
+            throw new IOException("Game patch payload hash does not match.");
+        JSONObject payload = new JSONObject(new String(data, StandardCharsets.UTF_8));
+        if (payload.getInt("format") != 1 || !patch.id().equals(payload.getString("id"))
+                || !patch.sourceHash().equals(payload.getString("source_sha256")))
+            throw new IOException("Invalid game patch payload.");
+        return payload;
+    }
+
+    private static synchronized byte[] cachedPayload(Context context, Patch patch) {
+        try {
+            var file = new android.util.AtomicFile(payloadFile(context, patch));
+            try (var input = file.openRead()) {
+                byte[] data = StreamReads.read(input, MAX_PAYLOAD + 1);
+                checkedPayload(patch, data);
+                return data;
+            }
+        } catch (Exception unavailable) { return null; }
+    }
+
+    static boolean cached(Context context, Patch patch) {
+        return cachedPayload(context, patch) != null;
+    }
+
+    /** Called only after the user has reviewed the matching local stock data. */
+    static synchronized int cacheReviewed(Context context, HostedBuild build,
+                                          List<Patch> reviewed) throws Exception {
+        if (reviewed.isEmpty() || !reviewed.equals(matching(context, build, build.fs.resolve("app0"), null)))
+            throw new IOException("Local patch compatibility changed. Review again.");
+        int count = 0;
+        for (Patch patch : reviewed) {
+            if (cached(context, patch)) { count++; continue; }
+            OnlineRequests.require(context);
+            byte[] data;
+            try { data = download(patch); }
+            catch (IOException failed) { OnlineRequests.require(context); throw failed; }
+            checkedPayload(patch, data);
+            java.io.File destination = payloadFile(context, patch);
+            Files.createDirectories(destination.getParentFile().toPath());
+            var atomic = new android.util.AtomicFile(destination);
+            var output = atomic.startWrite();
+            try {
+                output.write(data);
+                atomic.finishWrite(output);
+            } catch (IOException | RuntimeException failed) {
+                atomic.failWrite(output);
+                throw failed;
+            }
+            if (!cached(context, patch)) throw new IOException("Could not verify the saved patch payload.");
+            count++;
+        }
+        return count;
     }
 
     private static byte[] download(Patch patch) throws Exception {

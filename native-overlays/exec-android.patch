@@ -1,0 +1,195 @@
+--- a/runtime/core/apputil.c
++++ b/runtime/core/apputil.c
+@@ -848,6 +848,102 @@
+ /* (HLE-LIB-06) sceAppMgrAcquireBgmPort: the BGM port is contested only by the system's music player, which the host
+  * doesn't have -- the game always gets it */
+ static void h_acquire_bgm_port(Cpu *c) { RET(0); }
++#if defined(__ANDROID__) && defined(VITANATIVE_SPLIT_MODULE)
++#include <jni.h>
++#include <SDL3/SDL_system.h>
++#include "exec_bridge.h"
++
++static VnExecGate exec_gate = VN_EXEC_GATE;
++
++JNIEXPORT void JNICALL Java_org_projectnativ_app_NativActivity_vitaAbortExec(JNIEnv *env, jclass type) {
++    (void)env;
++    (void)type;
++    vn_exec_abort(&exec_gate);
++}
++
++static int request_engine(const VnExecArgs *args) {
++    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
++    if (!env) return 0;
++    if ((*env)->PushLocalFrame(env, 8) < 0) {
++        (*env)->ExceptionClear(env);
++        return 0;
++    }
++    jboolean accepted = JNI_FALSE;
++    jobject activity = (jobject)SDL_GetAndroidActivity();
++    if (!activity || (*env)->ExceptionCheck(env)) goto done;
++    jclass cls = (*env)->GetObjectClass(env, activity);
++    if (!cls) goto done;
++    jmethodID request = (*env)->GetMethodID(env, cls, "vitaRequestEngine", "(Ljava/lang/String;I[B)Z");
++    if (!request) goto done;
++    jstring program = (*env)->NewStringUTF(env, VN_EXEC_PROGRAM);
++    if (!program) goto done;
++    jbyteArray bytes = (*env)->NewByteArray(env, (jsize)args->size);
++    if (!bytes) goto done;
++    if (args->size)
++        (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)args->size, (const jbyte *)args->bytes);
++    if (!(*env)->ExceptionCheck(env))
++        accepted = (*env)->CallBooleanMethod(env, activity, request, program, (jint)args->count, bytes);
++done:
++    if ((*env)->ExceptionCheck(env)) {
++        (*env)->ExceptionClear(env);
++        accepted = JNI_FALSE;
++    }
++    (*env)->PopLocalFrame(env, NULL);
++    return accepted == JNI_TRUE;
++}
++
++/* Fail closed on an unlisted segment. The last range always includes the heap. */
++static size_t exec_available(uint32_t addr) {
++    uint32_t lo[256], hi[256];
++    int n = guest_mem_ranges(lo, hi, 256);
++    for (int i = 0; i < n; ++i)
++        if (lo[i] <= addr && addr < hi[i]) return hi[i] - addr;
++    return 0;
++}
++
++static void h_load_exec(Cpu *c) {
++    if (!A0) { RET(HLE_APPMGR_ERR_NULL_POINTER); return; }
++    if (A2) { RET(HLE_APPMGR_ERR_INVALID); return; }
++    char path[256];
++    size_t n = exec_available(A0);
++    if (n > sizeof path) n = sizeof path;
++    size_t i = 0;
++    for (; i < n; i++) if (!(path[i] = RD8(A0 + i))) break;
++    if (i == n || strncmp(path, "app0:", 5)) { RET(HLE_APPMGR_ERR_INVALID_SELF_PATH); return; }
++    const char *name = path + 5;
++    if (*name == '/') name++;
++    if (!*name || strchr(name, '/') || strchr(name, '\\') || !strcmp(name, ".") || !strcmp(name, "..")) {
++        RET(HLE_APPMGR_ERR_INVALID_SELF_PATH);
++        return;
++    }
++    const char *title = getenv("RECOMP_TITLE");
++    int engine = !strcmp(name, VN_EXEC_PROGRAM) && title && !strcmp(title, VN_EXEC_TITLE)
++                 && !getenv("VITA_NATIVE_EXEC_ENGINE");
++    /* Java verifies the separate module. Its input may be a .self.elf sibling. */
++    if (!engine) {
++        char hp[1024];
++        struct stat st;
++        int len = snprintf(hp, sizeof hp, "%s/app0/%s", fs_root(), name);
++        int exists = len > 0 && (size_t)len < sizeof hp && !lstat(hp, &st) && S_ISREG(st.st_mode);
++        RET(hle_loadexec_check(path, 0, 0, exists));
++        return;
++    }
++    VnExecArgs args;
++    if (!vn_exec_pack(&args, recomp_mem, A1, exec_available)) {
++        RET(HLE_APPMGR_ERR_TOO_LONG_ARGV);
++        return;
++    }
++    if (vn_exec_begin(&exec_gate)) {
++        int blocked = sched_block_begin();
++        /* Success transfers control to a new process. Only refusal or an
++         * explicit pre-park abort lets this guest thread run again. */
++        int accepted = request_engine(&args);
++        vn_exec_wait(&exec_gate, accepted);
++        if (blocked) sched_block_end();
++    }
++    RET(HLE_APPMGR_ERR_NOEXEC);
++}
++#else
+ /* (HLE-LIB-06) sceAppMgrLoadExec(path, argv, optParam): the console replaces this program by another SELF in app0.
+  * A pack is one recompiled program, so a SELF that exists fails loudly (NOEXEC); a missing one gets the console's
+  * INVALID_SELF_PATH (Uncharted EU asks for a card game SELF its app0 doesn't ship) */
+@@ -865,6 +961,7 @@
+ 	fprintf(stderr, "    sceAppMgrLoadExec(%s): %s (%#x)\n", path ? path : "(null)", r == HLE_APPMGR_ERR_NOEXEC ? "another program -- not supported, one recompiled program per pack" : "refused", r);
+ 	RET(r);
+ }
++#endif
+ static void h_sysmodule_is_loaded(Cpu *c) {
+ 	RET(A0 < sizeof sysmodule_loaded && __atomic_load_n(&sysmodule_loaded[A0], __ATOMIC_RELAXED) ? 0 : 0x805a1001u);
+ }
+--- a/runtime/core/main.c
++++ b/runtime/core/main.c
+@@ -792,6 +792,10 @@
+ }
+ 
+ /* the game's main thread: module_start on a fresh stack */
++#if defined(__ANDROID__) && defined(VITANATIVE_SPLIT_MODULE)
++#include "exec_bridge.h"
++static VnExecArgs exec_startup;
++#endif
+ static uint32_t game_entry;
+ static void *game(void *arg) {
+ 	(void)arg;
+@@ -833,6 +837,15 @@
+ 		fprintf(stderr, "module start returned %#x\n", kernel_run_thread("module_start", module_starts[i]));
+ 	}
+ 	fprintf(stderr, "module_start %#x\n", game_entry);
++#if defined(__ANDROID__) && defined(VITANATIVE_SPLIT_MODULE)
++    if (exec_startup.size) {
++        c.r[13] -= ((uint32_t)exec_startup.size + 15u) & ~15u;
++        memcpy(G(c.r[13]), exec_startup.bytes, exec_startup.size);
++        c.r[0] = (uint32_t)exec_startup.size;
++        c.r[1] = c.r[13];
++        memset(&exec_startup, 0, sizeof exec_startup);
++    }
++#endif
+ 	guest_lookup(game_entry & ~1u)(&c);
+ 	fprintf(stderr, "module_start returned %#x\n", c.r[0]);
+ 	summary("module_start returned");
+@@ -911,6 +924,11 @@
+ 	android_start();
+ #endif
+ #ifdef VITANATIVE_SPLIT_MODULE
++#ifdef __ANDROID__
++    if (!vn_exec_start(&exec_startup, getenv("VITANATIVE_GAME_MODULE"), getenv("RECOMP_TITLE"),
++                       getenv("VITA_NATIVE_EXEC_ENGINE"), getenv("VITANATIVE_EXEC_ARGS_V1"))) return 1;
++    unsetenv("VITANATIVE_EXEC_ARGS_V1");
++#endif
+     if (!vitanative_load_guest()) return 1;
+ #endif
+ 	builtin_env();
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -1438,6 +1438,12 @@
+ static void h_motion_set_tilt(Cpu *c) { __atomic_store_n(&mot_tilt, A0 ? 1 : 0, __ATOMIC_RELAXED); RET(0); }
+ static void h_motion_get_tilt(Cpu *c) { RET(__atomic_load_n(&mot_tilt, __ATOMIC_RELAXED)); }
+ 
++#ifdef __ANDROID__
++/* Extend the registry without changing the published display table. */
++__attribute__((visibility("hidden"))) const HleEntry hle_actuator[] = {
++    {"sceCtrlSetActuator", h_ctrl_actuator}, {0, 0}
++};
++#endif
+ const HleEntry hle_display[] = {
+ 	{"sceDisplaySetFrameBuf", h_set_frame_buf}, {"sceDisplayWaitVblankStart", h_wait_vblank},
+ 	{"sceDisplayWaitSetFrameBuf", h_wait_setbuf}, {"sceDisplayWaitSetFrameBufMulti", h_wait_setbuf_multi},
+@@ -1455,9 +1461,6 @@
+ 	 * and on a handheld those fail. Killzone 1.12 reads port 1 once at boot to tell the two apart: a success there made it a
+ 	 * PS TV, which has no touch screen, and it never created its touch recognizers (no menu answered a tap) */
+ 	{"sceCtrlReadBufferPositive2", h_ctrl_read2}, {"sceCtrlPeekBufferPositive2", h_ctrl_peek2},
+-#ifdef __ANDROID__
+-    {"sceCtrlSetActuator",h_ctrl_actuator},
+-#endif
+ 	{"sceAudioOutGetAdopt", h_audio_adopt},   /* (port type): 1, the type can be opened -- only voice chat or the system's music takes one */
+ 	{"sceDisplayGetRefreshRate", h_refresh_rate}, {"sceDisplayGetVcount", h_vcount},
+ 	{"sceCtrlSetSamplingMode", h_ctrl_mode}, {"sceCtrlSetSamplingModeExt", h_ctrl_mode}, {"sceTouchSetSamplingState", h_touch_sampling}, {"sceTouchGetSamplingState", h_touch_get_sampling},
+--- a/runtime/core/hle.c
++++ b/runtime/core/hle.c
+@@ -8,7 +8,13 @@
+ #include "hle.h"
+ #include "net.h"
+ 
++#ifdef __ANDROID__
++extern const HleEntry hle_actuator[] __attribute__((visibility("hidden")));
++#endif
+ static const HleEntry *const modules[] = {
++#ifdef __ANDROID__
++    hle_actuator,
++#endif
+ 	hle_kernel, hle_display, hle_ngs, hle_libc, hle_io, hle_sysmem, hle_apputil, hle_fios, hle_gpu, hle_video, hle_gesture, hle_jpeg, hle_camera, hle_smart, hle_audiodec, hle_trophy, hle_modload, hle_netinfo,
+ };
+ static const HleEntry *const online_modules[] = { hle_net, hle_np, hle_http, hle_ssl_local };   /* only for a game run online (net.h) */

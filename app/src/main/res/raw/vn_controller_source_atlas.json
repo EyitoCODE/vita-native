@@ -1,0 +1,869 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "key": "dualsense",
+      "name": "DualSense",
+      "front": "dualsense-front.png",
+      "anchors": {
+        "south": [
+          0.794766,
+          0.567021,
+          0.043617
+        ],
+        "east": [
+          0.865702,
+          0.473404,
+          0.043617
+        ],
+        "west": [
+          0.724518,
+          0.478723,
+          0.043617
+        ],
+        "north": [
+          0.794766,
+          0.379787,
+          0.043617
+        ],
+        "start": [
+          0.721763,
+          0.332979,
+          0.026596
+        ],
+        "back": [
+          0.283058,
+          0.332979,
+          0.026596
+        ],
+        "left_stick": [
+          0.356749,
+          0.680851,
+          0.076596
+        ],
+        "right_stick": [
+          0.643939,
+          0.680851,
+          0.076596
+        ],
+        "dpad_up": [
+          0.209366,
+          0.409574,
+          0.031915
+        ],
+        "dpad_down": [
+          0.211433,
+          0.537234,
+          0.031915
+        ],
+        "dpad_left": [
+          0.168044,
+          0.474468,
+          0.031915
+        ],
+        "dpad_right": [
+          0.253444,
+          0.474468,
+          0.031915
+        ],
+        "left_shoulder": [
+          0.213499,
+          0.189362,
+          0.042553
+        ],
+        "right_shoulder": [
+          0.790634,
+          0.189362,
+          0.042553
+        ],
+        "left_trigger": [
+          0.232782,
+          0.096809,
+          0.042553
+        ],
+        "right_trigger": [
+          0.770661,
+          0.096809,
+          0.042553
+        ],
+        "guide": [
+          0.500689,
+          0.626596,
+          0.034043
+        ],
+        "touchpad_click": [
+          0.503444,
+          0.365957,
+          0.079787
+        ]
+      },
+      "source": "Xelu/PS5/PS5_Diagram_Simple.png",
+      "source_sha256": "549e69df811b65af3354d43af9921be009d04a361bc58a6ddd6d6f1e21d1b653",
+      "license": "CC0-1.0, Xelu/Paul Paun, shaded adaptation",
+      "touchpad": [
+        0.326,
+        0.242,
+        0.67,
+        0.509
+      ],
+      "front_size": [
+        960,
+        621
+      ],
+      "front_sha256": "2292bb0ab485664916e33cfb5e22088be5e9f1339ddd7491458c6986264a3467",
+      "front_bytes": 201600
+    },
+    {
+      "key": "dualshock4",
+      "name": "DualShock 4",
+      "front": "dualshock4-front.png",
+      "anchors": {
+        "south": [
+          0.784435,
+          0.52234,
+          0.043617
+        ],
+        "east": [
+          0.848485,
+          0.430851,
+          0.043617
+        ],
+        "west": [
+          0.719697,
+          0.430851,
+          0.043617
+        ],
+        "north": [
+          0.783747,
+          0.337234,
+          0.043617
+        ],
+        "start": [
+          0.687328,
+          0.295745,
+          0.026596
+        ],
+        "back": [
+          0.316804,
+          0.295745,
+          0.026596
+        ],
+        "left_stick": [
+          0.357438,
+          0.639362,
+          0.076596
+        ],
+        "right_stick": [
+          0.642562,
+          0.639362,
+          0.076596
+        ],
+        "dpad_up": [
+          0.220386,
+          0.368085,
+          0.031915
+        ],
+        "dpad_down": [
+          0.220386,
+          0.493617,
+          0.031915
+        ],
+        "dpad_left": [
+          0.178375,
+          0.431915,
+          0.031915
+        ],
+        "dpad_right": [
+          0.261019,
+          0.431915,
+          0.031915
+        ],
+        "left_shoulder": [
+          0.225207,
+          0.164894,
+          0.042553
+        ],
+        "right_shoulder": [
+          0.780303,
+          0.164894,
+          0.042553
+        ],
+        "left_trigger": [
+          0.230028,
+          0.108511,
+          0.040426
+        ],
+        "right_trigger": [
+          0.77135,
+          0.108511,
+          0.040426
+        ],
+        "guide": [
+          0.501377,
+          0.596809,
+          0.031915
+        ],
+        "touchpad_click": [
+          0.502066,
+          0.324468,
+          0.074468
+        ]
+      },
+      "source": "Xelu/Others/PS4/PS4_Diagram_Simple.png",
+      "source_sha256": "ca5864fdb7da64c5ead864c1ba0ba79900a89b906f4fd760630f0f07e31e0fd9",
+      "license": "CC0-1.0, Xelu/Paul Paun, shaded adaptation",
+      "touchpad": [
+        0.363,
+        0.208,
+        0.638,
+        0.45
+      ],
+      "front_size": [
+        960,
+        621
+      ],
+      "front_sha256": "c332411531e49b87cc291cb989825f11bad1f958e92234a5169c01a1833e6deb",
+      "front_bytes": 154900
+    },
+    {
+      "key": "xbox_series",
+      "name": "Xbox Series",
+      "front": "xbox_series-front.png",
+      "anchors": {
+        "south": [
+          0.75,
+          0.524468,
+          0.044681
+        ],
+        "east": [
+          0.817493,
+          0.430851,
+          0.044681
+        ],
+        "west": [
+          0.686639,
+          0.43617,
+          0.044681
+        ],
+        "north": [
+          0.752755,
+          0.33617,
+          0.044681
+        ],
+        "start": [
+          0.572314,
+          0.43617,
+          0.029787
+        ],
+        "back": [
+          0.433196,
+          0.43617,
+          0.029787
+        ],
+        "left_stick": [
+          0.259642,
+          0.454255,
+          0.07766
+        ],
+        "right_stick": [
+          0.628099,
+          0.669149,
+          0.07766
+        ],
+        "dpad_up": [
+          0.378788,
+          0.593617,
+          0.035106
+        ],
+        "dpad_down": [
+          0.378788,
+          0.720213,
+          0.035106
+        ],
+        "dpad_left": [
+          0.330579,
+          0.655319,
+          0.035106
+        ],
+        "dpad_right": [
+          0.422865,
+          0.655319,
+          0.035106
+        ],
+        "left_shoulder": [
+          0.259642,
+          0.175532,
+          0.042553
+        ],
+        "right_shoulder": [
+          0.743802,
+          0.175532,
+          0.042553
+        ],
+        "left_trigger": [
+          0.241047,
+          0.081915,
+          0.042553
+        ],
+        "right_trigger": [
+          0.761019,
+          0.081915,
+          0.042553
+        ],
+        "guide": [
+          0.502755,
+          0.281915,
+          0.039362
+        ]
+      },
+      "source": "Xelu/Xbox Series/XboxSeriesX_Diagram_Simple.png",
+      "source_sha256": "3e31edaffd4c76f1976643d0d46709be6f0b00cd968f91c4fff82a089fbc0e23",
+      "license": "CC0-1.0, Xelu/Paul Paun, shaded adaptation",
+      "front_size": [
+        960,
+        621
+      ],
+      "front_sha256": "dd29ef604c91c50818a1b296d1b01d6064499f9a6462fd6b00aed0fb9b6e009b",
+      "front_bytes": 146919
+    },
+    {
+      "key": "xbox_one",
+      "name": "Xbox One",
+      "front": "xbox_one-front.png",
+      "anchors": {
+        "south": [
+          0.75,
+          0.524468,
+          0.044681
+        ],
+        "east": [
+          0.817493,
+          0.430851,
+          0.044681
+        ],
+        "west": [
+          0.686639,
+          0.43617,
+          0.044681
+        ],
+        "north": [
+          0.752755,
+          0.33617,
+          0.044681
+        ],
+        "start": [
+          0.572314,
+          0.43617,
+          0.029787
+        ],
+        "back": [
+          0.433196,
+          0.43617,
+          0.029787
+        ],
+        "left_stick": [
+          0.259642,
+          0.454255,
+          0.07766
+        ],
+        "right_stick": [
+          0.628099,
+          0.669149,
+          0.07766
+        ],
+        "dpad_up": [
+          0.378788,
+          0.593617,
+          0.035106
+        ],
+        "dpad_down": [
+          0.378788,
+          0.720213,
+          0.035106
+        ],
+        "dpad_left": [
+          0.330579,
+          0.655319,
+          0.035106
+        ],
+        "dpad_right": [
+          0.422865,
+          0.655319,
+          0.035106
+        ],
+        "left_shoulder": [
+          0.259642,
+          0.175532,
+          0.042553
+        ],
+        "right_shoulder": [
+          0.743802,
+          0.175532,
+          0.042553
+        ],
+        "left_trigger": [
+          0.241047,
+          0.081915,
+          0.042553
+        ],
+        "right_trigger": [
+          0.761019,
+          0.081915,
+          0.042553
+        ],
+        "guide": [
+          0.502755,
+          0.281915,
+          0.039362
+        ]
+      },
+      "source": "Xelu/Others/Xbox One/XboxOne_Diagram_Simple.png",
+      "source_sha256": "043173cac64de750c6dc57ddcf9f16d0e29fcf050126b38f83bd3be581e2067a",
+      "license": "CC0-1.0, Xelu/Paul Paun, shaded adaptation",
+      "front_size": [
+        960,
+        621
+      ],
+      "front_sha256": "eb5e3f5b00b977979eca4df0ef65f178ecc3c1fa8f709ea8517ea995cb360593",
+      "front_bytes": 155831
+    },
+    {
+      "key": "rp6_dpad_top",
+      "name": "Retroid Pocket 6 \u00b7 D-pad top",
+      "front": "rp6_dpad_top-front.png",
+      "rear": "rp6_dpad_top-rear.png",
+      "anchors": {
+        "north": [
+          0.89,
+          0.266129,
+          0.046774
+        ],
+        "south": [
+          0.89,
+          0.45,
+          0.046774
+        ],
+        "west": [
+          0.849286,
+          0.358065,
+          0.046774
+        ],
+        "east": [
+          0.930714,
+          0.358065,
+          0.046774
+        ],
+        "dpad_up": [
+          0.11,
+          0.290323,
+          0.043548
+        ],
+        "dpad_down": [
+          0.11,
+          0.425806,
+          0.043548
+        ],
+        "dpad_left": [
+          0.08,
+          0.358065,
+          0.043548
+        ],
+        "dpad_right": [
+          0.14,
+          0.358065,
+          0.043548
+        ],
+        "left_stick": [
+          0.11,
+          0.629032,
+          0.103226
+        ],
+        "right_stick": [
+          0.89,
+          0.629032,
+          0.103226
+        ],
+        "left_shoulder": [
+          0.134286,
+          0.1,
+          0.058065
+        ],
+        "right_shoulder": [
+          0.864286,
+          0.1,
+          0.058065
+        ],
+        "left_trigger": [
+          0.134286,
+          0.037097,
+          0.03871
+        ],
+        "right_trigger": [
+          0.864286,
+          0.037097,
+          0.03871
+        ],
+        "back": [
+          0.14,
+          0.208065,
+          0.030645
+        ],
+        "start": [
+          0.861429,
+          0.208065,
+          0.030645
+        ]
+      },
+      "license": "Original illustration, no manufacturer image included",
+      "source": "https://www.goretroid.com/en-ca/products/retroid-pocket-6-handheld",
+      "illustration": true,
+      "front_size": [
+        960,
+        425
+      ],
+      "front_sha256": "82c895dc7615bf51a9967714ca7e5b039995ba3c43a5c9f6d7e84937c8e8211b",
+      "front_bytes": 107434,
+      "rear_size": [
+        960,
+        425
+      ],
+      "rear_sha256": "44823ebaff0f0928e448295c2cd2b27e9c03630ffc814539b9e2c0006d7000fa",
+      "rear_bytes": 180843
+    },
+    {
+      "key": "rp6_stick_top",
+      "name": "Retroid Pocket 6 \u00b7 Stick top",
+      "front": "rp6_stick_top-front.png",
+      "rear": "rp6_stick_top-rear.png",
+      "anchors": {
+        "north": [
+          0.89,
+          0.266129,
+          0.046774
+        ],
+        "south": [
+          0.89,
+          0.45,
+          0.046774
+        ],
+        "west": [
+          0.849286,
+          0.358065,
+          0.046774
+        ],
+        "east": [
+          0.930714,
+          0.358065,
+          0.046774
+        ],
+        "dpad_up": [
+          0.11,
+          0.535484,
+          0.043548
+        ],
+        "dpad_down": [
+          0.11,
+          0.670968,
+          0.043548
+        ],
+        "dpad_left": [
+          0.08,
+          0.603226,
+          0.043548
+        ],
+        "dpad_right": [
+          0.14,
+          0.603226,
+          0.043548
+        ],
+        "left_stick": [
+          0.11,
+          0.358065,
+          0.103226
+        ],
+        "right_stick": [
+          0.89,
+          0.629032,
+          0.103226
+        ],
+        "left_shoulder": [
+          0.134286,
+          0.1,
+          0.058065
+        ],
+        "right_shoulder": [
+          0.864286,
+          0.1,
+          0.058065
+        ],
+        "left_trigger": [
+          0.134286,
+          0.037097,
+          0.03871
+        ],
+        "right_trigger": [
+          0.864286,
+          0.037097,
+          0.03871
+        ],
+        "back": [
+          0.14,
+          0.208065,
+          0.030645
+        ],
+        "start": [
+          0.861429,
+          0.208065,
+          0.030645
+        ]
+      },
+      "license": "Original illustration, no manufacturer image included",
+      "source": "https://www.goretroid.com/en-ca/products/retroid-pocket-6-handheld",
+      "illustration": true,
+      "front_size": [
+        960,
+        425
+      ],
+      "front_sha256": "83935e0612e148b16f4ac26fbd4d3ea2c09b996a68fac26eea341bebe46d4cb2",
+      "front_bytes": 108350,
+      "rear_size": [
+        960,
+        425
+      ],
+      "rear_sha256": "44823ebaff0f0928e448295c2cd2b27e9c03630ffc814539b9e2c0006d7000fa",
+      "rear_bytes": 180843
+    },
+    {
+      "key": "ps_vita_guest",
+      "name": "Emulated PS Vita touch surfaces",
+      "front": "ps_vita_guest-front.png",
+      "rear": "ps_vita_guest-rear.png",
+      "anchors": {},
+      "guest_front_touch": [
+        0.20357142857142857,
+        0.1532258064516129,
+        0.7964285714285714,
+        0.9064516129032258
+      ],
+      "guest_rear_touch": [
+        0.21071428571428572,
+        0.16129032258064516,
+        0.7892857142857143,
+        0.8709677419354839
+      ],
+      "license": "Original illustrative geometry, guest coordinate reference only",
+      "source": "https://manuals.playstation.net/document/en/psvita/basic/partnames.html",
+      "front_size": [
+        960,
+        425
+      ],
+      "front_sha256": "29952cd56e42498e64f79ad778010ef59582f68f5de24b45d81fa339866c109b",
+      "front_bytes": 91185,
+      "rear_size": [
+        960,
+        425
+      ],
+      "rear_sha256": "429f2f2fd9f4634eb5e986088c2f5f86e17a7c103b60dd1baf1e993419a549d2",
+      "rear_bytes": 74584
+    },
+    {
+      "key": "switch_pro",
+      "name": "Nintendo Switch Pro Controller",
+      "front": "switch_pro-front.png",
+      "anchors": {
+        "left_stick": [
+          0.213499,
+          0.353191,
+          0.093617
+        ],
+        "right_stick": [
+          0.619835,
+          0.526596,
+          0.093617
+        ],
+        "back": [
+          0.375344,
+          0.257447,
+          0.032979
+        ],
+        "start": [
+          0.588154,
+          0.257447,
+          0.032979
+        ],
+        "guide": [
+          0.539256,
+          0.380851,
+          0.037234
+        ],
+        "dpad_up": [
+          0.354683,
+          0.480851,
+          0.03617
+        ],
+        "dpad_down": [
+          0.354683,
+          0.608511,
+          0.03617
+        ],
+        "dpad_left": [
+          0.313361,
+          0.542553,
+          0.03617
+        ],
+        "dpad_right": [
+          0.396006,
+          0.542553,
+          0.03617
+        ],
+        "left_shoulder": [
+          0.189394,
+          0.147872,
+          0.047872
+        ],
+        "right_shoulder": [
+          0.810606,
+          0.147872,
+          0.047872
+        ],
+        "left_trigger": [
+          0.189394,
+          0.075532,
+          0.037234
+        ],
+        "right_trigger": [
+          0.810606,
+          0.075532,
+          0.037234
+        ],
+        "north": [
+          0.767906,
+          0.275532,
+          0.045745
+        ],
+        "east": [
+          0.827824,
+          0.370213,
+          0.045745
+        ],
+        "south": [
+          0.767906,
+          0.464894,
+          0.045745
+        ],
+        "west": [
+          0.707989,
+          0.370213,
+          0.045745
+        ]
+      },
+      "license": "Original hardware illustration; no manufacturer image or logo",
+      "source": "https://en-americas-support.nintendo.com/app/answers/detail/a_id/27538/",
+      "front_size": [
+        960,
+        621
+      ],
+      "front_sha256": "b0b3d135a1113c6846b69bcd5e7c4fcc2200c560dbb15388fb2ff72ebe37fdde",
+      "front_bytes": 160445
+    },
+    {
+      "key": "generic",
+      "name": "Generic (standard gamepad layout)",
+      "front": "generic-front.png",
+      "anchors": {
+        "south": [
+          0.75,
+          0.524468,
+          0.044681
+        ],
+        "east": [
+          0.817493,
+          0.430851,
+          0.044681
+        ],
+        "west": [
+          0.686639,
+          0.43617,
+          0.044681
+        ],
+        "north": [
+          0.752755,
+          0.33617,
+          0.044681
+        ],
+        "start": [
+          0.572314,
+          0.43617,
+          0.029787
+        ],
+        "back": [
+          0.433196,
+          0.43617,
+          0.029787
+        ],
+        "left_stick": [
+          0.259642,
+          0.454255,
+          0.07766
+        ],
+        "right_stick": [
+          0.628099,
+          0.669149,
+          0.07766
+        ],
+        "dpad_up": [
+          0.378788,
+          0.593617,
+          0.035106
+        ],
+        "dpad_down": [
+          0.378788,
+          0.720213,
+          0.035106
+        ],
+        "dpad_left": [
+          0.330579,
+          0.655319,
+          0.035106
+        ],
+        "dpad_right": [
+          0.422865,
+          0.655319,
+          0.035106
+        ],
+        "left_shoulder": [
+          0.259642,
+          0.175532,
+          0.042553
+        ],
+        "right_shoulder": [
+          0.743802,
+          0.175532,
+          0.042553
+        ],
+        "left_trigger": [
+          0.241047,
+          0.081915,
+          0.042553
+        ],
+        "right_trigger": [
+          0.761019,
+          0.081915,
+          0.042553
+        ],
+        "guide": [
+          0.502755,
+          0.281915,
+          0.039362
+        ]
+      },
+      "license": "CC0-1.0 Xelu/Paul Paun (Xbox One outline adapted; generic positional reference only)",
+      "front_size": [
+        960,
+        621
+      ],
+      "front_sha256": "eb5e3f5b00b977979eca4df0ef65f178ecc3c1fa8f709ea8517ea995cb360593",
+      "front_bytes": 155831
+    }
+  ]
+}

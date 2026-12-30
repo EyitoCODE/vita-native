@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="thermal_none">None reported</string>
+    <string name="thermal_light">Light</string>
+    <string name="thermal_moderate">Moderate</string>
+    <string name="thermal_severe">Severe</string>
+    <string name="thermal_critical">Critical</string>
+    <string name="thermal_emergency">Emergency</string>
+    <string name="thermal_shutdown">Shutdown imminent</string>
+    <string name="thermal_unknown">Unavailable</string>
+    <string name="thermal_battery_value">%1$.1f °C</string>
+    <string name="thermal_summary">Android thermal status: %1$s. Battery temperature: %2$s. Heat warnings do not change performance settings. Android thermal protections remain active.</string>
+    <string name="thermal_warning_moderate">Android reports moderate thermal pressure. Consider taking a cooling break.</string>
+    <string name="thermal_warning_severe">Android reports severe thermal pressure. Save your progress and let the device cool.</string>
+    <string name="thermal_warning_critical">Android reports critical heat pressure. Stop gameplay and let the device cool.</string>
+    <string name="thermal_warning_battery_warm">Battery sensor reports %1$.1f °C. Consider taking a cooling break.</string>
+    <string name="thermal_warning_battery_hot">Battery sensor reports %1$.1f °C. Save and pause gameplay to let the device cool.</string>
+    <string name="thermal_policy_help">Gameplay heat warnings are always enabled, even with the FPS overlay off. They never alter performance settings; Android manages its own thermal protection. Battery temperature is not CPU or GPU temperature.</string>
+    <string name="thermal_battery_label">Battery temperature</string>
+</resources>

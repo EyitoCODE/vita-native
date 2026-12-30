@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gpu_memory_title">GPU texture cache limit</string>
+    <string name="gpu_memory_default">Default</string>
+    <string name="gpu_memory_auto">Automatic (recommended)</string>
+    <string name="gpu_memory_mib">%1$d MiB</string>
+    <string name="gpu_memory_plan">Planned launch cache: up to %1$d MiB, based on device RAM.</string>
+    <string name="gpu_memory_help">This is a soft sampled-texture cache target, not total GPU memory. Large manual limits are capped for the device; low limits may cause texture reuploads. Texture-pack admission has its own limit. Low-memory cleanup and monitoring depend on native runtime support.</string>
+    <string name="gpu_memory_not_configured">GPU texture memory policy not configured.</string>
+    <string name="gpu_memory_waiting">GPU texture cache target: %1$d MiB. Waiting for renderer estimates.</string>
+    <string name="gpu_memory_status">Last rendered frame: estimated GPU sampled textures %1$d MiB (includes %2$d MiB replacements). Active target %3$d MiB; launch target %4$d MiB. Excludes render targets, driver pools, deferred frees and other GPU allocations.</string>
+    <string name="gpu_memory_legacy">GPU texture cache target: %1$d MiB. This runtime has no verified GPU cache telemetry or live pressure trimming.</string>
+    <string name="gpu_memory_low_status">Android reports low available system memory.</string>
+    <string name="gpu_memory_pressure_trim">Low system memory. The renderer has been asked to trim unused cached textures. Reduce graphics settings if this persists.</string>
+    <string name="gpu_memory_pressure_legacy">Low system memory. Lower render resolution or texture cache limit before the next launch if this persists.</string>
+    <string name="gpu_memory_working_set">GPU texture working set exceeds the soft cache target. Texture reuploads may reduce performance.</string>
+</resources>

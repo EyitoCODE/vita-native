@@ -123,6 +123,10 @@ def stage_builder(staging, runtime, toolkit, profile, *, release_unsigned=False)
             with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
                 if image.find(b'Java_com_lsfg_android_session_NativeBridge_initZero') >= 0:
                     (nativ / 'zerofg.txt').write_text('1\n', encoding='ascii')
+                if all(image.find(symbol) >= 0 for symbol in (
+                        b'Java_com_lsfg_android_session_NativeBridge_setOutputFpsLimit',
+                        b'Java_com_lsfg_android_session_NativeBridge_getGeneratedPostedFrameCount')):
+                    (nativ / 'fg-output-cap-v1.txt').write_text('VITANATIVE_FG_OUTPUT_CAP_V1\n', encoding='ascii')
     with (native / "libmain.so").open("rb") as stream:
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as runtime_image:
             if runtime_image.find(b"VITA_NATIVE_FPS_CONTROL") >= 0:

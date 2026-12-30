@@ -1,6 +1,6 @@
 # Building Vita Native
 
-> **Source version** — The public tree targets the v0.15.0 preview (code 25). Its commands and firmware-only packaging example cannot reproduce the unreleased v0.15.29 candidate (code 122). See the [player guides](guides/README.md) for the current v0.12.0 download and candidate setup information.
+> **Source version** — The public tree tracks the reviewable v0.15.29 candidate (code 122). The launcher and portable source paths are provided for development; the historical firmware-only packaging example below cannot reproduce the production candidate. Its matching PKG/firmware companion sources and packaging inputs are not all available in this checkout; private qualification receipts and activation inputs are deliberately omitted. See the [player guides](guides/README.md) for the current v0.12.0 download and candidate setup information.
 
 This guide covers local builds. For the launcher, device requirements, and first-run steps, see the [README](../README.md#get-started). For the RP6 dev app, production signing, and public release process, see [Releasing Vita Native](releasing.md).
 

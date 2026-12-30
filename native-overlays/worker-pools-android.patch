@@ -1,0 +1,136 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -976,6 +976,20 @@
+ static int bq_stopping, bq_running;   /* gfx_gpu_builds_stop: no job starts any more; jobs a worker is running now */
+ static int bq_bulk_active, bq_bulk_cap = 1 << 30;   /* workers on bq_head[3] jobs now, and at most (pred_throttle lowers it: not a level's own prebuilds) */
+ static int bq_workers;   /* 0 not started, -1 none could start */
++#ifdef __ANDROID__
++/* Encoded pool counts: zero = not initialized, positive = count + 1.
++ * Only the owning renderer updates them. JNI never touches queue locks. */
++static unsigned vita_build_workers, vita_bounds_workers;
++extern unsigned vita_decode_pool_count(void), vita_raster_pool_count(void), vita_dispatch_pool_count(void);
++JNIEXPORT jlong JNICALL Java_dev_vitanative_library_WorkerPolicy_snapshot(JNIEnv *env, jclass cls) {
++	(void)env; (void)cls;
++	return (jlong)((uint64_t)__atomic_load_n(&vita_build_workers, __ATOMIC_ACQUIRE)
++		| ((uint64_t)__atomic_load_n(&vita_bounds_workers, __ATOMIC_ACQUIRE) << 8)
++		| ((uint64_t)vita_decode_pool_count() << 16)
++		| ((uint64_t)vita_raster_pool_count() << 24)
++		| ((uint64_t)vita_dispatch_pool_count() << 32));
++}
++#endif
+ static void *build_worker(void *arg) {
+ 	(void)arg;
+ #ifdef __APPLE__
+@@ -1030,6 +1044,9 @@
+ 		for (int i = 0; i < n; i++) { pthread_t t; if (!pthread_create(&t, 0, build_worker, 0)) { pthread_detach(t); bq_workers = bq_workers < 0 ? 1 : bq_workers + 1; } }
+ 		{ const char *r = getenv("RECOMP_SHADER_PREBUILD_RESERVE"); const int keep = r && *r ? atoi(r) : 2;
+ 		  pthread_mutex_lock(&bq_m); bq_low_cap = bq_workers - keep < 1 ? 1 : bq_workers - keep; pthread_mutex_unlock(&bq_m); }
++#ifdef __ANDROID__
++		__atomic_store_n(&vita_build_workers, (unsigned)(bq_workers > 0 ? bq_workers + 1 : 1), __ATOMIC_RELEASE);
++#endif
+ 		fprintf(stderr, "    gpu: shaders and pipelines build asynchronously on %d worker thread%s (RECOMP_GPU_ASYNC=0: on the render thread)\n", bq_workers, bq_workers == 1 ? "" : "s");
+ 	}
+ 	return bq_workers > 0;
+@@ -5271,7 +5288,14 @@
+ 	static int lim = -1; if (lim < 0) { const char *v = getenv("RECOMP_FETCH_BBOX_MAX"); lim = v ? atoi(v) : 384; if (lim > GFX_BOUNDS_MAX) lim = GFX_BOUNDS_MAX; }
+ 	if (fn_threads < 0) {
+ 		const char *v = getenv("RECOMP_FETCH_BBOX_THREADS"); int nc = plat_cpu_count() / 2; fn_threads = v ? atoi(v) : nc < 1 ? 1 : nc > 4 ? 4 : nc;
++#ifdef __ANDROID__
++		if (fn_threads < 0) fn_threads = 0;
++		if (fn_threads > 4) fn_threads = 4;   /* bounded Android helper pool; zero is the existing inline path */
++#endif
+ 		for (int i = 0; i < fn_threads; i++) { pthread_t t; if (pthread_create(&t, 0, fn_worker, 0)) { fn_threads = i; break; } pthread_detach(t); }
++#ifdef __ANDROID__
++		__atomic_store_n(&vita_bounds_workers, (unsigned)fn_threads + 1, __ATOMIC_RELEASE);
++#endif
+ 	}
+ 	if (!d->count || d->count > (uint32_t)lim || vs->nsmp || fn_n >= FN_JOBS) return;
+ 	struct FetchJob *f = &fjobs[fn_n];   /* (fn_n moves only here and in fetch_join, both the render thread's) */
+--- a/runtime/gfx/gfx_dispatch.c
++++ b/runtime/gfx/gfx_dispatch.c
+@@ -264,7 +264,25 @@
+ 	}
+ 	return 0;
+ }
+-static void aq_start(void) { aq = calloc(AQ_N, sizeof *aq); pthread_t th; if (aq && !pthread_create(&th, 0, aq_worker, 0)) { pthread_detach(th); __atomic_store_n(&aq_started, 1, __ATOMIC_RELEASE); } }
++#ifdef __ANDROID__
++static unsigned vita_dispatch_workers;
++unsigned vita_dispatch_pool_count(void) { return __atomic_load_n(&vita_dispatch_workers, __ATOMIC_ACQUIRE); }
++#endif
++static void aq_start(void) {
++	aq = calloc(AQ_N, sizeof *aq); pthread_t th;
++	if (aq && !pthread_create(&th, 0, aq_worker, 0)) {
++		pthread_detach(th); __atomic_store_n(&aq_started, 1, __ATOMIC_RELEASE);
++#ifdef __ANDROID__
++		__atomic_store_n(&vita_dispatch_workers, 2, __ATOMIC_RELEASE);
++#endif
++	} else {
++		/* No worker consumed the ring; use existing synchronous path. */
++		free(aq); aq = 0;
++#ifdef __ANDROID__
++		__atomic_store_n(&vita_dispatch_workers, 1, __ATOMIC_RELEASE);
++#endif
++	}
++}
+ static void aq_push(int op, const void *v) {
+ 	pthread_mutex_lock(&aq_m);
+ 	while (aq_head - __atomic_load_n(&aq_tail, __ATOMIC_ACQUIRE) >= AQ_N) { pthread_cond_signal(&aq_work); pthread_cond_wait(&aq_done, &aq_m); }
+--- a/runtime/gfx/gfx_soft.c
++++ b/runtime/gfx/gfx_soft.c
+@@ -524,6 +524,11 @@
+  * the caller works too. RECOMP_DECODE_THREADS=n: n workers (0: serial), default min(8, cores - 1). */
+ #define DEC_MAX 16
+ static int dec_n = -1;   /* workers: -1 not started */
++#ifdef __ANDROID__
++static unsigned vita_decode_workers, vita_raster_workers;
++unsigned vita_decode_pool_count(void) { return __atomic_load_n(&vita_decode_workers, __ATOMIC_ACQUIRE); }
++unsigned vita_raster_pool_count(void) { return __atomic_load_n(&vita_raster_workers, __ATOMIC_ACQUIRE); }
++#endif
+ static pthread_mutex_t dec_m = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t dec_go = PTHREAD_COND_INITIALIZER, dec_done = PTHREAD_COND_INITIALIZER;
+ static uint64_t dec_gen; static int dec_busy, dec_chunks, dec_next;
+@@ -541,13 +546,19 @@
+ 	return 0;
+ }
+ static void dec_parallel(int chunks, void (*fn)(void *, int), void *arg) {
++	/* Serialize initialization as well as each whole-image job. No raster
++	 * band calls this pool; the existing serial callback never re-enters it. */
++	static pthread_mutex_t call_m = PTHREAD_MUTEX_INITIALIZER; pthread_mutex_lock(&call_m);
+ 	if (dec_n < 0) {
+ 		const char *e = getenv("RECOMP_DECODE_THREADS"); long nc = plat_cpu_count();
+ 		dec_n = e ? atoi(e) : (int)(nc > 1 ? (nc - 1 < 8 ? nc - 1 : 8) : 0); if (dec_n > DEC_MAX) dec_n = DEC_MAX;
++		if (dec_n < 0) dec_n = 0;
+ 		for (int i = 0; i < dec_n; i++) { pthread_t th; if (pthread_create(&th, 0, dec_worker, 0)) { dec_n = i; break; } pthread_detach(th); }
+-	}
+-	if (dec_n <= 0 || chunks < 2) { for (int c = 0; c < chunks; c++) fn(arg, c); return; }
+-	static pthread_mutex_t call_m = PTHREAD_MUTEX_INITIALIZER; pthread_mutex_lock(&call_m);   /* (one job at a time: a second caller waits its turn) */
++#ifdef __ANDROID__
++		__atomic_store_n(&vita_decode_workers, (unsigned)dec_n + 1, __ATOMIC_RELEASE);
++#endif
++	}
++	if (dec_n <= 0 || chunks < 2) { for (int c = 0; c < chunks; c++) fn(arg, c); pthread_mutex_unlock(&call_m); return; }
+ 	pthread_mutex_lock(&dec_m);
+ 	dec_fn = fn; dec_arg = arg; dec_chunks = chunks; __atomic_store_n(&dec_next, 0, __ATOMIC_RELEASE); dec_busy = dec_n; dec_gen++;
+ 	pthread_cond_broadcast(&dec_go); pthread_mutex_unlock(&dec_m);
+@@ -2329,7 +2340,20 @@
+ 		nworkers = getenv("RECOMP_RASTER_THREADS") ? atoi(getenv("RECOMP_RASTER_THREADS")) : (int)(n > 2 ? n - 1 : 1);
+ 		if (nworkers > MAX_WORKERS) nworkers = MAX_WORKERS;
+ 		if (nworkers < 1) nworkers = 1;
+-		for (int k = 1; k < nworkers; k++) { pthread_t th; pthread_create(&th, 0, worker, (void *)(intptr_t)k); }
++		/* All new workers wait for the first generation. If pthread_create
++		 * fails, repartition bands across only the successfully started
++		 * workers + caller before publishing that generation. Otherwise
++		 * pool_left waits forever for the nonexistent band. */
++		const int requested = nworkers;
++		nworkers = 1;
++		for (int k = 1; k < requested; k++) {
++			pthread_t th;
++			if (pthread_create(&th, 0, worker, (void *)(intptr_t)k)) break;
++			pthread_detach(th); nworkers++;
++		}
++#ifdef __ANDROID__
++		__atomic_store_n(&vita_raster_workers, (unsigned)nworkers, __ATOMIC_RELEASE);   /* encoded extra workers + 1 */
++#endif
+ 	}
+ 	tc_prepare();
+ 	pthread_mutex_lock(&pool_m);

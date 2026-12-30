@@ -12,6 +12,11 @@ final class BrandColors {
     static final int HIGHLIGHT = 0xFF87E0FF;
     static final int TEXT = 0xFFE8F6FF;
     static final int SUBTLE = 0xFFACC5E5;
+    // New launcher-only roles; never reuse a raw semantic discriminant.
+    // ACCENT/ACTIVE are muted selection backgrounds, not primary action fills.
+    static final int PRIMARY = 0xFF6AF2CF;
+    static final int ON_PRIMARY = 0xFF080F1E;
+    static final int CONTROL_OUTLINE = 0xFF7385A2;
 
     private BrandColors() {}
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shader_prepare_title">Prepare shaders before Play</string>
+    <string name="shader_prepare_review">Scan the installed game files and translate supported shaders in an isolated process. Balanced allows up to 60 seconds of translation and 32 MB; Maximum up to 300 seconds and 128 MB. This does not start the game or compile Vulkan pipelines. Existing cache remains if preparation fails.</string>
+    <string name="shader_prepare_balanced">Balanced</string>
+    <string name="shader_prepare_maximum">Maximum</string>
+    <string name="shader_prepare_busy">Wait until the active build is finished.</string>
+    <string name="shader_prepare_done">Prepared %1$d SPIR-V shader records for the next Play.</string>
+    <string name="shader_prepare_none">No supported shaders found. Existing cache kept.</string>
+    <string name="shader_warmup_off">File warm-up off</string>
+    <string name="shader_warmup_help">File warm-up off disables shader-only file preparation. If pipeline preparation is enabled, the required shaders may still be prepared. Aggressive work can increase CPU load.</string>
+    <string name="shader_cache_summary">%1$s across all driver and game versions. Current portable archive: %2$d records (validated again by runtime). Clear the current archive alone or clear all graphics caches, including textures, training data, recipes and pipelines. Saves are unaffected.</string>
+    <string name="shader_cache_clear_archive">Clear current archive</string>
+    <string name="shader_cache_archive_cleared">Current portable shader archive cleared.</string>
+</resources>

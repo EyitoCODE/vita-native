@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spatial_title">Image upscaling</string>
+    <string name="spatial_native">Native output (automatic)</string>
+    <string name="spatial_nearest">Nearest neighbour</string>
+    <string name="spatial_bilinear">Bilinear</string>
+    <string name="spatial_bicubic">Bicubic</string>
+    <string name="spatial_fsr1">AMD FSR 1.0 (spatial)</string>
+    <string name="spatial_help">Native uses the original presentation path. Nearest keeps hard pixel edges; bilinear smooths them. Bicubic and FSR 1.0 operate when enlarging the completed frame. FSR 1.0 is not temporal FSR 3.1; it falls back to normal scaling if temporal FSR is active. Render scale and output size remain independent.</string>
+    <string name="spatial_unavailable">This runtime uses native presentation. Nearest, bilinear, bicubic and FSR 1.0 need a rebuilt and verified native renderer. Saved overrides remain available for a compatible build.</string>
+    <string name="spatial_external">Standalone games use their own output scaling.</string>
+    <string name="spatial_sharpen_help">0% disables extra sharpening. Higher strengths can accentuate edges and noise. CAS is used for normal scaling; FSR 1.0 uses RCAS when available. Existing temporal FSR sharpening takes priority.</string>
+</resources>

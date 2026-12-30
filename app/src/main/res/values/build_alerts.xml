@@ -13,4 +13,12 @@
     <string name="build_alerts_patch_failed">Patched build failed</string>
     <string name="build_alerts_open_ready">%1$s · Open Vita Native</string>
     <string name="build_alerts_open_failed">%1$s · Open Vita Native for troubleshooting</string>
+    <string name="build_blank_screen">Blank screen (tap to return)</string>
+    <string name="build_restore_screen">Restore build screen</string>
+    <string name="build_blank_return_hint">Tap to return</string>
+    <string name="build_alerts_settings_group">Notifications</string>
+    <string name="build_alerts_update_failed">Game update failed</string>
+    <string name="build_alerts_update_ready">Game update complete</string>
+    <string name="build_alerts_engine_failed">Final Fantasy engine build failed</string>
+    <string name="build_alerts_engine_ready">Final Fantasy engine ready</string>
 </resources>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hud_actual">Spiel-FPS</string>
+    <string name="hud_graph">Framezeit-Diagramm</string>
+    <string name="hud_low" formatted="false">1%-Tief</string>
+    <string name="hud_frame">Framezeit</string>
+    <string name="hud_gpu_load">GPU-Auslastung</string>
+    <string name="hud_cpu_clock">CPU-Takt</string>
+    <string name="hud_power">Akkuleistung</string>
+    <string name="hud_battery">Akku</string>
+    <string name="hud_game_ram">App-RAM (PSS)</string>
+    <string name="hud_ram">System-RAM</string>
+    <string name="hud_driver">Treiber</string>
+    <string name="hud_generated">Generierte FPS</string>
+    <string name="hud_posted">Ausgabe-FPS</string>
+    <string name="hud_cpu_load">CPU-Auslastung</string>
+    <string name="hud_gpu_clock">GPU-Takt</string>
+    <string name="hud_gpu_memory">GPU-Textur-Schätzung</string>
+    <string name="hud_cpu_temp">CPU-Temperatur</string>
+    <string name="hud_gpu_temp">GPU-Temperatur</string>
+    <string name="hud_shader">Shader-Übersetzungen</string>
+    <string name="hud_pipeline">Live-Pipeline-Builds</string>
+    <string name="hud_thermal">Android-Thermalstatus</string>
+    <string name="hud_blue">Vita-Blau</string>
+    <string name="hud_mono">Monochrom</string>
+    <string name="hud_amber">Bernstein</string>
+    <string name="hud_green">Grün</string>
+    <string name="hud_violet">Violett</string>
+    <string name="hud_color_title">Overlay-Farbe</string>
+    <string name="hud_metrics_title">Vollständige Overlay-Messwerte</string>
+    <string name="hud_help">Vollständig zeigt nur gewählte Messwerte. Generierte und ausgegebene FPS sind getrennt von Spiel-FPS. CPU-Auslastung verwendet verfügbare Systemzähler, sonst App-Anteil der verfügbaren Kerne. Akkuleistung ist der vorzeichenbehaftete Akkustromfluss. GPU-Speicher zeigt nur geschätzte Cache-Texturen, nicht gesamten VRAM. Nicht verfügbare Werte zeigen einen Strich.</string>
+    <string name="hud_select_metric">Mindestens einen Messwert wählen oder das Overlay deaktivieren.</string>
+</resources>

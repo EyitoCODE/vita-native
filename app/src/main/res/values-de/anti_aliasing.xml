@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aa_title">Kantenglättung</string>
+    <string name="aa_original">Spieloriginal</string>
+    <string name="aa_off">Aus (zusätzliche Kantenglättung)</string>
+    <string name="aa_fxaa">FXAA</string>
+    <string name="aa_help">Spieloriginal erhält die Sample-Anordnung des Spiels ohne zusätzliches FXAA. Aus deaktiviert ebenfalls nur zusätzliche Kantenglättung; Spielabtastung und separat gewähltes FSR bleiben erhalten. FXAA kann UI und feine Details weicher machen.</string>
+    <string name="aa_fsr_guard">FXAA wird bei aktivem temporalen FSR automatisch ausgesetzt. Andere Nachbearbeitung bleibt separat.</string>
+    <string name="aa_legacy_guard">Bei älteren FSR-fähigen Spielen folgt FXAA der nativen Menüeinstellung, damit es nicht über temporales FSR gelegt wird. Vollständiger automatischer Schutz benötigt den neu erstellten Renderer.</string>
+    <string name="aa_external">Eigenständige Builds nutzen ihren eigenen Renderer. Spieloriginal wird als keine zusätzliche Kantenglättung weitergegeben.</string>
+    <string name="aa_advanced_title">SMAA und Host-MSAA</string>
+    <string name="aa_unavailable">In diesem Renderer nicht verfügbar</string>
+    <string name="aa_advanced_warning">SMAA benötigt separate Kanten-, Gewichtungs- und Nachbarschaftsdurchläufe mit passenden Nachschlagedaten. Host-MSAA mit 2x, 4x oder 8x benötigt Multisample-Farb- und Tiefenziele sowie korrektes Auflösen, Rückkopplung und Gastspeicherverhalten. GPU-Unterstützung allein reicht nicht. Diese Modi sind noch nicht auswählbar; die Sample-Anordnung des Spiels bleibt erhalten.</string>
+</resources>

@@ -1,0 +1,529 @@
+--- a/runtime/audio/ngs.c
++++ b/runtime/audio/ngs.c
+@@ -58,7 +58,7 @@
+ 	uint32_t handle, def;
+ 	int playing, paused;
+ 	int started;   /* the game's Play on a voice the runtime runs from its creation (master, reverb, bus): hle_ngs_voice_play_state */
+-	uint32_t params[MAX_MODULES];          /* guest memory: each module's parameter block */
++	uint32_t params[MAX_MODULES]; unsigned exposed_mask; /* guest module blocks / outstanding LockParams */
+ 	int bypass[MAX_MODULES];
+ 	/* player state */
+ 	uint32_t buffer, byte_pos, samples_gen, bytes_consumed, loops_done;
+@@ -80,7 +80,7 @@
+ 	uint32_t at9_riff_left;
+ 	float *acc;                            /* its accumulator */
+ 	struct Reverb *rv;                     /* a reverb bus's state (reverb_run) */
+-	uint32_t rack;                         /* the rack it belongs to (callback info) */
++	uint32_t rack, system;                 /* opaque owning rack and system */
+ 	/* callbacks (guest functions taking a SceNgsCallbackInfo *): the voice's "finished" one, and one
+ 	 * per module (a player's END_OF_DATA / SWAPPED_BUFFER / LOOPED_BUFFER events) */
+ 	uint32_t fin_cb, fin_ud, mod_cb[MAX_MODULES], mod_ud[MAX_MODULES];
+@@ -240,7 +240,33 @@
+ }
+ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+ static Voice voices[512];
+-static int nvoices;
++static int nvoices;  /* highest used physical slot, not active count */
++static uint16_t voice_order[512]; static int nactive;
++static uint32_t parameter_pool[512][MAX_MODULES]; /* guest addresses valid through rack lifetime only */
++/* Opaque positive process-local IDs; do not recycle. Separate from patch IDs.
++ * Firmware handles are scalar SceUInt32, not pointers (VitaSDK ngs_internal.h). */
++static uint32_t next_ngs_handle=0x50000000u;
++#define NGS_INVALID_PARAM 0x804a0002u
++#define NGS_DEPENDENCY 0x804a0005u
++#define NGS_OUT_OF_ASSETS 0x804a0006u
++#define NGS_RESOURCE_LOCKED 0x804a0008u
++#define NGS_SYSTEM_MISMATCH 0x804a000bu
++#define NGS_INVALID_HANDLE 0x804a000cu
++#define NGS_INTERNAL_ALLOC 0x804a0011u
++#define NGS_MAX_SYSTEMS 8
++#define NGS_MAX_RACKS 512
++static struct NgsSystem {uint32_t handle,gn,rate;unsigned nracks,nvoices,max_racks,max_voices;int updating,retired;} systems[NGS_MAX_SYSTEMS];
++static struct NgsRack {uint32_t handle,system,ud,release_cb;uint64_t release_seq;unsigned count;uint16_t slot[512];} racks[NGS_MAX_RACKS];
++static uint64_t release_seq;
++/* Callback delivery is on the update caller, unlocked. Nested update of a
++ * different system can temporarily replace this thread-local owner. */
++static __thread uint32_t callback_system;
++static struct NgsSystem *system_of(uint32_t h){if(!h)return 0;for(int i=0;i<NGS_MAX_SYSTEMS;i++)if(systems[i].handle==h&&!systems[i].retired)return &systems[i];return 0;}
++static struct NgsRack *rack_of(uint32_t h){if(!h)return 0;for(int i=0;i<NGS_MAX_RACKS;i++)if(racks[i].handle==h)return &racks[i];return 0;}
++static int handle_capacity(unsigned n){return next_ngs_handle<=0x60000000u&&n<=0x60000000u-next_ngs_handle;}
++static uint32_t new_ngs_handle(void){return next_ngs_handle++;} /* only after capacity preflight */
++static void voice_release_slot(unsigned i);   /* diagnostics and decoder ownership, below */
++static void rack_release_locked(struct NgsRack *r);
+ static Patch patches[1024];
+ static int npatches;
+ /* Handles are monotonic, never array indexes after a stable compaction. Retain
+@@ -265,7 +291,13 @@
+ static uint64_t updates;
+ typedef struct { Wav out, src; uint32_t plays, src_frames; uint32_t ad_frames, ad_shift13, ad_he, ad_idx_bad, ad_flag7, ad_flag_other, ad_clip, clipped_out; uint32_t last_type, last_ch; float last_freq, last_scal; } VStat;
+ static VStat vstat[512];
+-static Wav master_wav[512];
++static Wav master_wav[512],rv_in_wav[512],rv_out_wav[512];
++static FILE *update_file[512];
++static unsigned voice_diag_gen[512];
++static void diagnostic_path(char *out,size_t n,const char *prefix,unsigned slot,const char *suffix){
++    if(voice_diag_gen[slot]<=1)snprintf(out,n,"%s/%s%u%s",dump_dir,prefix,slot,suffix);
++    else snprintf(out,n,"%s/%s%u_g%u%s",dump_dir,prefix,slot,voice_diag_gen[slot],suffix);
++}
+ static uint32_t master_clips[512], master_limited[512];   /* clips: samples over full scale before the limiter; limited: frames it took over 0.5 dB off (master_limit) */
+ static void wav_put(Wav *w, const char *path, uint32_t rate, uint32_t ch, uint32_t fmt /* 1 s16, 3 f32 */, const void *data, uint32_t bytes) {
+ 	if (!w->f) {
+@@ -291,7 +323,7 @@
+ 		if (st->ad_frames) fprintf(stderr, ", adpcm frames %u shift>12 %u he-filters %u bad-index %u flag7 %u other-flags %u clipped %u", st->ad_frames, st->ad_shift13, st->ad_he, st->ad_idx_bad, st->ad_flag7, st->ad_flag_other, st->ad_clip);
+ 		fprintf(stderr, "\n");
+ 	}
+-	for (int i = 0; i < 512; i++) { if (vstat[i].out.f) fclose(vstat[i].out.f); if (vstat[i].src.f) fclose(vstat[i].src.f); if (master_wav[i].f) fclose(master_wav[i].f); }
++	for (int i = 0; i < 512; i++) { if (vstat[i].out.f) fclose(vstat[i].out.f); if (vstat[i].src.f) fclose(vstat[i].src.f); if (master_wav[i].f) fclose(master_wav[i].f); if(rv_in_wav[i].f)fclose(rv_in_wav[i].f);if(rv_out_wav[i].f)fclose(rv_out_wav[i].f);if(update_file[i])fclose(update_file[i]); }
+ 	if (dump_log) fclose(dump_log);
+ }
+ static void dump_setup(void) {
+@@ -318,19 +350,20 @@
+ }
+ static void dump_src(Voice *v, const int16_t *pcm, uint32_t frames, uint32_t ch, float rate) {
+ 	if (!dump_dir) return;
+-	VStat *st = &vstat[VIDX(v)]; char path[1024]; snprintf(path, sizeof path, "%s/v%d_src.wav", dump_dir, VIDX(v));
++	VStat *st = &vstat[VIDX(v)]; char path[1024]; diagnostic_path(path,sizeof path,"v",(unsigned)VIDX(v),"_src.wav");
+ 	wav_put(&st->src, path, (uint32_t)rate, ch, 1, pcm, frames * ch * 2); st->src_frames += frames;
+ }
+ 
+ static uint32_t gobj(uint32_t size) { uint32_t a = guest_alloc(size, 16); memset(G(a), 0, size); return a; }
+ static Voice *voice_of(uint32_t h) {
++    if(!h)return 0;
+ 	for (int i = 0; i < nvoices; i++) if (voices[i].handle == h) return &voices[i];
+ 	return 0;
+ }
+ 
+ /* ---- voice definitions: a guest record whose first word says which */
+ static uint32_t def_obj[16];
+-static uint32_t defn(int kind) { if (!def_obj[kind]) { def_obj[kind] = gobj(16); WR32(def_obj[kind], kind); } return def_obj[kind]; }
++static uint32_t defn(int kind) { pthread_mutex_lock(&lock);if (!def_obj[kind]) { def_obj[kind] = gobj(16); WR32(def_obj[kind], kind); } uint32_t h=def_obj[kind];pthread_mutex_unlock(&lock);return h; }
+ static void h_def_master(Cpu *c) { RET(defn(DEF_MASTER)); }
+ static void h_def_simple(Cpu *c) { RET(defn(DEF_SIMPLE)); }
+ static void h_def_reverb(Cpu *c) { RET(defn(DEF_REVERB)); }
+@@ -351,32 +384,94 @@
+  * accept -- CRI's ADX2 (Persona 4: Dancing All Night) places the system in a static 8 KiB buffer and gives up when it is asked
+  * for more than 0x1ff0 bytes (64 KiB was: ADX2 then sized its work area as -1, a 4 GiB memset at boot) */
+ static void h_sys_mem(Cpu *c) { WR32(A1, 0x1000); RET(0); }
+-static void h_sys_init(Cpu *c) {   /* (memory, ?, SceNgsSystemInitParams*, *handle): maxRacks, maxVoices, granularity, sampleRate, maxModules */
+-	if (A2) { granularity = RD32(A2 + 8) ? RD32(A2 + 8) : 512; sample_rate = RD32(A2 + 12) ? RD32(A2 + 12) : 48000; }
+-	fprintf(stderr, "    ngs: system, granularity %u at %u Hz\n", granularity, sample_rate);
+-	WR32(A3, gobj(16)); RET(0);
+-}
+-static void h_rack_mem(Cpu *c) { WR32(A2, 0x1000); RET(0); }   /* (system, description, *size) */
+-/* (system, buffer info, SceNgsRackDescription*: definition, voices, channels per voice, ..., *rack) */
++static void h_sys_init(Cpu *c) {
++    if(!A3){RET(NGS_INVALID_PARAM);return;}
++    uint32_t gn=A2?RD32(A2+8):512,rate=A2?RD32(A2+12):48000;
++    if(!gn)gn=512;if(!rate)rate=48000;
++    unsigned mr=A2?RD32(A2):0,mv=A2?RD32(A2+4):0;
++    if(!mr||mr>64)mr=64;if(!mv||mv>512)mv=512;
++    /* Preserve previous permissive supported rates/grains, except unsafe
++     * beyond the existing mix storage. Firmware's full parameter validation
++     * is a separate feature (normal titles already use 64..512 at 48k). */
++    if(gn>4096){WR32(A3,0);RET(NGS_INVALID_PARAM);return;}
++    pthread_mutex_lock(&lock);int i=0;
++    while(i<NGS_MAX_SYSTEMS&&systems[i].handle)i++;
++    if(i==NGS_MAX_SYSTEMS||!handle_capacity(1)){pthread_mutex_unlock(&lock);WR32(A3,0);RET(NGS_OUT_OF_ASSETS);return;}
++    uint32_t h=new_ngs_handle();systems[i]=(struct NgsSystem){.handle=h,.gn=gn,.rate=rate,.max_racks=mr,.max_voices=mv};
++    pthread_mutex_unlock(&lock);
++    fprintf(stderr,"    ngs: system, granularity %u at %u Hz\n",gn,rate);WR32(A3,h);RET(0);
++}
++static void h_sys_release(Cpu *c){
++    pthread_mutex_lock(&lock);struct NgsSystem *sys=system_of(A0);
++    uint32_t err=!sys?NGS_INVALID_HANDLE:sys->nracks?NGS_DEPENDENCY:
++        sys->updating&&callback_system!=sys->handle?NGS_RESOURCE_LOCKED:0;
++    if(!err){if(sys->updating)sys->retired=1;else memset(sys,0,sizeof *sys);}
++    pthread_mutex_unlock(&lock);RET(err);
++}
++static void h_rack_mem(Cpu *c) { WR32(A2, 0x1000); RET(0); }
++/* All host resources for a rack are acquired before any record/ID publication.
++ * Reusable guest parameter backing is allocated once per physical voice slot,
++ * zeroed on each new lifetime; guest direct pointers expire at rack release. */
+ static void h_rack_init(Cpu *c) {
+-	uint32_t desc = A2, def = RD32(desc), n = RD32(desc + 4), kind = def ? RD32(def) : DEF_OTHER;
+-	uint32_t rack = gobj(8 + 4 * n);
+-	WR32(rack, n);
+-	pthread_mutex_lock(&lock);
+-	for (uint32_t i = 0; i < n && nvoices < 512; i++) {
+-		Voice *v = &voices[nvoices++];
+-		memset(v, 0, sizeof *v);
+-		v->handle = gobj(16); v->def = kind; v->rack = rack;
+-		for (int m = 0; m < MAX_MODULES; m++) v->params[m] = gobj(PARAMS_SIZE);
+-		if (kind == DEF_MASTER) { v->mix = calloc(2 * 4096, 2); v->acc = calloc(2 * 4096, sizeof(float)); v->playing = 1; }
+-		else if (kind == DEF_REVERB || PASS_BUS(kind)) { v->acc = calloc(2 * 4096, sizeof(float)); v->playing = 1; if (kind == DEF_REVERB && !v->rv) v->rv = calloc(1, sizeof *v->rv); }
+-		WR32(rack + 8 + 4 * i, v->handle);
+-	}
+-	pthread_mutex_unlock(&lock);
+-	fprintf(stderr, "    ngs: rack of %u voices, definition %u\n", n, kind);
+-	WR32(A3, rack); RET(0);
+-}
+-static void h_rack_voice(Cpu *c) { uint32_t n = RD32(A0); WR32(A2, A1 < n ? RD32(A0 + 8 + 4 * A1) : 0); RET(A1 < n ? 0 : 0x804a0005u); }
++    if(!A2||!A3){RET(NGS_INVALID_PARAM);return;}
++    uint32_t desc=A2,def=RD32(desc),n=RD32(desc+4),kind=def?RD32(def):DEF_OTHER,ud=RD32(desc+20);
++    uint32_t err=0, h=0;unsigned slots[512],selected=0;
++    pthread_mutex_lock(&lock);
++    struct NgsSystem *sys=system_of(A0);int ri=0;
++    if(!sys){err=NGS_INVALID_HANDLE;goto done;}
++    if(!n||n>512){err=NGS_INVALID_PARAM;goto done;}
++    while(ri<NGS_MAX_RACKS&&racks[ri].handle)ri++;
++    if(ri==NGS_MAX_RACKS||sys->nracks>=sys->max_racks||n>sys->max_voices-sys->nvoices||n>512u-(unsigned)nactive||!handle_capacity(n+1)){err=NGS_OUT_OF_ASSETS;goto done;}
++    for(unsigned i=0;i<512&&selected<n;i++)if(!voices[i].handle)slots[selected++]=i;
++    if(selected!=n){err=NGS_OUT_OF_ASSETS;goto done;}
++    /* Pending objects have no handle and cannot be seen outside this lock. */
++    for(unsigned j=0;j<n;j++){
++        Voice *v=&voices[slots[j]];memset(v,0,sizeof *v);v->def=kind;
++        if(kind==DEF_MASTER){v->mix=calloc(2*4096,2);v->acc=calloc(2*4096,sizeof(float));v->playing=1;if(!v->mix||!v->acc){err=NGS_INTERNAL_ALLOC;goto rollback;}}
++        else if(kind==DEF_REVERB||PASS_BUS(kind)){v->acc=calloc(2*4096,sizeof(float));v->playing=1;if(kind==DEF_REVERB)v->rv=calloc(1,sizeof *v->rv);if(!v->acc||(kind==DEF_REVERB&&!v->rv)){err=NGS_INTERNAL_ALLOC;goto rollback;}}
++        for(int m=0;m<MAX_MODULES;m++){
++            uint32_t *p=&parameter_pool[slots[j]][m];if(!*p)*p=guest_alloc(PARAMS_SIZE,16);
++            if(!*p){err=NGS_INTERNAL_ALLOC;goto rollback;}
++            memset(G(*p),0,PARAMS_SIZE);v->params[m]=*p;
++        }
++    }
++    h=new_ngs_handle();struct NgsRack *r=&racks[ri];memset(r,0,sizeof *r);r->handle=h;r->system=sys->handle;r->ud=ud;r->count=n;
++    for(unsigned j=0;j<n;j++){
++        unsigned i=slots[j];Voice *v=&voices[i];v->handle=new_ngs_handle();v->rack=h;v->system=sys->handle;
++        r->slot[j]=(uint16_t)i;voice_order[nactive++]=(uint16_t)i;
++        if(nvoices<(int)i+1)nvoices=(int)i+1;
++        voice_diag_gen[i]++;
++    }
++    sys->nracks++;sys->nvoices+=n;goto done;
++rollback:
++    /* Host allocation failure must not publish partially initialized handles.
++     * Any allocated guest backing remains owned by its free slot for retry. */
++    for(unsigned j=0;j<selected;j++){Voice *v=&voices[slots[j]];free(v->mix);free(v->acc);free(v->rv);memset(v,0,sizeof *v);}
++done:
++    pthread_mutex_unlock(&lock);
++    if(!err)fprintf(stderr,"    ngs: rack of %u voices, definition %u\n",n,kind);
++    WR32(A3,h);RET(err);
++}
++static void h_rack_voice(Cpu *c){
++    if(!A2){RET(NGS_INVALID_PARAM);return;}
++    pthread_mutex_lock(&lock);struct NgsRack*r=rack_of(A0);
++    uint32_t err=!r?NGS_INVALID_HANDLE:A1>=r->count?NGS_INVALID_PARAM:0;
++    uint32_t h=err?0:voices[r->slot[A1]].handle;pthread_mutex_unlock(&lock);WR32(A2,h);RET(err);
++}
++static int rack_has_exposed(const struct NgsRack*r){for(unsigned i=0;i<r->count;i++)if(voices[r->slot[i]].exposed_mask)return 1;return 0;}
++static void h_rack_release(Cpu *c){
++    pthread_mutex_lock(&lock);struct NgsRack*r=rack_of(A0);struct NgsSystem*sys=r?system_of(r->system):0;
++    uint32_t err=!r||!sys?NGS_INVALID_HANDLE:r->release_cb||rack_has_exposed(r)?NGS_RESOURCE_LOCKED:0;
++    if(!err){
++        if(A1){if(release_seq==UINT64_MAX)err=NGS_OUT_OF_ASSETS;else{r->release_cb=A1;r->release_seq=++release_seq;}}
++        /* Never release a rack synchronously on a different thread while an
++         * update owns callbacks for its system. Waiting there could deadlock
++         * a callback that calls guest code; report resource locked. */
++        else if(sys->updating&&callback_system!=sys->handle)err=NGS_RESOURCE_LOCKED;
++        else rack_release_locked(r);
++    }
++    pthread_mutex_unlock(&lock);RET(err);
++}
+ 
+ /* ---- patches: (SceNgsPatchSetupInfo*: source voice, output index, sub index, destination, input index, *patch) */
+ /* All patch table readers/writers hold lock; stable compaction preserves the
+@@ -402,13 +497,17 @@
+ static void h_patch_create(Cpu *c) {
+     if(!A0||!A1){RET(0x804a0002u);return;}
+     pthread_mutex_lock(&lock);
++    uint32_t src_id=RD32(A0),dst_id=RD32(A0+12),input=RD32(A0+16);
++    int32_t out=(int32_t)RD32(A0+4),sub=(int32_t)RD32(A0+8);
++    Voice *src=voice_of(src_id),*dst=voice_of(dst_id);
++    if(!src||!dst||src->system!=dst->system){uint32_t err=!src||!dst?NGS_INVALID_HANDLE:NGS_SYSTEM_MISMATCH;pthread_mutex_unlock(&lock);WR32(A1,0);RET(err);return;}
+     Patch *p=patch_append();
+     if(!p){pthread_mutex_unlock(&lock);WR32(A1,0);RET(NGS_PATCH_OUT_OF_ASSETS);return;}
+-    p->src=RD32(A0);p->dst=RD32(A0+12);p->input=RD32(A0+16);
++    p->src=src_id;p->dst=dst_id;p->input=input;
+     {
+         HleNgsPatchSrc ps[1024];int n=(int)(p-patches);
+         for(int k=0;k<n;k++)ps[k]=(HleNgsPatchSrc){patches[k].src,patches[k].out,patches[k].sub,patches[k].active};
+-        p->out=(int32_t)RD32(A0+4);p->sub=hle_ngs_patch_sub(ps,n,p->src,p->out,(int32_t)RD32(A0+8));
++        p->out=out;p->sub=hle_ngs_patch_sub(ps,n,p->src,p->out,sub);
+     }
+     p->vol[0][0]=p->vol[1][1]=1;p->active=1;
+     dump_setup();
+@@ -435,6 +534,7 @@
+ static void h_voice_output_patch(Cpu *c) {
+ 	if (!A0 || !A3 || (int32_t)A1 < 0 || (int32_t)A2 < 0) { RET(0x804A0002u); return; }   /* SCE_NGS_ERROR_INVALID_PARAM */
+ 	pthread_mutex_lock(&lock);
++    if(!voice_of(A0)){pthread_mutex_unlock(&lock);WR32(A3,0);RET(NGS_INVALID_HANDLE);return;}
+ 	int found = -1;
+ 	for (int k = 0; k < npatches && found < 0; k++) if (patches[k].active && patches[k].src == A0 && patches[k].out == (int32_t)A1 && patches[k].sub == (int32_t)A2) found = k;
+ 	uint32_t id=found<0?0:patches[found].id;
+@@ -553,14 +653,14 @@
+ 		if (!v->releasing) { v->releasing = 1; v->rel_ms = 0; v->rel_from = v->env_level; }
+ 	} else if (v) { if (v->playing && PLAYER_VOICE(v->def)) v->finishing = 1; v->playing = 0; v->started = 0; v->releasing = 0; }
+ 	pthread_mutex_unlock(&lock);
+-	RET(v ? 0 : 0x804a0005u);
++	RET(v ? 0 : NGS_INVALID_HANDLE);
+ }
+ /* (voice, callback, user data) / (voice, module, callback, user data): kept per voice and module */
+ static void h_voice_finished_cb(Cpu *c) {
+ 	pthread_mutex_lock(&lock);
+ 	Voice *v = voice_of(A0); if (v) { v->fin_cb = A1; v->fin_ud = A2; }
+ 	pthread_mutex_unlock(&lock);
+-	RET(v ? 0 : 0x804a0005u);
++	RET(v ? 0 : NGS_INVALID_HANDLE);
+ }
+ static void h_voice_module_cb(Cpu *c) {
+ 	pthread_mutex_lock(&lock);
+@@ -591,10 +691,13 @@
+ static void h_voice_lock(Cpu *c) {
+ 	Voice *v = voice_of(A0);
+ 	if (!v || A1 >= MAX_MODULES) { RET(0x804a0005u); return; }
+-	WR32(A3, v->params[A1]); WR32(A3 + 4, PARAMS_SIZE); RET(0);
++	if(!A3){RET(NGS_INVALID_PARAM);return;}
++    struct NgsRack *r=rack_of(v->rack);if(!r){RET(NGS_INVALID_HANDLE);return;}
++    if(r->release_cb||(v->exposed_mask&(1u<<A1))){RET(NGS_RESOURCE_LOCKED);return;}
++    v->exposed_mask|=1u<<A1;WR32(A3,v->params[A1]);WR32(A3+4,PARAMS_SIZE);RET(0);
+ }
+ static void h_voice_unlock(Cpu *c) {
+-	Voice *v = voice_of(A0);
++	Voice *v = voice_of(A0);if(v&&A1<MAX_MODULES)v->exposed_mask&=~(1u<<A1);
+ 	if (v && A1 < MAX_MODULES && !PLAYER_VOICE(v->def) && getenv("RECOMP_NGS_DEBUG") && getenv("RECOMP_NGS_DEBUG")[0] == '2') {   /* a bus's parameters, as set through Lock/Unlock */
+ 		uint32_t p = v->params[A1]; fprintf(stderr, "    ngs: unlock voice %d def %u module %u id %#x:", VIDX(v), v->def, A1, RD32(p));
+ 		for (uint32_t k = 8; k < 48; k += 4) { float f; uint32_t w = RD32(p + k); memcpy(&f, &w, 4); fprintf(stderr, " %g/%#x", f, w); }
+@@ -671,6 +774,42 @@
+ 	uint32_t id = RD32(v->params[m]) & 0xffff;
+ 	return id ? id : m ? 0 : v->def == DEF_SCREAM_AT9 ? 0x5caa : 0x5ce6;
+ }
++/* Every v pointer is protected by lock, never retained over guest callbacks.
++ * Release stops without natural-end/finished events. Guest parameter backing
++ * stays owned by the physical slot for the next rack, but its previous direct
++ * pointer lifetime is over (LockParams contract). */
++static void voice_release_slot(unsigned i){
++    Voice *v=&voices[i];
++    if(v->at9)Atrac9ReleaseHandle(v->at9);
++    free(v->pcm);free(v->stage);free(v->acc);free(v->rv);free(v->mix);
++    memset(v,0,sizeof *v);
++    if(vstat[i].out.f)fclose(vstat[i].out.f);if(vstat[i].src.f)fclose(vstat[i].src.f);
++    if(master_wav[i].f)fclose(master_wav[i].f);if(rv_in_wav[i].f)fclose(rv_in_wav[i].f);if(rv_out_wav[i].f)fclose(rv_out_wav[i].f);
++    if(update_file[i])fclose(update_file[i]);update_file[i]=0;
++    memset(&vstat[i],0,sizeof vstat[i]);memset(&master_wav[i],0,sizeof master_wav[i]);
++    memset(&rv_in_wav[i],0,sizeof rv_in_wav[i]);memset(&rv_out_wav[i],0,sizeof rv_out_wav[i]);
++    master_clips[i]=master_limited[i]=0;vo_audible[i]=at9_polls[i]=0;
++}
++static void rack_release_locked(struct NgsRack *r){
++    struct NgsSystem*sys=system_of(r->system);uint32_t rack=r->handle;
++    for(int p=0;p<npatches;p++)if(patches[p].active){for(unsigned j=0;j<r->count;j++){uint32_t h=voices[r->slot[j]].handle;if(patches[p].src==h||patches[p].dst==h){patches[p].active=0;break;}}}
++    /* Remove scheduled callbacks for voices released before delivery. Async
++     * rack completion itself is stored separately, not dropped by due[] cap. */
++    int n=0;for(int i=0;i<ndue;i++)if(due[i].rack!=rack)due[n++]=due[i];ndue=n;
++    n=0;for(int i=0;i<nactive;i++){unsigned slot=voice_order[i];if(voices[slot].rack!=rack)voice_order[n++]=(uint16_t)slot;}
++    nactive=n;
++    for(unsigned j=0;j<r->count;j++)voice_release_slot(r->slot[j]);
++    while(nvoices&&!voices[nvoices-1].handle)nvoices--;
++    if(sys){sys->nracks--;sys->nvoices-=r->count;}
++    memset(r,0,sizeof *r);
++}
++static int release_pending_locked(uint32_t sid,Due out[NGS_MAX_RACKS]){
++    int count=0;
++    for(;;){struct NgsRack *r=0;for(int i=0;i<NGS_MAX_RACKS;i++)if(racks[i].handle&&racks[i].system==sid&&racks[i].release_cb&&!rack_has_exposed(&racks[i])&&(!r||racks[i].release_seq<r->release_seq))r=&racks[i];if(!r)return count;
++        out[count++]=(Due){.fn=r->release_cb,.rack=r->handle,.ud=r->ud};rack_release_locked(r);
++    }
++}
++
+ /* the player module's events: END_OF_DATA 0, SWAPPED_BUFFER 1 (reason 2 the previous buffer, the
+  * pointer the new one's data), LOOPED_BUFFER (2 for PCM, 4 for ATRAC9; reason 2 the loop count),
+  * ATRAC9's DECODE_ERROR 3 (reason 2 the byte position) */
+@@ -1272,14 +1411,18 @@
+ 	 * guest callbacks below */
+ 	int b = sched_block_begin();
+ 	pthread_mutex_lock(&lock);
++    uint32_t sid=A0;struct NgsSystem *sys=system_of(sid);
++    if(!sys||sys->updating){uint32_t err=!sys?NGS_INVALID_HANDLE:NGS_RESOURCE_LOCKED;pthread_mutex_unlock(&lock);if(b)sched_block_end();RET(err);return;}
++    sys->updating=1;granularity=sys->gn;sample_rate=sys->rate;
++    Due release_due[NGS_MAX_RACKS];int nrelease=release_pending_locked(sid,release_due);
+ 	dump_setup(); updates++;
+ 	static float tmp[2 * 4096];
+-	uint32_t gn = granularity > 4096 ? 4096 : granularity;
+-	for (int i = 0; i < nvoices; i++) if (voices[i].acc) memset(voices[i].acc, 0, sizeof(float) * 2 * gn);
+-	for (int i = 0; i < nvoices; i++) if (voices[i].playing && !voices[i].paused) voices[i].upd_active++;   /* (h_voice_info) */
+-	for (int i = 0; i < nvoices; i++) {
++	uint32_t gn = granularity;
++	for(int j=0;j<nactive;j++){Voice*v=&voices[voice_order[j]];if(v->system==sid&&v->acc)memset(v->acc,0,sizeof(float)*2*gn);}
++	for(int j=0;j<nactive;j++){Voice*v=&voices[voice_order[j]];if(v->system==sid&&v->playing&&!v->paused)v->upd_active++;}   /* (h_voice_info) */
++	for (int j=0;j<nactive;j++) { int i=voice_order[j];
+ 		Voice *v = &voices[i];
+-		if (!v->playing || v->paused) continue;
++		if(v->system!=sid||!v->playing||v->paused)continue;
+ 		if (!PCM_PLAYER(v->def) && v->def != DEF_SCREAM_AT9) continue;
+ 		memset(tmp, 0, sizeof(float) * 2 * gn);
+ 		int had = ndue;
+@@ -1299,12 +1442,12 @@
+ 			continue;
+ 		}
+ 		if (dump_dir) {
+-			VStat *st = &vstat[i]; static int16_t o16[2 * 4096]; char path[1024]; snprintf(path, sizeof path, "%s/v%d_out.wav", dump_dir, i);
++			VStat *st = &vstat[i]; static int16_t o16[2 * 4096]; char path[1024]; diagnostic_path(path,sizeof path,"v",(unsigned)i,"_out.wav");
+ 			for (uint32_t k = 0; k < 2 * gn; k++) { float s = tmp[k] * 32767.0f; st->clipped_out += s > 32767 || s < -32768; o16[k] = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s); }
+ 			wav_put(&st->out, path, sample_rate, 2, 1, o16, 2 * gn * 2);
+ 			/* which update each granule of v<i>_out.wav came from (u32 each): the per-voice files hold only the granules played */
+-			static FILE *uf[512]; if (!uf[i]) { snprintf(path, sizeof path, "%s/v%d_upd.u32", dump_dir, i); uf[i] = fopen(path, "wb"); }
+-			if (uf[i]) { uint32_t u = (uint32_t)updates; fwrite(&u, 4, 1, uf[i]); fflush(uf[i]); }
++			if(!update_file[i]) {diagnostic_path(path,sizeof path,"v",(unsigned)i,"_upd.u32");update_file[i]=fopen(path,"wb");}
++			if(update_file[i]){uint32_t u=(uint32_t)updates;fwrite(&u,4,1,update_file[i]);fflush(update_file[i]);}
+ 		}
+ 		route(v, tmp, gn);
+ 		if (!v->playing && v->def == DEF_SCREAM_AT9) at9_log(v, v->params[0], v->buffer, "stopped");
+@@ -1317,7 +1460,7 @@
+ 			v->finishing = 1;
+ 		}
+ 	}
+-	for (int i = 0; i < nvoices; i++) if (voices[i].finishing) { voices[i].finishing = 0; voice_finished(&voices[i]); }
++	for(int j=0;j<nactive;j++){Voice*v=&voices[voice_order[j]];if(v->system==sid&&v->finishing){v->finishing=0;voice_finished(v);}}
+ 	/* buses forward what reached them (voice -> compressor -> master; voice -> reverb -> compressor):
+ 	 * the compressor passes through, the reverb bus runs its room (reverb_run) over what it received.
+ 	 * Each bus runs ONCE per update, after every bus that feeds it (a voice's send is already in the
+@@ -1328,7 +1471,7 @@
+ 	 * channel". A feedback loop between buses, should a game patch one, is cut in array order. */
+ 	static float rvout[2 * 4096];
+ 	int bus[64], nb = 0, done[64] = {0}, feeds[64][64] = {{0}};
+-	for (int i = 0; i < nvoices && nb < 64; i++) if (PASS_BUS(voices[i].def) || voices[i].def == DEF_REVERB) bus[nb++] = i;
++	for(int j=0;j<nactive&&nb<64;j++){int i=voice_order[j];if(voices[i].system==sid&&(PASS_BUS(voices[i].def)||voices[i].def==DEF_REVERB))bus[nb++]=i;}
+ 	for (int a = 0; a < nb; a++)
+ 		for (int p = 0; p < npatches; p++) {
+ 			if (!patches[p].active || patches[p].src != voices[bus[a]].handle) continue;
+@@ -1348,10 +1491,10 @@
+ 			else if (v->rv && reverb_off()) memset(v->rv, 0, sizeof *v->rv);
+ 			else if (v->rv && reverb_bypassed(v)) { memset(v->rv, 0, sizeof *v->rv); route(v, v->acc, gn); }   /* (its tail cleared: nothing stale when the game turns it back on) */
+ 			else if (v->rv) {
+-				if (dump_dir) { char path[1024]; snprintf(path, sizeof path, "%s/rv%d_in_pass0.wav", dump_dir, bus[b]); static Wav rin[512]; wav_put(&rin[bus[b]], path, sample_rate, 2, 3, v->acc, 2 * gn * 4); }
++				if(dump_dir){char path[1024];diagnostic_path(path,sizeof path,"rv",(unsigned)bus[b],"_in_pass0.wav");wav_put(&rv_in_wav[bus[b]],path,sample_rate,2,3,v->acc,2*gn*4);}
+ 				ReverbSet rs; reverb_settings(v->params, sample_rate, &rs);
+ 				reverb_run(v->rv, &rs, v->acc, rvout, gn); route(v, rvout, gn);
+-				if (dump_dir) { char path[1024]; snprintf(path, sizeof path, "%s/rv%d_out_pass0.wav", dump_dir, bus[b]); static Wav rout[512]; wav_put(&rout[bus[b]], path, sample_rate, 2, 3, rvout, 2 * gn * 4); }
++				if(dump_dir){char path[1024];diagnostic_path(path,sizeof path,"rv",(unsigned)bus[b],"_out_pass0.wav");wav_put(&rv_out_wav[bus[b]],path,sample_rate,2,3,rvout,2*gn*4);}
+ 			}
+ 			memset(v->acc, 0, sizeof(float) * 2 * gn);
+ 			done[b] = 1; left--; progressed = 1;
+@@ -1360,9 +1503,9 @@
+ 	}
+ 	if (getenv("RECOMP_NGS_DEBUG")) {
+ 		static uint64_t nu; if (nu++ % 300 == 0) {
+-			for (int i = 0; i < nvoices; i++) {
++			for(int j=0;j<nactive;j++){int i=voice_order[j];
+ 				Voice *v = &voices[i];
+-				if (!v->playing || (!v->acc && !PCM_PLAYER(v->def) && v->def != DEF_SCREAM_AT9)) continue;
++				if (v->system!=sid||!v->playing || (!v->acc && !PCM_PLAYER(v->def) && v->def != DEF_SCREAM_AT9)) continue;
+ 				uint32_t pp = v->params[0], data = RD32(pp + P_BUF(0)), bytes = RD32(pp + P_BUF(0) + 4), nz = 0;
+ 				for (uint32_t k = 0; data && k < bytes && k < 8192; k += 2) nz += RD16(data + k) != 0;
+ 				double e = 0; if (v->acc) for (uint32_t k = 0; k < 2 * gn; k++) e += v->acc[k] * v->acc[k];
+@@ -1376,12 +1519,12 @@
+ 			}
+ 		}
+ 	}
+-	for (int i = 0; i < nvoices; i++) {
++	for(int j=0;j<nactive;j++){int i=voice_order[j];
+ 		Voice *v = &voices[i];
+-		if (!v->mix) continue;   /* master buses: the output granule */
++		if(v->system!=sid||!v->mix)continue;   /* master buses: the output granule */
+ 		if (dump_dir) for (uint32_t k = 0; k < 2 * gn; k++) master_clips[i] += v->acc[k] > 1 || v->acc[k] < -1;   /* (what a hard clip would cut) */
+ 		master_limit(v, v->acc, gn);
+-		if (dump_dir) { char path[1024]; snprintf(path, sizeof path, "%s/master%d.wav", dump_dir, i); wav_put(&master_wav[i], path, sample_rate, 2, 3, v->acc, 2 * gn * 4); }
++		if (dump_dir) { char path[1024]; diagnostic_path(path,sizeof path,"master",(unsigned)i,".wav"); wav_put(&master_wav[i], path, sample_rate, 2, 3, v->acc, 2 * gn * 4); }
+ 		for (uint32_t k = 0; k < 2 * gn; k++) {
+ 			float s = v->acc[k] * 32767.0f;
+ 			v->mix[k] = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
+@@ -1391,21 +1534,24 @@
+ 	memcpy(now, due, sizeof(Due) * (size_t)n); ndue = 0;
+ 	pthread_mutex_unlock(&lock);
+ 	if (b) sched_block_end();
+-	if (n) {
+-		uint32_t info = (c->r[13] - 64) & ~7u;   /* below the caller's stack pointer, above guest_call's frame (sp - 512) */
+-		for (int k = 0; k < n; k++) {
+-			Due *d = &now[k];
+-			WR32(info, d->voice); WR32(info + 4, d->rack); WR32(info + 8, d->module); WR32(info + 12, d->reason);
+-			WR32(info + 16, d->reason2); WR32(info + 20, d->ptr); WR32(info + 24, d->ud);
+-			if (getenv("RECOMP_NGS_DEBUG")) fprintf(stderr, "    ngs: callback %#x voice %#x module %#x reason %u/%u\n", d->fn, d->voice, d->module, d->reason, d->reason2);
+-			/* (RECOMP_NGS_VO_LOG: a dialogue voice's END and finished callbacks as delivered -- Killzone's doubled lines, 2026-10-25:
+-			 * after a healthy line's end the engine polls the voice in that same update; before a doubled one it never polls and
+-			 * plays the line again 0.7 s later. Was the callback delivered, and when?) */
+-			Voice *dv = vo_log_on() && d->reason == EV_END ? voice_of(d->voice) : 0;
+-			if (dv && dv->def == DEF_SCREAM_AT9) fprintf(stderr, "    vo: v%d callback %s %#x delivered upd %llu\n", (int)VIDX(dv), d->fn == dv->fin_cb ? "finished" : "END", d->fn, (unsigned long long)updates);
+-			guest_call(c, d->fn, info, 0);
+-		}
+-	}
++    uint32_t previous_callback_system=callback_system;callback_system=sid;
++    uint32_t info=(c->r[13]-64)&~7u;
++    for(int k=0;k<n+nrelease;k++){
++        Due*d=k<n?&now[k]:&release_due[k-n];
++        if(k<n){
++            pthread_mutex_lock(&lock);Voice*dv=voice_of(d->voice);int valid=dv&&dv->rack==d->rack&&dv->system==sid;
++            if(valid&&vo_log_on()&&d->reason==EV_END&&dv->def==DEF_SCREAM_AT9)fprintf(stderr,"    vo: v%d callback %s %#x delivered upd %llu\n",VIDX(dv),d->fn==dv->fin_cb?"finished":"END",d->fn,(unsigned long long)updates);
++            pthread_mutex_unlock(&lock);if(!valid)continue;
++        }
++        WR32(info,d->voice);WR32(info+4,d->rack);WR32(info+8,d->module);WR32(info+12,d->reason);
++        WR32(info+16,d->reason2);WR32(info+20,d->ptr);WR32(info+24,d->ud);
++        if(getenv("RECOMP_NGS_DEBUG"))fprintf(stderr,"    ngs: callback %#x voice %#x module %#x reason %u/%u\n",d->fn,d->voice,d->module,d->reason,d->reason2);
++        guest_call(c,d->fn,info,0);
++    }
++    callback_system=previous_callback_system;
++    pthread_mutex_lock(&lock); /* sys slot cannot be reused while updating */
++    sys->updating=0;if(sys->retired)memset(sys,0,sizeof *sys);
++    pthread_mutex_unlock(&lock);
+ 	RET(0);
+ }
+ 
+@@ -1414,7 +1560,7 @@
+ 	Voice *v = voice_of(A0);
+ 	if (!v) { memset(G(A2), 0, A3); RET(0x804a0005u); return; }
+ 	if (v->mix) {
+-		uint32_t n = 4 * granularity; if (n > A3) n = A3;
++		struct NgsSystem *sys=system_of(v->system);uint32_t n=4*(sys?sys->gn:0);if(n>A3)n=A3;
+ 		memcpy(G(A2), v->mix, n);
+ 	} else if (A3 >= 24) {   /* SceNgsPlayerStates; samples generated = source samples consumed x channels, as the hardware
+ 		 * (Vita3K: decoded size * channels) -- counted as output frames at 48 kHz until 2026-10-15, a stereo
+@@ -1432,6 +1578,8 @@
+ 	RET(0);
+ }
+ static void h_ok(Cpu *c) { RET(0); }
++static void h_sys_flags(Cpu *c){pthread_mutex_lock(&lock);int ok=system_of(A0)!=0;pthread_mutex_unlock(&lock);RET(ok?0:NGS_INVALID_HANDLE);}
++static void h_voice_init_valid(Cpu *c){pthread_mutex_lock(&lock);int ok=voice_of(A0)!=0;pthread_mutex_unlock(&lock);RET(ok?0:NGS_INVALID_HANDLE);}
+ static void h_patch_info(Cpu *c) {   /* (patch, SceNgsPatchRouteInfo*: output channels, input channels, float matrix[2][2]) */
+     pthread_mutex_lock(&lock);
+ 	Patch *p = patch_of(A0);
+@@ -1454,6 +1602,18 @@
+ 	RET(b[0] == 0xfe ? 0 : 0x804a0005u);
+ }
+ 
++/* Protect host Voice pointers for the full duration of these public handlers.
++ * Guest callbacks run after releasing lock; no wrapper calls guest code. */
++static void locked_h_voice_play(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_play(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_kill(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_kill(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_pause(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_pause(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_resume(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_resume(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_bypass(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_bypass(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_info(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_info(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_lock(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_lock(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_unlock(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_unlock(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_set_block(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_set_block(c);pthread_mutex_unlock(&lock);}
++static void locked_h_voice_state(Cpu*c){pthread_mutex_lock(&lock);if(!voice_of(A0)){pthread_mutex_unlock(&lock);RET(NGS_INVALID_HANDLE);return;}h_voice_state(c);pthread_mutex_unlock(&lock);}
+ const HleEntry hle_ngs[] = {
+ 	{"sceNgsVoiceDefGetMasterBuss", h_def_master}, {"sceNgsVoiceDefGetSimpleVoice", h_def_simple},
+ 	{"sceNgsVoiceDefGetReverbBuss", h_def_reverb}, {"sceNgsVoiceDefGetScreamVoice", h_def_scream},
+@@ -1464,18 +1624,18 @@
+ 	{"sceNgsVoiceDefGetMixerBuss", h_def_effect_bus}, {"sceNgsVoiceDefGetEqBuss", h_def_effect_bus},
+ 	{"sceNgsVoiceDefGetPitchShiftBuss", h_def_effect_bus},
+ 	{"sceNgsVoiceSetFinishedCallback", h_voice_finished_cb}, {"sceNgsVoiceSetModuleCallback", h_voice_module_cb},
+-	{"sceNgsVoiceGetParamsOutOfRange", h_params_out_of_range}, {"sceNgsVoiceInit", h_ok}, {"sceNgsPatchGetInfo", h_patch_info},
++	{"sceNgsVoiceGetParamsOutOfRange", h_params_out_of_range}, {"sceNgsVoiceInit", h_voice_init_valid}, {"sceNgsPatchGetInfo", h_patch_info},
+ 	{"sceNgsAT9GetSectionDetails", h_at9_section},
+-	{"sceNgsSystemGetRequiredMemorySize", h_sys_mem}, {"sceNgsSystemInit", h_sys_init}, {"sceNgsSystemSetFlags", h_ok},
+-	{"sceNgsSystemRelease", h_ok}, {"sceNgsSystemUpdate", h_system_update},
+-	{"sceNgsRackGetRequiredMemorySize", h_rack_mem}, {"sceNgsRackInit", h_rack_init}, {"sceNgsRackRelease", h_ok},
++	{"sceNgsSystemGetRequiredMemorySize", h_sys_mem}, {"sceNgsSystemInit", h_sys_init}, {"sceNgsSystemSetFlags", h_sys_flags},
++	{"sceNgsSystemRelease", h_sys_release}, {"sceNgsSystemUpdate", h_system_update},
++	{"sceNgsRackGetRequiredMemorySize", h_rack_mem}, {"sceNgsRackInit", h_rack_init}, {"sceNgsRackRelease", h_rack_release},
+ 	{"sceNgsRackGetVoiceHandle", h_rack_voice},
+ 	{"sceNgsPatchCreateRouting", h_patch_create}, {"sceNgsPatchRemoveRouting", h_patch_remove}, {"sceNgsVoiceGetOutputPatch", h_voice_output_patch},
+ 	{"sceNgsVoicePatchSetVolumesMatrix", h_patch_volumes},
+-	{"sceNgsVoicePlay", h_voice_play}, {"sceNgsVoiceKill", h_voice_kill}, {"sceNgsVoicePause", h_voice_pause},
++	{"sceNgsVoicePlay", locked_h_voice_play}, {"sceNgsVoiceKill", locked_h_voice_kill}, {"sceNgsVoicePause", locked_h_voice_pause},
+ 	{"sceNgsVoiceKeyOff", h_voice_keyoff},   /* key-off = release and stop, then the finished callback: stubbed, a keyed-off voice stayed "playing" and a sound system that waits for a voice to stop before reusing it (Unit 13 polls GetStateData 100K times a session; Killzone frees its voice in the finished callback) never got a free voice -- a silent gun */
+-	{"sceNgsVoiceResume", h_voice_resume}, {"sceNgsVoiceBypassModule", h_voice_bypass}, {"sceNgsVoiceGetInfo", h_voice_info},
+-	{"sceNgsVoiceLockParams", h_voice_lock}, {"sceNgsVoiceUnlockParams", h_voice_unlock},
+-	{"sceNgsVoiceSetParamsBlock", h_voice_set_block}, {"sceNgsVoiceGetStateData", h_voice_state},
++	{"sceNgsVoiceResume", locked_h_voice_resume}, {"sceNgsVoiceBypassModule", locked_h_voice_bypass}, {"sceNgsVoiceGetInfo", locked_h_voice_info},
++	{"sceNgsVoiceLockParams", locked_h_voice_lock}, {"sceNgsVoiceUnlockParams", locked_h_voice_unlock},
++	{"sceNgsVoiceSetParamsBlock", locked_h_voice_set_block}, {"sceNgsVoiceGetStateData", locked_h_voice_state},
+ 	{0, 0},
+ };

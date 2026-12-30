@@ -1,6 +1,7 @@
 package dev.vitanative.library;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 
@@ -10,7 +11,8 @@ final class CommunityReportDates {
     static String issueOpened(String timestamp) {
         if (timestamp == null || timestamp.length() > 32) return "";
         try {
-            Instant opened = Instant.parse(timestamp);
+            // API 30 Instant.parse accepts Z but rejects valid numeric offsets.
+            Instant opened = OffsetDateTime.parse(timestamp).toInstant();
             if (opened.isBefore(Instant.EPOCH)) return "";
             var day = opened.atOffset(ZoneOffset.UTC).toLocalDate();
             return day.getYear() <= 9999 ? day.toString() : "";

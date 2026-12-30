@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="post_processing_policy">Keine zusätzlichen Effekte für fertige Bilder oder importierte Nachbearbeitungs-Shader. Skalierung, Schärfen und unterstützte Kantenglättung bleiben verfügbar.</string>
+    <string name="post_title_scene">Vorhandene spielspezifische Anpassung der 3D-Szene, kein allgemeiner Bildeffekt. Nur kompatible Spiele bieten sie an.</string>
+    <string name="post_lossless_only">Eigene Steam-Lossless-Scaling-DLL nur für Frame-Generierung verwenden. Konvertierte Interpolations-Shader bleiben erhalten; keine benutzerdefinierten Nachbearbeitungseffekte.</string>
+    <string name="post_lossless_converting">Lossless-Scaling-Interpolations-Shader werden konvertiert und geprüft.</string>
+    <string name="post_lossless_error">Import der Lossless-Scaling-Frame-Generierungs-Shader fehlgeschlagen</string>
+</resources>

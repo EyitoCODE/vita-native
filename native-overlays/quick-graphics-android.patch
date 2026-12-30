@@ -1,0 +1,100 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -2366,7 +2366,7 @@
+  * a download point-samples each pixel's n x n block down through a 1x copy (TargetEntry.lo), an
+  * upload replicates each pixel up the same way. Textures from guest memory are unchanged (sampled
+  * at the finer rate, they pick finer mip levels). RECOMP_GFX_CHECK compares per guest pixel: 1x. */
+-static int rscale = 1, rscale_req;
++static int rscale = 1, rscale_req, vita_quick_scale_req;
+ static int vita_floor = 1, vita_ceiling, vita_goal, vita_next, vita_adjusting;
+ static int vita_dynamic_next, vita_live_scale = 1;
+ static uint64_t vita_sample_us = 1000000u, vita_recovery_us = 5000000u;
+@@ -2374,6 +2374,25 @@
+ #ifdef __ANDROID__
+ #include <jni.h>
+ static uint64_t vita_render_dimensions;
++/* Preview requests are transient. No settings.ini writes from this JNI;
++ * the game process's UI saves only via the private per-title provider.
++ * With dynamic resolution active or before a GPU present, stage until restart. */
++static int quick_scale_available(void) {
++    return __atomic_load_n(&vita_render_dimensions, __ATOMIC_RELAXED) != 0
++        && !__atomic_load_n(&vita_goal, __ATOMIC_RELAXED) && !getenv("RECOMP_GFX_CHECK");
++}
++JNIEXPORT jint JNICALL Java_dev_vitanative_library_LiveGraphics_renderScale(JNIEnv *env, jclass cls) {
++    (void)env; (void)cls;
++    if (!quick_scale_available()) return 0;
++    int req=__atomic_load_n(&vita_quick_scale_req,__ATOMIC_RELAXED);
++    return req ? req : __atomic_load_n(&vita_live_scale,__ATOMIC_RELAXED);
++}
++JNIEXPORT jboolean JNICALL Java_dev_vitanative_library_LiveGraphics_requestRenderScale(JNIEnv *env, jclass cls, jint scale) {
++    (void)env; (void)cls;
++    if (scale<1 || scale>6 || !quick_scale_available()) return JNI_FALSE;
++    __atomic_store_n(&vita_quick_scale_req,scale,__ATOMIC_RELAXED);
++    return JNI_TRUE;
++}
+ JNIEXPORT jlong JNICALL Java_dev_vitanative_library_GameHud_renderDimensions(JNIEnv *env, jclass cls) {
+     (void)env; (void)cls;
+     return (jlong)__atomic_load_n(&vita_render_dimensions, __ATOMIC_RELAXED);
+@@ -4060,6 +4079,11 @@
+ 	 * begin it before the flip), and dropping every surface there left that scene drawing into a
+ 	 * released target */
+ 	{ int req = __atomic_exchange_n(&rscale_req, 0, __ATOMIC_RELAXED);
++      int quick = __atomic_exchange_n(&vita_quick_scale_req, 0, __ATOMIC_RELAXED);
++      /* A later preview/revert replaces the queued request. Do not disable
++       * a dynamic governor that became active after the UI check. */
++      if (quick && __atomic_load_n(&vita_goal,__ATOMIC_RELAXED)) quick=0;
++      if (quick) req=quick;
+       int power = __atomic_exchange_n(&vita_next, 0, __ATOMIC_RELAXED);
+       int adaptive = __atomic_exchange_n(&vita_dynamic_next, 0, __ATOMIC_RELAXED);
+       if (req) {
+@@ -4067,7 +4091,7 @@
+           if (__atomic_load_n(&vita_restore, __ATOMIC_RELAXED)) __atomic_store_n(&vita_restore, req, __ATOMIC_RELAXED);
+       }
+       int automatic = power ? power : (__atomic_load_n(&vita_goal, __ATOMIC_RELAXED) ? adaptive : 0);
+-      vita_adjusting = !req && automatic;
++      vita_adjusting = quick != 0 || (!req && automatic); /* transient preview never saves native settings */
+       if (!req) req = automatic;
+       if (req && req != rscale && gpu()) { batch_flush("render scale change"); apply_render_scale(req); }
+ 	  else if (gpu() && want_rscale_x(rscale) != rscale_x) { batch_flush("aspect change"); apply_render_scale(rscale); } }   /* the aspect ratio setting moved: the targets' width with it */
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -241,6 +241,24 @@
+  * This adds a wait before the guest flip only; it never changes the guest vblank
+  * rate, swap interval, emulated clocks, or native timing/patch selection.
+  * Don't limit fixed-clock captures, headless throughput runs or unverified titles. */
++#ifdef __ANDROID__
++/* The Java launch policy still verifies exact title/version/device/variant.
++ * Only the guest pacing thread reads/modifies its deadline. UI publishes a
++ * bounded replacement cap (including zero) and reads the requested state. */
++static int vita_quick_cap_ready, vita_quick_cap_current, vita_quick_cap_request=-1;
++JNIEXPORT jint JNICALL Java_dev_vitanative_library_LiveGraphics_frameCap(JNIEnv *env,jclass cls) {
++    (void)env; (void)cls;
++    if (!__atomic_load_n(&vita_quick_cap_ready,__ATOMIC_ACQUIRE)) return -1;
++    int req=__atomic_load_n(&vita_quick_cap_request,__ATOMIC_RELAXED);
++    return req>=0?req:__atomic_load_n(&vita_quick_cap_current,__ATOMIC_RELAXED);
++}
++JNIEXPORT jboolean JNICALL Java_dev_vitanative_library_LiveGraphics_requestFrameCap(JNIEnv *env,jclass cls,jint cap) {
++    (void)env; (void)cls;
++    if ((cap!=0 && (cap<15 || cap>240)) || !__atomic_load_n(&vita_quick_cap_ready,__ATOMIC_ACQUIRE)) return JNI_FALSE;
++    __atomic_store_n(&vita_quick_cap_request,cap,__ATOMIC_RELAXED);
++    return JNI_TRUE;
++}
++#endif
+ static void vita_frame_cap_wait(void) {
+ #ifdef __ANDROID__
+     static int fps = -1;
+@@ -256,6 +274,14 @@
+             if (!*v && n >= 15 && n <= 240) fps = n;
+         }
+     }
++    const char *live=getenv("VITANATIVE_FRAME_CAP_LIVE_ALLOWED");
++    int compatible=live && !strcmp(live,"1") && !clock_fixed() && !unpaced();
++    if (compatible) {
++        int requested=__atomic_exchange_n(&vita_quick_cap_request,-1,__ATOMIC_RELAXED);
++        if (requested>=0 && requested!=fps) { fps=requested; last=0; }
++        __atomic_store_n(&vita_quick_cap_current,fps,__ATOMIC_RELAXED);
++    } else __atomic_store_n(&vita_quick_cap_request,-1,__ATOMIC_RELAXED);
++    __atomic_store_n(&vita_quick_cap_ready,compatible,__ATOMIC_RELEASE);
+     if (!fps || clock_fixed() || unpaced()) return;
+     uint64_t now = raw_us(), period = (1000000u + (unsigned)fps - 1u) / (unsigned)fps;
+     if (last && now >= last && now - last < period) {

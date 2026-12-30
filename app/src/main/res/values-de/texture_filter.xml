@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="texture_filter_help">Standard erhält die Spielabtastung. Änderungen gelten für geeignete Farbtexturen; UI, Daten, Renderziele und CPU-Ausweichpfad bleiben unverändert. Anisotropie wird auf Vulkan-Unterstützung begrenzt.</string>
+    <string name="texture_filter_legacy">Die ältere Laufzeit bietet nur Anisotropie. Nearest, bilinear, trilinear, Gerätegrenzen und LOD-Bias benötigen den neu erstellten Renderer.</string>
+    <string name="texture_lod_help">Zusätzlicher Mip-Bias für geeignete Fragmenttexturen mit Mipmaps. Negative Werte schärfen entfernte Details, können aber flimmern; positive Werte verwischen. Null erhält den ursprünglichen LOD.</string>
+</resources>

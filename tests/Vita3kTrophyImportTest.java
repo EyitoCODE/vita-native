@@ -104,10 +104,19 @@ public final class Vita3kTrophyImportTest {
             if (++calls[0] == 2) throw new IOException("cancelled before atomic commit");
         }));
         check(Arrays.equals(Files.readAllBytes(target), original), "cancel no target change");
-        try (var files = Files.list(active)) { check(files.count() == 1, "cancel cleaned owned staging"); }
+        try(var files=Files.list(active)){check(files.noneMatch(e->e.getFileName().toString().startsWith(".import-trophies-")),
+                "cancel cleaned owned staging; safety copy retained");}
+        try(var copies=Files.list(active.resolve(".import-backups"))){
+            var copy=copies.findFirst().orElseThrow();
+            check(Arrays.equals(Files.readAllBytes(copy),original),"verified original trophy bytes backed up");
+        }
         reject(() -> TrophyImportStore.commit(target, new byte[0], merged, () -> {}));
         TrophyImportStore.commit(target, original, merged, () -> {});
         check(Arrays.equals(Files.readAllBytes(target), out), "atomic merge bytes");
+        var nativeMerge=Vita3kTrophyMerge.previewNative(out,original,SET,NOW);
+        check(nativeMerge.added()==1&&nativeMerge.duplicates()>=1,"native-format union retains duplicate accounting");
+        var wrong=out.clone();wrong[5]|=1;
+        reject(()->Vita3kTrophyMerge.previewNative(wrong,original,SET,NOW));
         check(Arrays.equals(Files.readAllBytes(another), original), "other profile unchanged");
         check(Arrays.equals(Files.readAllBytes(provider), source), "source unchanged");
         TrophyImportStore.commit(target, out, Vita3kTrophyMerge.preview(source, out, SET, NOW), () -> {

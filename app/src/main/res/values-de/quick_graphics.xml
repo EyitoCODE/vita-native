@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_revert">Zurücksetzen</string>
+    <string name="quick_preview_help">Unterstützte Änderungen werden in dieser Sitzung angezeigt (native Änderungen beim nächsten sicheren Bild oder Szenenwechsel). Speichern übernimmt nur die Einstellungen dieses Spiels und meldet einen nötigen Neustart. Beim Schließen ohne Speichern werden ungespeicherte Änderungen automatisch verworfen und Live-Vorschauen zurückgesetzt.</string>
+    <string name="quick_restore_failed">Eine Live-Vorschau konnte nicht wiederhergestellt werden. Ein späterer Neustart übernimmt die gespeicherten Einstellungen.</string>
+    <string name="quick_custom_cap">Eigenes FPS-Limit…</string>
+    <string name="quick_cap_range">0 für Standard oder eine ganze Zahl von 15 bis 240 FPS eingeben.</string>
+    <string name="quick_save_game">Nur für dieses Spiel speichern</string>
+</resources>

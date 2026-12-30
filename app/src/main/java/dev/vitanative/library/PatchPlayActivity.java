@@ -12,6 +12,10 @@ import java.io.IOException;
 
 /** Explicit, private pre-SDL dispatcher. The game receives a one-use in-memory ticket, never a filesystem path. */
 public final class PatchPlayActivity extends Activity {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppInterfaceLanguage.wrap(base));
+    }
+
     public static final String TICKET = "vita_patch_ticket";
     private static final String GAME = "org.projectnativ.app.PatchedNativActivity";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -31,10 +35,33 @@ public final class PatchPlayActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // This private pre-launch screen reports only actual preparation state:
+        // indeterminate work, no invented percentage and no change to ticket/worker lifetime.
+        var palette = LibraryTheme.DEFAULT;
+        int densityPad = Math.round(24 * getResources().getDisplayMetrics().density);
+        var scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(palette.color(BrandColors.BACKGROUND, true));
+        var content = new android.widget.LinearLayout(this);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        content.setGravity(android.view.Gravity.CENTER);
+        content.setPadding(densityPad, densityPad, densityPad, densityPad);
+        var progress = new android.widget.ProgressBar(this);
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(
+                palette.color(BrandColors.HIGHLIGHT, true)));
+        progress.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int edge = Math.round(48 * getResources().getDisplayMetrics().density);
+        content.addView(progress, new android.widget.LinearLayout.LayoutParams(edge, edge));
         var message = new TextView(this);
-        message.setPadding(28, 28, 28, 28);
+        message.setTextSize(18);
+        message.setTextColor(palette.color(BrandColors.TEXT, true));
+        message.setGravity(android.view.Gravity.CENTER);
+        message.setPadding(0, densityPad, 0, 0);
         message.setText(R.string.patch_play_preparing);
-        setContentView(message);
+        message.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(message, new android.widget.LinearLayout.LayoutParams(-1,-2));
+        scroll.addView(content,new android.widget.ScrollView.LayoutParams(-1,-2));
+        setContentView(scroll);
         String title = getIntent().getStringExtra("title_id");
         String profile = getIntent().getStringExtra("profile");
         String selection = getIntent().getStringExtra("selection");
@@ -95,12 +122,23 @@ public final class PatchPlayActivity extends Activity {
             return;
         }
         try {
-            var launch = new Intent().setClassName(this, GAME).putExtra(TICKET, oneUse);
+            var launch = new Intent().setClassName(this, GAME).putExtra(TICKET, oneUse)
+                    .putExtra(LibraryReturn.EXTRA_TOKEN, getIntent().getStringExtra(LibraryReturn.EXTRA_TOKEN))
+                    .putExtra(ActivityOrientation.EXTRA_MODE, ActivityOrientation.gameplay(this, getIntent(), prepared.title()).name());
             var graphics = new Bundle();
             graphics.putInt("fps_overlay", setting(prepared.overlay(), "fps_overlay", 1));
+            graphics.putString("runtime_settings", "1".equals(prepared.overlay().getString("perf_log","0"))
+                    ? "{\"perf_log\":\"1\"}" : "{}");
             launch.putExtra("dev.vitanative.graphics.v1", graphics);
-            for (String key : new String[]{"hud_position", "hud_size", "hud_opacity"})
-                launch.putExtra("vita_" + key, setting(prepared.overlay(), key, key.equals("hud_position") ? 1 : 2));
+            for (String key : new String[]{"hud_position", "hud_size", "hud_opacity", "hud_color"})
+                launch.putExtra("vita_" + key, setting(prepared.overlay(), key,
+                        key.equals("hud_position") || key.equals("hud_color") ? 1 : 2));
+            int mask=setting(prepared.overlay(),"hud_mask",HudMetrics.MAX_STORED);
+            launch.putExtra("vita_hud_mask",HudMetrics.validStored(mask)?mask:HudMetrics.MAX_STORED);
+            for(String key:new String[]{QuickMenuActivation.MASK,QuickMenuActivation.CHORD,QuickMenuActivation.KEY})
+                launch.putExtra("vita_"+key,setting(prepared.overlay(),key,0));
+            for(String key:QuickMenuAppearance.keys())
+                launch.putExtra("vita_"+key,QuickMenuAppearance.normalize(key,setting(prepared.overlay(),key,0)));
             startActivity(launch);
             finish();
         } catch (RuntimeException unavailable) {

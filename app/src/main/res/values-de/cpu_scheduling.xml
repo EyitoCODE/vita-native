@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cpu_title">CPU-Planung</string>
+    <string name="cpu_default">Android-Standard</string>
+    <string name="cpu_auto">Automatisch (hardwareabhängig)</string>
+    <string name="cpu_performance">Leistungskerne bevorzugen</string>
+    <string name="cpu_efficiency">Effizienzkerne bevorzugen</string>
+    <string name="cpu_manual">Manuelle CPU-Affinität</string>
+    <string name="cpu_legacy">Älterer Snapdragon-Hinweis</string>
+    <string name="cpu_priority_title">Gast-Thread-Priorität</string>
+    <string name="cpu_priority_high">Höher (nice -2)</string>
+    <string name="cpu_priority_low">Niedriger (nice +5)</string>
+    <string name="cpu_mask_title">Erlaubte CPU-Kerne</string>
+    <string name="cpu_mask_none">Keine Kerne ausgewählt</string>
+    <string name="cpu_core">CPU %1$d</string>
+    <string name="cpu_mask_apply">Auswahl übernehmen</string>
+    <string name="cpu_mask_required">Mindestens einen CPU-Kern auswählen.</string>
+    <string name="cpu_mask_unavailable">Die Android-CPU-Maske ist nicht lesbar. Manuelle Affinität ist nicht verfügbar.</string>
+    <string name="cpu_help">Android-Standard ändert nichts. Andere Optionen fordern Affinität für Gast-Threads anhand nativer CPU-Kapazität oder einer CPU-Liste an. Android kann Anfragen ablehnen; höhere Priorität kann ohne Berechtigung verweigert werden. Kind-Threads können Affinität oder nice erben. Haupt-, SDL- und Renderer-Threads werden nicht direkt angepasst. Gilt beim nächsten Start.</string>
+    <string name="cpu_unavailable">Hardwareabhängige Modi, manuelle Affinität und Prioritätsmesswerte benötigen eine verifizierte neue native Laufzeit. Der ältere Snapdragon-Hinweis ist nur auf unterstützten Geräten verfügbar.</string>
+    <string name="cpu_fallback">CPU-Planung nicht verfügbar oder unvollständig; nicht unterstützte Anfragen behalten die Android-Planung bei.</string>
+    <string name="cpu_legacy_status">Älterer Snapdragon-Hinweis für Gast-Threads angefordert; tatsächliche Affinität nicht verifiziert.</string>
+    <string name="cpu_default_status">CPU-Planung: Android-Standard.</string>
+    <string name="cpu_status_unavailable">CPU-Planungsdaten nicht verfügbar.</string>
+    <string name="cpu_status">CPU-Planung: %1$s. Thread-Affinität akzeptiert %2$d, nicht verfügbar/abgelehnt %3$d; Priorität akzeptiert %4$d, nicht verfügbar/abgelehnt %5$d. Anfragen beim Start, keine aktuellen CPU-Ausführungsdaten.</string>
+</resources>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hud_actual">Game FPS</string>
+    <string name="hud_graph">Frame-time graph</string>
+    <string name="hud_low" formatted="false">1% low</string>
+    <string name="hud_frame">Frame time</string>
+    <string name="hud_gpu_load">GPU load</string>
+    <string name="hud_cpu_clock">CPU clock</string>
+    <string name="hud_power">Battery power</string>
+    <string name="hud_battery">Battery</string>
+    <string name="hud_game_ram">App RAM (PSS)</string>
+    <string name="hud_ram">System RAM</string>
+    <string name="hud_driver">Driver</string>
+    <string name="hud_generated">Generated FPS</string>
+    <string name="hud_posted">Posted FPS</string>
+    <string name="hud_cpu_load">CPU load</string>
+    <string name="hud_gpu_clock">GPU clock</string>
+    <string name="hud_gpu_memory">GPU texture est.</string>
+    <string name="hud_cpu_temp">CPU temperature</string>
+    <string name="hud_gpu_temp">GPU temperature</string>
+    <string name="hud_shader">Shader translations</string>
+    <string name="hud_pipeline">Live pipeline builds</string>
+    <string name="hud_thermal">Android thermal</string>
+    <string name="hud_blue">Vita blue</string>
+    <string name="hud_mono">Monochrome</string>
+    <string name="hud_amber">Amber</string>
+    <string name="hud_green">Green</string>
+    <string name="hud_violet">Violet</string>
+    <string name="hud_color_title">Overlay colour</string>
+    <string name="hud_metrics_title">Full overlay metrics</string>
+    <string name="hud_help">Full mode displays only selected metrics. Generated and posted FPS are separate from guest FPS. CPU load uses system counters when accessible, otherwise app CPU share of available cores; battery power is signed battery flow. GPU memory shows only estimated sampled texture cache, not total VRAM. Unavailable counters show a dash.</string>
+    <string name="hud_select_metric">Select at least one metric or turn the overlay off.</string>
+</resources>

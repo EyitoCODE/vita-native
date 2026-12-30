@@ -1,0 +1,33 @@
+--- a/runtime/gfx/usse_spirv.c
++++ b/runtime/gfx/usse_spirv.c
+@@ -1278,15 +1278,21 @@
+ }
+ static int dynamic_smp_unit(const UOp *op) { return op->s1.bank != BK_IMM && op->s1.bank != BK_SA && dynamic_smp_on(); }
+ void usse_spirv_key(const UsseProgram *prog, const UsseFragLayout *fl, const uint32_t sa_tex_unit[256], int *color_kind, uint32_t *cube_mask, uint32_t *snap_mask) {
+-	uint32_t used = 0; int n = 0; const UOp *code = usse_program_code(prog, 0, &n);
+-	for (int i = 0; i < n; i++) if (code[i].op == OP_SMP) {   /* (resolve_smp_unit's, without noting the read) */
+-		int unit = code[i].s1.bank == BK_IMM ? code[i].s1.num : code[i].s1.bank == BK_SA ? (int)(sa_tex_unit[code[i].s1.num % 256] & 0xFF) : -1;
+-		if (unit >= 0 && unit < 16) used |= 1u << unit;
+-		else if (dynamic_smp_unit(&code[i])) used = 0xffffu;
+-	}
+-	if (fl) for (int i = 0; i < fl->niters; i++) if (fl->iters[i].is_tex && fl->iters[i].tex_unit >= 0 && fl->iters[i].tex_unit < 16) used |= 1u << fl->iters[i].tex_unit;
+-	if (cube_mask) *cube_mask &= used;
+-	if (snap_mask) *snap_mask &= used;
++	/* These masks only lose bits. With no requested cube or scaled
++	 * target-sampling variant, scanning the primary program and iterators
++	 * cannot change either mask. Color-kind canonicalization below is
++	 * independent and still runs. */
++	if ((cube_mask && *cube_mask) || (snap_mask && *snap_mask)) {
++		uint32_t used = 0; int n = 0; const UOp *code = usse_program_code(prog, 0, &n);
++		for (int i = 0; i < n; i++) if (code[i].op == OP_SMP) {   /* (resolve_smp_unit's, without noting the read) */
++			int unit = code[i].s1.bank == BK_IMM ? code[i].s1.num : code[i].s1.bank == BK_SA ? (int)(sa_tex_unit[code[i].s1.num % 256] & 0xFF) : -1;
++			if (unit >= 0 && unit < 16) used |= 1u << unit;
++			else if (dynamic_smp_unit(&code[i])) used = 0xffffu;
++		}
++		if (fl) for (int i = 0; i < fl->niters; i++) if (fl->iters[i].is_tex && fl->iters[i].tex_unit >= 0 && fl->iters[i].tex_unit < 16) used |= 1u << fl->iters[i].tex_unit;
++		if (cube_mask) *cube_mask &= used;
++		if (snap_mask) *snap_mask &= used;
++	}
+ 	if (color_kind && *color_kind >= 0) *color_kind = fl && (fl->color_type == TY_U32 || fl->color_type == TY_S32)
+ 		&& (*color_kind == 1 || *color_kind == 2 || *color_kind == USSE_COLOR_KIND_F16_RAW) ? *color_kind : 0;   /* (emit_frag_epilogue: raw words by target storage) */
+ }

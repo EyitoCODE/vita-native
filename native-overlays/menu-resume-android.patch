@@ -1,0 +1,59 @@
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -217,6 +217,9 @@
+  * The Android UI and SDL window threads can both change ownership; serialize
+  * clock transitions and audio queue changes. Pollers never take this lock. */
+ static std::atomic<bool> g_android_hold, g_effective_paused;
++/* A pending Android-to-native menu transition is separate from manual and
++ * background holds. SDL takes ownership on open and releases on close. */
++static std::atomic<bool> g_android_menu_transition;
+ static std::mutex g_pause_lock;
+ extern "C" void window_android_audio_hold(int on);
+ #endif
+@@ -284,7 +287,7 @@
+ static void apply_pause(void) {
+ #ifdef __ANDROID__
+     std::lock_guard<std::mutex> guard(g_pause_lock);
+-    bool on = g_open.load() || g_paused.load() || g_android_hold.load();
++    bool on = g_open.load() || g_paused.load() || g_android_hold.load() || g_android_menu_transition.load();
+     if (on == g_effective_paused.load()) return;
+     if (on) {
+         g_effective_paused.store(true);
+@@ -300,7 +303,16 @@
+ #endif
+ }
+ #ifdef __ANDROID__
+-extern "C" int overlay_android_held(void) { return g_android_hold.load(); }
++extern "C" int overlay_android_held(void) { return g_android_hold.load() || g_android_menu_transition.load(); }
++extern "C" JNIEXPORT void JNICALL Java_org_projectnativ_app_NativActivity_vitaSetNativeMenuTransition(
++        JNIEnv *, jobject, jboolean hold) {
++    g_android_menu_transition.store(hold == JNI_TRUE && !g_open.load());
++    apply_pause();
++}
++extern "C" JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaNativeMenuTransitionPending(
++        JNIEnv *, jobject) {
++    return g_android_menu_transition.load() ? JNI_TRUE : JNI_FALSE;
++}
+ extern "C" JNIEXPORT void JNICALL Java_org_projectnativ_app_NativActivity_vitaSetSessionHold(
+         JNIEnv *, jobject, jboolean hold) {
+     g_android_hold.store(hold == JNI_TRUE);
+@@ -311,7 +323,18 @@
+     return g_open.load() ? JNI_TRUE : JNI_FALSE;
+ }
+ #endif
+-void overlay_open(void) { if (g_ctx) { intro_end(); g_open = true; apply_pause(); } }   /* (F10 over the touch card: it's skipped) */
++void overlay_open(void) {
++    if (g_ctx) {
++        intro_end();
++        g_open = true;
++#ifdef __ANDROID__
++        /* Native open holds the clock/audio before the transition hold is
++         * retired. Closing can then resume without waiting for Java polling. */
++        g_android_menu_transition.store(false);
++#endif
++        apply_pause();
++    }
++}   /* (F10 over the touch card: it's skipped) */
+ static void intro_end(void) {   /* the touch card, done or skipped: never again */
+ 	if (!g_intro) return;
+ 	g_intro = false; settings_set_int("touch_intro_shown", 1); save_settings();

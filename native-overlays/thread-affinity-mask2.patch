@@ -1,0 +1,11 @@
+--- a/runtime/core/hle.c
++++ b/runtime/core/hle.c
+@@ -27,6 +27,8 @@
+ 	return 0;
+ }
+ HleFn hle_find(const char *name) {
++	/* Same thread-id and returned affinity mask ABI; preserve the exported kernel table. */
++	if (!strcmp(name, "sceKernelGetThreadCpuAffinityMask2")) name = "sceKernelGetThreadCpuAffinityMask";
+ 	HleFn f = find_in(modules, sizeof modules / sizeof *modules, name);
+ 	if (!f && net_online()) f = find_in(online_modules, sizeof online_modules / sizeof *online_modules, name);
+ 	else if (!f) f = find_in(offline_modules, sizeof offline_modules / sizeof *offline_modules, name);

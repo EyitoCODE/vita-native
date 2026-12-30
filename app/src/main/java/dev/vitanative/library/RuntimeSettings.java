@@ -14,8 +14,13 @@ import java.util.List;
 /** Reads the runtime option schema and resolves profile defaults and per-title overrides for launch. */
 final class RuntimeSettings {
     private final List<JSONObject> definitions = new ArrayList<>();
+    private final boolean enhancedTextures,enhancedAudio;
+    private final android.content.Context context;
 
-    RuntimeSettings(Activity activity) {
+    RuntimeSettings(android.content.Context activity) {
+        context=activity.getApplicationContext();
+        enhancedTextures = TextureFiltering.available(activity);
+        enhancedAudio=AudioSettings.available(activity);
         try (InputStream input = activity.getAssets().open("runtime-options.json")) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
@@ -25,21 +30,26 @@ final class RuntimeSettings {
             JSONObject shared = schema.getJSONObject("choices");
             for (int i = 0; i < options.length(); i++) {
                 JSONObject option = options.getJSONObject(i);
+                if (!PostProcessingPolicy.approvedOption(option)) continue;
                 if (option.has("choices")) {
                     JSONObject choices = shared.getJSONObject(option.getString("choices"));
                     option.put("values", choices.getJSONArray("values"));
                     option.put("labels", choices.getJSONArray("labels"));
                 }
+                if ("texture_lod_bias".equals(option.optString("key")) && !enhancedTextures) continue;
+                if ("anisotropy".equals(option.optString("key")) && !enhancedTextures)
+                    option = TextureFiltering.legacyDefinition(option);
                 if ("input_mode".equals(option.optString("key")) && !hasTouchMode(activity)) {
                     definitions.add(frameRates(option, value -> !"touch".equals(value)));
                 } else definitions.add(option);
             }
+            AudioSettings.extend(activity,definitions);
         } catch (Exception error) {
             throw new IllegalStateException("Could not read runtime settings", error);
         }
     }
 
-    private static boolean hasTouchMode(Activity activity) {
+    private static boolean hasTouchMode(android.content.Context activity) {
         try (InputStream ignored = activity.getAssets().open("nativ/touch-input.txt")) {
             return true;
         } catch (java.io.IOException olderRuntime) {
@@ -47,9 +57,17 @@ final class RuntimeSettings {
         }
     }
 
+    List<JSONObject> definitions(){
+        return definitions.stream().map(option->{
+            if(!"audio_output_device".equals(option.optString("key")))return option;
+            try{return AudioSettings.outputDefinition(context);}
+            catch(org.json.JSONException unavailable){return option;}
+        }).collect(StreamLists.immutable());
+    }
+
     List<JSONObject> group(String section, String group) {
         List<JSONObject> result = new ArrayList<>();
-        for (JSONObject option : definitions) {
+        for (JSONObject option : definitions()) {
             if (section.equals(option.optString("section")) && group.equals(option.optString("group"))) result.add(option);
         }
         return result;
@@ -57,9 +75,9 @@ final class RuntimeSettings {
 
     List<JSONObject> profileComparisonOptions() {
         // Only settings that have meaningful defaults across compatible titles.
-        var keys = java.util.Set.of("present_mode", "anisotropy", "volume", "audio_sync_trim_ms",
+        var keys = java.util.Set.of("present_mode", "frames_in_flight", "anisotropy", "texture_lod_bias", "volume", "audio_sync_trim_ms",
                 "input_mode", "stick_l_dead", "stick_r_dead");
-        return definitions.stream().filter(option -> keys.contains(option.optString("key"))).toList();
+        return definitions.stream().filter(option -> keys.contains(option.optString("key"))).collect(java.util.stream.Collectors.toList());
     }
 
     List<String> keys(String section) {
@@ -74,12 +92,13 @@ final class RuntimeSettings {
         var buttons = group("CONTROLS", "Button mapping");
         String profile = new UserProfiles(owner).active().id();
         String[] labels = buttons.stream().map(o -> o.optString("label")).toArray(String[]::new);
-        new android.app.AlertDialog.Builder(owner).setTitle("Choose a Vita action").setItems(labels, (d, index) -> {
+        new ReviewSheet.Builder(owner).setTitle("Choose a Vita action").setAdapter(ControlPresentationUi.choices(owner,labels,false), (d, index) -> {
             var selected = buttons.get(index);
             String name = selected.optString("key");
-            var dialog = new android.app.AlertDialog.Builder(owner).setTitle(labels[index])
-                    .setMessage("Press a controller button. If it is in use, review the changes before saving. For analog triggers, use the manual list.")
+            var dialog = new ReviewSheet.Builder(owner).setTitle(labels[index])
+                    .setView(ControlPresentationUi.notice(owner,"Physical input to Vita action","Press a controller button. If it is in use, review the changes before saving. For analog triggers, use the manual list."))
                     .setNegativeButton("Cancel", null).create();
+            int[] pressed={-1,-1};long[] down={0};
             dialog.setOnKeyListener((current, code, event) -> {
                 if (!event.isFromSource(android.view.InputDevice.SOURCE_GAMEPAD)
                         && !event.isFromSource(android.view.InputDevice.SOURCE_DPAD)) return false;
@@ -103,48 +122,76 @@ final class RuntimeSettings {
                     default -> null;
                 };
                 if (binding == null) return false;
-                if (event.getAction() != android.view.KeyEvent.ACTION_UP || event.isCanceled()) return true;
+                if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){
+                    pressed[0]=event.getDeviceId();pressed[1]=code;down[0]=event.getDownTime();return true;
+                }
+                if(event.getAction()!=android.view.KeyEvent.ACTION_UP||event.isCanceled()||pressed[0]!=event.getDeviceId()
+                        ||pressed[1]!=code||down[0]!=event.getDownTime())return true;
                 var before = mappingSnapshot(buttons, prefs, game);
-                var changes = ControllerMapping.capture(before, name, binding);
                 current.dismiss();
-                if (changes.isEmpty()) {
-                    android.widget.Toast.makeText(owner, "This button is already assigned.", android.widget.Toast.LENGTH_SHORT).show();
-                    return true;
-                }
-                Runnable apply = () -> {
-                    if (!profile.equals(new UserProfiles(owner).active().id())
-                            || !before.equals(mappingSnapshot(buttons, prefs, game))) {
-                        new AlertDialog.Builder(owner).setTitle("Bindings changed")
-                                .setMessage("Open Button mapping again. Nothing was changed by this preview.")
-                                .setPositiveButton("OK", null).show();
-                        return;
-                    }
-                    var edit = prefs.edit();
-                    for (var move : changes) edit.putString(key(game, move.binding().key()), move.after());
-                    edit.apply();
-                    redraw.run();
-                };
-                if (changes.size() == 1) apply.run();
-                else {
-                    var preview = new StringBuilder("Review the affected Vita actions before saving.");
-                    for (var move : changes) {
-                        preview.append("\n\n").append(move.binding().label()).append(": ")
-                                .append(physicalLabel(selected, move.binding().button())).append(" to ")
-                                .append(physicalLabel(selected, move.after()));
-                    }
-                    new AlertDialog.Builder(owner).setTitle("Controller button already in use")
-                            .setMessage(preview.toString()).setNegativeButton("Cancel", null)
-                            .setPositiveButton("Apply changes", (confirm, which) -> apply.run()).show();
-                }
+                reviewBinding(owner, prefs, game, profile, buttons, before, name, binding, false, redraw);
                 return true;
             });
             dialog.show();
         }).setNegativeButton("Cancel", null).show();
     }
 
+    private static String inheritedBinding(SharedPreferences prefs, Game game, JSONObject definition) {
+        String value = effective(prefs, null, definition.optString("key"));
+        return value.isEmpty() ? contextual(prefs, game, definition).optString("default") : value;
+    }
+
+    private static void reviewBinding(Activity owner, SharedPreferences prefs, Game game, String profile,
+                                      List<JSONObject> buttons, List<ControllerMapping.Binding> before,
+                                      String name, String binding, boolean inherit, Runnable redraw) {
+        var changes = ControllerMapping.capture(before, name, binding);
+        var target = before.stream().filter(b -> b.key().equals(name)).findFirst().orElseThrow();
+        java.util.function.Consumer<List<ControllerMapping.Move>> apply = chosen -> {
+            var option = buttons.stream().filter(o -> name.equals(o.optString("key"))).findFirst().orElseThrow();
+            if (!profile.equals(new UserProfiles(owner).active().id())
+                    || !before.equals(mappingSnapshot(buttons, prefs, game))
+                    || inherit && !binding.equals(inheritedBinding(prefs, game, option))) {
+                new ReviewSheet.Builder(owner).setTitle("Bindings changed")
+                        .setMessage("Open Button mapping again. Nothing was changed by this preview.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            var edit = prefs.edit();
+            for (var move : chosen) {
+                String key = key(game, move.binding().key());
+                if (inherit && move.binding().key().equals(name)) edit.remove(key);
+                else edit.putString(key, move.after());
+            }
+            edit.apply();
+            redraw.run();
+        };
+        var single = List.of(new ControllerMapping.Move(target, binding));
+        var conflicts = ControllerMapping.owners(before, name, binding);
+        if (conflicts.isEmpty() || changes.isEmpty()) {
+            apply.accept(single);
+            return;
+        }
+        var replace = new ArrayList<ControllerMapping.Move>();
+        for (var other : conflicts) replace.add(new ControllerMapping.Move(other, "none"));
+        replace.addAll(single);
+        String labels = conflicts.stream().map(ControllerMapping.Binding::label)
+                .collect(java.util.stream.Collectors.joining(", "));
+        new ReviewSheet.Builder(owner).setTitle("Already used by " + labels)
+                .setAdapter(ControlPresentationUi.choices(owner,new String[]{"Replace existing binding(s)", "Keep both assignments",
+                        conflicts.size() == 1 ? "Swap assignments" : "Swap with first and clear other conflicts", "Cancel"},false),
+                        (confirmation, option) -> {
+                            switch (option) {
+                                case 0 -> apply.accept(replace);
+                                case 1 -> apply.accept(single);
+                                case 2 -> apply.accept(changes);
+                                default -> {}
+                            }
+                        }).setNegativeButton("Cancel", null).show();
+    }
+
     private static List<ControllerMapping.Binding> mappingSnapshot(List<JSONObject> buttons, SharedPreferences prefs, Game game) {
         return buttons.stream().map(option -> new ControllerMapping.Binding(
-                option.optString("key"), option.optString("label"), bindingValue(prefs, game, option))).toList();
+                option.optString("key"), option.optString("label"), bindingValue(prefs, game, option))).collect(java.util.stream.Collectors.toList());
     }
 
     private static String physicalLabel(JSONObject option, String button) {
@@ -229,6 +276,44 @@ final class RuntimeSettings {
         changes.apply();
     }
 
+    record Preset(List<ControllerMapping.Binding> current, List<ControllerMapping.Binding> proposed,
+                  boolean used, boolean valid) {
+        String review() {
+            StringBuilder summary = new StringBuilder();
+            for (var pair : ControllerMapping.duplicates(proposed).entrySet()) {
+                summary.append("\n").append(pair.getKey().replace('_', ' ')).append(" → ")
+                        .append(pair.getValue().stream().map(ControllerMapping.Binding::label)
+                                .collect(java.util.stream.Collectors.joining(", ")));
+            }
+            return summary.length() == 0 ? "" : "\n\nThese actions will share a button." + summary;
+        }
+    }
+
+    Preset controllerPreset(SharedPreferences prefs, Game game, int slot) {
+        String prefix = "mapping." + slot + ".";
+        var buttons = definitions.stream().filter(o -> o.optString("key").startsWith("pad_bind_"))
+                .collect(java.util.stream.Collectors.toList());
+        var current = mappingSnapshot(buttons, prefs, game);
+        var proposed = new ArrayList<ControllerMapping.Binding>();
+        var settings = prefs.getAll();
+        boolean valid = !buttons.isEmpty();
+        for (int i = 0; i < buttons.size(); i++) {
+            var now = current.get(i);
+            var saved = settings.get(prefix + now.key());
+            var value = saved instanceof String s ? s : now.button();
+            if (saved != null && (!(saved instanceof String) || !supportsBinding(buttons.get(i), value))) valid = false;
+            proposed.add(new ControllerMapping.Binding(now.key(), now.label(), value));
+        }
+        return new Preset(List.copyOf(current), List.copyOf(proposed), prefs.getBoolean(prefix + "used", false), valid);
+    }
+
+    private static boolean supportsBinding(JSONObject definition, String value) {
+        var values = definition.optJSONArray("values");
+        if (values != null) for (int i = 0; i < values.length(); i++)
+            if (value.equals(values.optString(i))) return true;
+        return false;
+    }
+
     void controllerSlot(SharedPreferences prefs, Game game, int slot, boolean save) {
         String prefix = "mapping." + slot + ".";
         var edit = prefs.edit();
@@ -270,20 +355,24 @@ final class RuntimeSettings {
             return new Readout(labels.optString(i), source);
         }
         if (frameRate) return new Readout(labels.optString(0), SettingsValues.Source.GAME_DEFAULT);
+        if ("audio_output_device".equals(name)) return new Readout("System default (saved output unavailable)", source);
+        if ("anisotropy".equals(name)) return new Readout(labels.optString(0) + " (saved override unavailable)", source);
+        if ("present_mode".equals(name) && "adaptive".equals(value))
+            return new Readout("FIFO (saved adaptive override unavailable)", source);
         return new Readout(value, source);
     }
 
     private static JSONObject contextual(SharedPreferences preferences, Game game, JSONObject option) {
         String name = option.optString("key");
         if (!java.util.Arrays.asList("pad_bind_l", "pad_bind_r", "pad_bind_l2", "pad_bind_r2").contains(name)
-                || !effective(preferences, game, "shoulder_buttons").equals("bumpers")) return option;
+                || !effective(preferences, game, "shoulder_buttons").equals("triggers")) return option;
         try {
             JSONObject copy = new JSONObject(option.toString());
             String value = switch (name) {
-                case "pad_bind_l" -> "left_shoulder";
-                case "pad_bind_r" -> "right_shoulder";
-                case "pad_bind_l2" -> "left_trigger";
-                default -> "right_trigger";
+                case "pad_bind_l" -> "left_trigger";
+                case "pad_bind_r" -> "right_trigger";
+                case "pad_bind_l2" -> "left_shoulder";
+                default -> "right_shoulder";
             };
             copy.put("default", value);
             return copy;
@@ -311,8 +400,11 @@ final class RuntimeSettings {
         if (inherits) labels.add(activity.getString(R.string.setting_use_profile));
         JSONArray names = option.optJSONArray("labels");
         String name = option.optString("key");
-        var snapshot = name.startsWith("pad_bind_") ? mappingSnapshot(group("CONTROLS", "Button mapping"), preferences, game)
-                : List.<ControllerMapping.Binding>of();
+        var buttons = name.startsWith("pad_bind_") ? group("CONTROLS", "Button mapping") : List.<JSONObject>of();
+        var snapshot = mappingSnapshot(buttons, preferences, game);
+        String profile = buttons.isEmpty() ? null : new UserProfiles(activity).active().id();
+        String inherited = buttons.isEmpty() ? null : inheritedBinding(preferences, game,
+                buttons.stream().filter(o -> name.equals(o.optString("key"))).findFirst().orElseThrow());
         for (int i = 0; i < names.length(); i++) {
             String value = values.optString(i);
             var assigned = ControllerMapping.owners(snapshot, name, value);
@@ -327,8 +419,15 @@ final class RuntimeSettings {
         int checked = 0;
         for (int i = 0; i < values.length(); i++) if (current.equals(values.optString(i))) checked = i + offset;
         if (inherits && !preferences.contains(key)) checked = 0;
-        new AlertDialog.Builder(activity).setTitle(option.optString("label"))
-                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
+        new ReviewSheet.Builder(activity).setTitle(option.optString("label"))
+                .setSingleChoiceItems(ControlPresentationUi.choices(activity, labels.toArray(new String[0]), true), checked, (dialog, index) -> {
+                    if (!buttons.isEmpty()) {
+                        boolean inherit = inherits && index == 0;
+                        dialog.dismiss();
+                        reviewBinding(activity, preferences, game, profile, buttons, snapshot, name,
+                                inherit ? inherited : values.optString(index - offset), inherit, redraw);
+                        return;
+                    }
                     if (inherits && index == 0) preferences.edit().remove(key).apply();
                     else preferences.edit().putString(key, values.optString(index - offset)).apply();
                     dialog.dismiss();
@@ -344,14 +443,9 @@ final class RuntimeSettings {
         int start = scale.position(current);
         String title = option.optString("label");
         boolean controller = !activity.getWindow().getDecorView().isInTouchMode();
-        int padding = Math.round(24 * activity.getResources().getDisplayMetrics().density);
-        var content = new android.widget.LinearLayout(activity);
-        content.setOrientation(android.widget.LinearLayout.VERTICAL);
-        content.setPaddingRelative(padding, padding / 2, padding, padding / 2);
-        var value = new android.widget.TextView(activity);
-        value.setTextSize(18);
-        value.setText(SettingsValues.label(scale.key, current));
-        content.addView(value);
+        var content = ControlPresentationUi.body(activity);
+        var card = ControlPresentationUi.card(content, game == null ? "Profile default" : game.name());
+        var value = ControlPresentationUi.label(activity, card, SettingsValues.label(scale.key, current), 23, BrandColors.TEXT, false);
         var slider = new android.widget.SeekBar(activity);
         slider.setContentDescription(title);
         slider.setStateDescription(value.getText());
@@ -359,7 +453,13 @@ final class RuntimeSettings {
         slider.setKeyProgressIncrement(1);
         slider.setProgress(start);
         slider.setFocusable(true);
-        content.addView(slider, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        slider.setMinimumHeight(ControlPresentationUi.dp(activity, LauncherVisualStyle.TOUCH_MIN_DP));
+        if (activity instanceof LibraryActivity shell) {
+            var accent = android.content.res.ColorStateList.valueOf(shell.launcherColor(BrandColors.HIGHLIGHT));
+            slider.setProgressTintList(accent);
+            slider.setThumbTintList(accent);
+        }
+        card.addView(slider, new android.widget.LinearLayout.LayoutParams(-1, -2));
         slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
                 String shown = SettingsValues.label(scale.key, scale.valueAt(progress));
@@ -370,11 +470,9 @@ final class RuntimeSettings {
             @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
         });
         if (scale == SettingsValues.AudioSlider.SYNC) {
-            var help = new android.widget.TextView(activity);
-            help.setText("Positive values add audio delay. Negative values reduce the existing delay.");
-            content.addView(help);
+            ControlPresentationUi.label(activity, card, "Positive values add audio delay. Negative values reduce the existing delay.", 15, BrandColors.SUBTLE, false);
         }
-        new AlertDialog.Builder(activity).setTitle(title).setView(content)
+        new ReviewSheet.Builder(activity).setTitle(title).setView(AddGameReviewUi.scroll(activity, content))
                 .setNegativeButton("Cancel", null)
                 .setNeutralButton(activity.getString(game == null ? R.string.setting_use_app : R.string.setting_use_profile), (dialog, index) -> {
                     preferences.edit().remove(key).apply();
@@ -404,8 +502,8 @@ final class RuntimeSettings {
                     : isDefault(choice.value(), option) ? " (default)" : ""));
             if (SettingsValues.sameNumber(choice.value(), selected)) checked = labels.size() - 1;
         }
-        new AlertDialog.Builder(activity).setTitle(option.optString("label"))
-                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
+        new ReviewSheet.Builder(activity).setTitle(option.optString("label"))
+                .setSingleChoiceItems(ControlPresentationUi.choices(activity, labels.toArray(new String[0]), true), checked, (dialog, index) -> {
                     var edit = preferences.edit();
                     if (index == 0) edit.remove(key);
                     else edit.putString(key, choices.get(index - 1).value());
@@ -416,14 +514,26 @@ final class RuntimeSettings {
     }
 
     // Send effective values in the launch intent. The separate game process validates them against its own schema.
-    String serialize(SharedPreferences preferences, Game game, java.util.Set<String> frameRates) {
+    String serialize(SharedPreferences preferences, Game game, java.util.Set<String> frameRates, boolean hosted) {
         JSONObject settings = new JSONObject();
         try {
             for (JSONObject option : definitions) {
                 String name = option.getString("key");
-                String value = effective(preferences, game, name);
+                if (!hosted && AudioSettings.extended(name)) continue;
+                String value = effective(preferences, AudioSettings.profileOnly(name)?null:game, name);
                 if (value.isEmpty()) value = contextual(preferences, game, option).optString("default");
+                if ((!hosted||!enhancedAudio) && "audio_buffers".equals(name) && "0".equals(value)) value="1";
                 if ("frame_rate".equals(name) && !frameRates.contains(value)) value = GameFrameRates.OWN;
+                if (!hosted && ("frames_in_flight".equals(name) || "perf_log".equals(name))) continue;
+                if (!hosted && "present_mode".equals(name) && java.util.Set.of("auto", "adaptive").contains(value))
+                    value = "vsync";
+                if (!hosted && "aspect_ratio".equals(name) && java.util.Set.of("16:9", "4:3").contains(value))
+                    value = "native"; // older standalone schemas did not advertise these presets
+                if ("anisotropy".equals(name)) value = TextureFiltering.normalize(value, hosted && enhancedTextures);
+                if ("texture_lod_bias".equals(name)) {
+                    if (!hosted || !enhancedTextures) continue;
+                    value = TextureFiltering.lodValue(value);
+                }
                 settings.put(name, value);
             }
         } catch (Exception error) {

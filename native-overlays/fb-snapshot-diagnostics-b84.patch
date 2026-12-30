@@ -1,0 +1,256 @@
+--- a/runtime/gfx/usse.c
++++ b/runtime/gfx/usse.c
+@@ -685,6 +685,7 @@
+ 	uint8_t texture_word_value[64];
+ 	uint8_t texture_layout_mapped;
+ 	int8_t additive;   /* usse_fragment_fb_blend's answer + 1, once asked (0: not yet) */
++    uint8_t fb_reject; /* reason only, never used to change classifier output */
+ 	int8_t packed8;    /* usse_fragment_colour_packed8's answer + 1, once asked (0: not yet) */
+ 	struct UsseProgram *next, *hnext;   /* the address table's chain; the content table's chain (decoded entries only) */
+ };
+@@ -2115,6 +2116,13 @@
+ 	for (int k = 0; k < 4; k++) { h ^= bits[k]; h *= 0x85ebca6bu; h ^= h >> 13; }
+ 	for (int k = 0; k < 4; k++) { h = add_rng(&h); out[k] = (float)(h & 0xffff) / 32768.0f; }
+ }
++static int fb_primary_reject(const UOp *op) {
++    if (op->pred_kind) return USSE_FBR_PRED;
++    switch(op->op) {case OP_BR:return USSE_FBR_BRANCH;case OP_KILL:return USSE_FBR_KILL;
++    case OP_DEPTHF:return USSE_FBR_DEPTH;case OP_LDST:return USSE_FBR_LDST;
++    case OP_UNSUPPORTED:return USSE_FBR_OP;default:return USSE_FBR_OK;}
++}
++int usse_fragment_fb_reject_reason(const UsseProgram *p) { return p ? p->fb_reject : USSE_FBR_UNASKED; }
+ static int fb_log(void) { static int v = -1; if (v < 0) v = getenv("RECOMP_FB_BLEND_LOG") != 0; return v; }   /* RECOMP_FB_BLEND_LOG=1: each program's class, and what ruled the others out */
+ /* The 8-bit colour's test (TY_U8: Persona 4 Dancing's stage effects and sprites, ~285 a frame, each blending
+  * itself through FRAGCOLOR with SOP2 into an RGBA8 target). Here everything lives in [0, 1] and saturates, on the
+@@ -2127,7 +2135,8 @@
+ 	const UsseFragLayout *fl = &p->fl;
+ 	for (int i = 0; i < p->nprim; i++) {
+ 		const UOp *op = &p->prim[i];
+-		if (op->pred_kind || op->op == OP_BR || op->op == OP_KILL || op->op == OP_DEPTHF || op->op == OP_LDST || op->op == OP_UNSUPPORTED) { if (fb_log()) fprintf(stderr, "usse: fb blend %#x (u8): op %d at %d rules it out\n", p->addr, op->op, i); return USSE_FB_NONE; }
++		int reject = fb_primary_reject(op);
++        if (reject != USSE_FBR_OK) { p->fb_reject = reject; if (fb_log()) fprintf(stderr, "usse: fb blend %#x (u8): op %d at %d rules it out\n", p->addr, op->op, i); return USSE_FB_NONE; }
+ 	}
+ 	int sec_ok = 1; for (int i = 0; i < p->nsec; i++) if (p->sec[i].op == OP_LDST || p->sec[i].op == OP_UNSUPPORTED) sec_ok = 0;
+ 	enum { NC = 7 };
+@@ -2174,7 +2183,7 @@
+ 		}
+ 	}
+ 	g_texfn_raw = raw_saved;
+-	if (valid < 8) { if (fb_log()) fprintf(stderr, "usse: fb blend %#x (u8): %d input sets gave a colour\n", p->addr, valid); return USSE_FB_NONE; }
++	if (valid < 8) { p->fb_reject = !add && !lerp ? USSE_FBR_RGB : USSE_FBR_FINITE; if (fb_log()) fprintf(stderr, "usse: fb blend %#x (u8): %d input sets gave a colour\n", p->addr, valid); return USSE_FB_NONE; }
+ 	if (n < 4) a_keep = 1;
+ 	int cls = USSE_FB_NONE;
+ 	if (add && (a_keep || a_add)) cls = USSE_FB_ADD;
+@@ -2182,6 +2191,7 @@
+ 	else if (lerp && a_keep) cls = USSE_FB_LERP_KEEP;
+ 	else if (lerp && a_over) cls = USSE_FB_LERP_OVER;
+ 	else if (lerp && a_all && n >= 4) cls = USSE_FB_LERP_ALL;   /* (the usual SOP2 "src * a + dst * (1 - a)" on all four) */
++    p->fb_reject = cls != USSE_FB_NONE ? USSE_FBR_OK : !add && !lerp ? USSE_FBR_RGB : USSE_FBR_ALPHA;
+ 	if (fb_log()) fprintf(stderr, "usse: fb blend %#x (u8): class %d (add %d lerp %d; alpha keep %d add %d replace %d over %d all %d)\n", p->addr, cls, add, lerp, a_keep, a_add, a_repl, a_over, a_all);
+ 	return cls;
+ }
+@@ -2191,10 +2201,11 @@
+ 	p->additive = 1;   /* (USSE_FB_NONE, cached as +1) */
+ 	const UsseFragLayout *fl = &p->fl;
+ 	if (p->is_fragment && p->supported && fl->frag_color_used && fl->color_type == TY_U8) { int c = fb_blend_u8(p); p->additive = (int8_t)(c + 1); return c; }
+-	if (!p->is_fragment || !p->supported || !fl->frag_color_used || (fl->color_type != TY_F16 && fl->color_type != TY_F32)) return USSE_FB_NONE;
++	if (!p->is_fragment || !p->supported || !fl->frag_color_used || (fl->color_type != TY_F16 && fl->color_type != TY_F32)) { p->fb_reject = USSE_FBR_TYPE; return USSE_FB_NONE; }
+ 	for (int i = 0; i < p->nprim; i++) {
+ 		const UOp *op = &p->prim[i];
+-		if (op->pred_kind || op->op == OP_BR || op->op == OP_KILL || op->op == OP_DEPTHF || op->op == OP_LDST || op->op == OP_UNSUPPORTED) return USSE_FB_NONE;
++		int reject = fb_primary_reject(op);
++        if (reject != USSE_FBR_OK) { p->fb_reject = reject; return USSE_FB_NONE; }
+ 	}
+ 	int sec_ok = 1; for (int i = 0; i < p->nsec; i++) if (p->sec[i].op == OP_LDST || p->sec[i].op == OP_UNSUPPORTED) sec_ok = 0;   /* (a secondary that reads memory isn't run: random SA stands in) */
+ 	static const float A[4] = {0.375f, 0.625f, 1.25f, 0.875f}, B[4] = {24.0f, 40.0f, 12.0f, 3.0f};
+@@ -2247,6 +2258,7 @@
+ 		}
+ 		if (fb_log() && !add && !lerp && linear) { fprintf(stderr, "usse: fb blend %#x: set %d K %g %g %g %g (+-%g %g %g %g)\n", p->addr, t, K[0], K[1], K[2], K[3], tk[0], tk[1], tk[2], tk[3]); }
+ 	}
++    const int had_nonlinear = !linear;
+ 	if (valid < 8) { linear = 0; if (fb_log()) fprintf(stderr, "usse: fb blend %#x: %d input sets of 32 gave a finite colour\n", p->addr, valid); }
+ 	g_texfn_raw = raw_saved;
+ 	int cls = USSE_FB_NONE;
+@@ -2254,6 +2266,7 @@
+ 	else if (linear && add && a_repl) cls = USSE_FB_ADD_REPLACE;
+ 	else if (linear && lerp && a_keep) cls = USSE_FB_LERP_KEEP;
+ 	else if (linear && lerp && a_over) cls = USSE_FB_LERP_OVER;
++    p->fb_reject = cls != USSE_FB_NONE ? USSE_FBR_OK : had_nonlinear ? USSE_FBR_NONLINEAR : valid < 8 ? USSE_FBR_FINITE : !add && !lerp ? USSE_FBR_RGB : USSE_FBR_ALPHA;
+ 	p->additive = (int8_t)(cls + 1);
+ 	if (fb_log()) fprintf(stderr, "usse: fb blend %#x: class %d (linear %d add %d lerp %d; alpha keep %d add %d replace %d over %d)\n", p->addr, cls, linear, add, lerp, a_keep, a_add, a_repl, a_over);
+ 	return cls;
+--- a/runtime/gfx/usse.h
++++ b/runtime/gfx/usse.h
+@@ -199,6 +199,11 @@
+  * interpreter, cached. */
+ enum { USSE_FB_NONE, USSE_FB_ADD, USSE_FB_ADD_REPLACE, USSE_FB_LERP_KEEP, USSE_FB_LERP_OVER, USSE_FB_LERP_ALL };   /* LERP_ALL: one K on all four, alpha's X any (gfx_gpu.c: two draws, the second adding X's alpha) */
+ int usse_fragment_fb_blend(const UsseProgram *p);
++enum { USSE_FBR_UNASKED, USSE_FBR_OK, USSE_FBR_TYPE, USSE_FBR_PRED, USSE_FBR_BRANCH,
++       USSE_FBR_KILL, USSE_FBR_DEPTH, USSE_FBR_LDST, USSE_FBR_OP, USSE_FBR_FINITE,
++       USSE_FBR_NONLINEAR, USSE_FBR_RGB, USSE_FBR_ALPHA, USSE_FBR_COUNT };
++/* Diagnostic-only cached result from the unchanged interpreter classifier. */
++int usse_fragment_fb_reject_reason(const UsseProgram *p);
+ 
+ /* vertex attribute -> PA: convert one attribute's raw memory value (already read into comps[]
+  * floats by the caller, per its own SceGxmVertexAttribute format) into the parameter's declared
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -5839,7 +5839,10 @@
+ /* between draws pos-1 and pos: the FRAGCOLOR copy of src into dst (view 0; the region (x, y, w, h): the draw's
+  * scissor rectangle, all its fragments can read), or a view pass of src into dst (hoisted: a view of another
+  * scene's target, put at pos 0 ahead of the scene's first render pass -- see batch_add_view). Kept sorted by pos. */
+-typedef struct { int pos, view, from_depth, hoisted, job; SDL_GPUTexture *src, *dst; uint32_t x, y, w, h; ViewU u; } BatchEvent;   /* job: a FRAGCOLOR copy's extent still being measured (fjobs[job - 1], fetch_join) */
++typedef struct { int pos, view, from_depth, hoisted, job; SDL_GPUTexture *src, *dst; uint32_t x, y, w, h; ViewU u;
++    /* Diagnostic metadata set only for actual FRAGCOLOR copy events; never used by submission. */
++    uint8_t fb_diag, fb_reason, fb_narrow, fb_kind; uint32_t fb_hash;
++} BatchEvent;   /* job: a FRAGCOLOR copy's extent still being measured (fjobs[job - 1], fetch_join) */
+ static struct {
+ 	BatchDraw *d; int n, cap;
+ 	BatchEvent *ev; int nev, evcap;
+@@ -5849,6 +5852,57 @@
+ 	SDL_GPUTexture *mv; int mv_clear;   /* the scene's motion target (RECOMP_MV) and whether its pass clears it first */
+ } batch;
+ static uint64_t t_flush;   /* every flush's time, counted into t_total by batch_flush itself wherever it happens (gfx_gpu_draw leaves the nested ones out of its own) */
++enum { FBR_DISABLED=USSE_FBR_COUNT, FBR_GXM, FBR_KEEP_COPY, FBR_FORMAT, FBR_STENCIL, FBR_OTHER, FBR_COUNT };
++static const char *const fbr_name[FBR_COUNT] = { "unasked", "class_ok", "type", "predicate", "branch", "kill", "depthf", "ldst", "op", "finite", "nonlinear", "rgb", "alpha", "disabled", "gxm_blend", "keep_copy", "format", "stencil", "other" };
++static int fb_diag_on(void) { static int e=-1; if(e<0){const char *s=getenv("RECOMP_FB_SNAPSHOT_STATS");e=s&&*s&&*s!='0';} return e||metrics_perflog_on(); }
++/* Pure conservative half-open rectangle oracle. Uses only exact copy rectangles and scissor write bounds,
++ * not inferred vertex bounds; a diagnostic count is NOT a production change. */
++typedef struct { int64_t x,y,w,h; } FbsRect;
++static int fbs_valid(FbsRect a) { return a.x>=0&&a.y>=0&&a.w>0&&a.h>0&&a.x<=INT64_MAX-a.w&&a.y<=INT64_MAX-a.h; }
++static int fbs_overlap(FbsRect a,FbsRect b) { return !fbs_valid(a)||!fbs_valid(b)||(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h); }
++static int fbs_inside(FbsRect a,FbsRect b) { return fbs_valid(a)&&fbs_valid(b)&&a.x>=b.x&&a.y>=b.y&&a.x+a.w<=b.x+b.w&&a.y+a.h<=b.y+b.h; }
++enum { FBS_BLOCK=0, FBS_SKIP=1, FBS_HOIST=2 };
++static int fbs_pair(FbsRect a,FbsRect b,FbsRect first_read,const FbsRect *writes,const uint8_t *writes_color,unsigned n,int extra_reader) {
++    if(!fbs_valid(a)||!fbs_valid(b)||!fbs_valid(first_read)||!n||n>256)return FBS_BLOCK;
++    for(unsigned i=0;i<n;i++)if(writes_color[i]&&fbs_overlap(writes[i],b))return FBS_BLOCK;
++    if(fbs_inside(b,a))return FBS_SKIP; /* destination already contains precisely the same copied texels */
++    if(!extra_reader&&!fbs_overlap(first_read,b))return FBS_HOIST; /* early copy cannot perturb first reader's full scissor */
++    return FBS_BLOCK;
++}
++static struct { uint32_t frames,copies,reason[FBR_COUNT],narrow,pairs,skip,hoist,hint,too_long,kind[6],overflow; uint64_t pixels;
++    struct {uint32_t key,count; uint8_t reason;} hot[64]; unsigned nhot; } fbs;
++static FbsRect fbs_event(const BatchEvent *e){return (FbsRect){e->x,e->y,e->w,e->h};}
++static FbsRect fbs_scissor(const BatchDraw *d){return (FbsRect){d->sc.x,d->sc.y,d->sc.w,d->sc.h};}
++static int fbs_writes(const BatchDraw *d){const PipeEntry *p=d->pipe;return p&&p->pipe&&!p->fp_disabled&&!(p->blend.present&&!(p->blend.mask&15));}
++/* Called after all bounds/viewport HUD edits and pipeline waits. Do not alter any event. */
++static void fbs_observe(void){
++    if(!fb_diag_on())return;
++    for(int k=0;k<batch.nev;k++){
++        const BatchEvent *b=&batch.ev[k];if(!b->fb_diag)continue;
++        unsigned reason=b->fb_reason<FBR_COUNT?b->fb_reason:FBR_OTHER;fbs.copies++;fbs.reason[reason]++;fbs.narrow+=b->fb_narrow;fbs.kind[b->fb_kind<5?b->fb_kind:5]++;fbs.pixels+=(uint64_t)b->w*b->h;
++        unsigned i=0;for(;i<fbs.nhot;i++)if(fbs.hot[i].key==b->fb_hash&&fbs.hot[i].reason==reason)break;
++        if(i==fbs.nhot&&i<64){fbs.hot[i].key=b->fb_hash;fbs.hot[i].reason=(uint8_t)reason;fbs.nhot++;}
++        if(i<64)fbs.hot[i].count++;else fbs.overflow++;
++        if(k==0||batch.debug_clear)continue;const BatchEvent *a=&batch.ev[k-1];
++        if(!a->fb_diag||a->src!=b->src||a->dst!=b->dst||a->src!=batch.color||a->pos<0||b->pos<=a->pos||b->pos>=batch.n)continue;
++        fbs.pairs++;unsigned n=(unsigned)(b->pos-a->pos);if(n>256){fbs.too_long++;continue;}
++        FbsRect rect[256];uint8_t writes[256];int extra=0;
++        for(unsigned j=0;j<n;j++){const BatchDraw *d=&batch.d[a->pos+(int)j];rect[j]=fbs_scissor(d);writes[j]=fbs_writes(d);if(j&&d->pipe&&d->pipe->fetch)extra=1;}
++        int mode=fbs_pair(fbs_event(a),fbs_event(b),rect[0],rect,writes,n,extra);
++        if(mode==FBS_SKIP)fbs.skip++;else if(mode==FBS_HOIST)fbs.hoist++;
++        /* Optimistic evidence only: the old CPU-estimated narrowed read rectangle is not a proven write bound. */
++        else if(n==1&&a->fb_narrow&&b->fb_narrow&&!fbs_overlap(fbs_event(a),fbs_event(b)))fbs.hint++;
++    }
++}
++static void fbs_present(void){
++    if(!fb_diag_on()){memset(&fbs,0,sizeof fbs);return;}if(++fbs.frames<60)return;
++    char line[1536];int n=snprintf(line,sizeof line,"frames=%u copies=%u narrowed=%u pixels=%llu same_target_pairs=%u strict_skip=%u strict_hoist=%u unproven_narrow_hint=%u too_long=%u shader_overflow=%u kind=%u/%u/%u/%u/%u/%u",fbs.frames,fbs.copies,fbs.narrow,(unsigned long long)fbs.pixels,fbs.pairs,fbs.skip,fbs.hoist,fbs.hint,fbs.too_long,fbs.overflow,fbs.kind[0],fbs.kind[1],fbs.kind[2],fbs.kind[3],fbs.kind[4],fbs.kind[5]);
++    for(unsigned i=0;i<FBR_COUNT&&n>=0&&n<(int)sizeof line-48;i++)if(fbs.reason[i])n+=snprintf(line+n,sizeof line-(size_t)n," %s=%u",fbr_name[i],fbs.reason[i]);
++    for(unsigned k=0;k<6&&n>=0&&n<(int)sizeof line-48;k++){unsigned best=0;for(unsigned i=0;i<fbs.nhot;i++)if(fbs.hot[i].count>fbs.hot[best].count)best=i;if(!fbs.nhot||!fbs.hot[best].count)break;n+=snprintf(line+n,sizeof line-(size_t)n," top=%08x:%s:%u",fbs.hot[best].key,fbr_name[fbs.hot[best].reason],fbs.hot[best].count);fbs.hot[best].count=0;}
++    if(metrics_perflog_on())metrics_set_gpu_fetch_detail(line);
++    if(getenv("RECOMP_FB_SNAPSHOT_STATS"))fprintf(stderr,"    fb-snapshot-v1 %s\n",line);
++    memset(&fbs,0,sizeof fbs);
++}
+ static uint32_t n_batch_additive;   /* this frame's FRAGCOLOR draws blended ONE/ONE instead of copied (gfx_gpu_draw) */
+ static uint32_t n_fetch_narrowed;   /* this frame's FRAGCOLOR copies narrowed to their draw's extent (fetch_narrow) */
+ static uint32_t n_batch_cmd, n_batch_pass, n_batch_draws, n_batch_fetch, n_batch_views, n_views_hoisted, n_views_inorder, n_views_alone;   /* the view passes: at the head of the scene's command buffer, in draw order (a render-pass split), in their own command buffer (RECOMP_GPU_VIEW_HOIST=0) */
+@@ -5898,6 +5952,7 @@
+ 	int x0 = fx0 > f->sx0 ? (int)fx0 : f->sx0, x1 = fx1 < f->sx1 ? (int)fx1 : f->sx1, y0 = fy0 > f->sy0 ? (int)fy0 : f->sy0, y1 = fy1 < f->sy1 ? (int)fy1 : f->sy1;
+ 	if (x1 <= x0 || y1 <= y0) { x0 = f->sx0; y0 = f->sy0; x1 = x0 + 1; y1 = y0 + 1; }   /* off screen: draws nothing, a token copy keeps the event */
+ 	e->x = (uint32_t)(x0 * f->kx); e->y = (uint32_t)(y0 * f->ky); e->w = (uint32_t)((x1 - x0) * f->kx); e->h = (uint32_t)((y1 - y0) * f->ky);
++	if(e->fb_diag)e->fb_narrow=1;
+ 	n_fetch_narrowed++;
+ }
+ static void fetch_narrow(const GfxDraw *d, const ShaderEntry *vs, BatchEvent *e, uint32_t vw, int sx0, int sy0, int sx1, int sy1) {
+@@ -6137,6 +6192,7 @@
+ 	if (!batch.n && !batch.nev) return;   /* (events alone -- a scene whose views were built but whose draws never reached the GPU -- still go: their consumer may be a later scene) */
+ 	hud_layout();
+ 	for (int i = 0; i < batch.n; i++) if (pipeline_pending(batch.d[i].pipe)) build_wait(&batch.d[i].pipe->pending);   /* (gpu_overlap: recorded while building, all in flight at once) */
++    fbs_observe();
+ 	uint64_t t0 = us_now();
+ 	{ int i; for (i = 0; i < n_flush_why; i++) if (flush_why[i].why == why) break;
+ 	  if (i == n_flush_why && n_flush_why < 16) { flush_why[n_flush_why].why = why; flush_why[n_flush_why++].n = 0; }
+@@ -7585,12 +7641,17 @@
+ 	static int no_additive = -1; if (no_additive < 0) no_additive = getenv("RECOMP_GPU_NO_ADDITIVE") != 0;
+ 	int fb_blend = fl && fl->frag_color_used && fetch_mode() == 1 && !no_additive
+ 	               && !(d->blend.present && (d->blend.color_func || d->blend.alpha_func)) ? usse_fragment_fb_blend(fp) : 0;
+-	if (fb_blend == USSE_FB_LERP_KEEP && scene_entry->kind == TK_F16 && keep_alpha_blend_needs_copy()) fb_blend = 0;
++    int fb_reason = FBR_OTHER;
++    if(no_additive)fb_reason=FBR_DISABLED;
++    else if(d->blend.present&&(d->blend.color_func||d->blend.alpha_func))fb_reason=FBR_GXM;
++    else if(fl&&fl->frag_color_used&&fetch_mode()==1)fb_reason=usse_fragment_fb_reject_reason(fp);
++	if (fb_blend == USSE_FB_LERP_KEEP && scene_entry->kind == TK_F16 && keep_alpha_blend_needs_copy()) { fb_reason=FBR_KEEP_COPY; fb_blend = 0; }
+ 	/* (local-forkport2: ours -- an 8-bit program on an RGBA8 target, a float one on F16/HDR10 -- or Tzeentchnet 338a651's
+ 	 * alpha-lerp blends on a linear U8 target) */
+ 	g_fzero_draw = ((fl && fl->color_type == 0 /* TY_U8 */ ? scene_entry->kind == TK_U8 : (scene_entry->kind == TK_F16 || scene_entry->kind == TK_HDR10))
+ 	                || (scene_entry->kind == TK_U8 && fb_blend >= USSE_FB_LERP_KEEP)) ? fb_blend : 0;
+-	if (g_fzero_draw == USSE_FB_LERP_ALL && (d->stencil_fail || d->depth_fail || d->depth_pass)) g_fzero_draw = 0;   /* (its alpha's second draw re-tests depth EQUAL and must find the stencil unchanged) */
++    if(fb_blend&&!g_fzero_draw)fb_reason=FBR_FORMAT;
++	if (g_fzero_draw == USSE_FB_LERP_ALL && (d->stencil_fail || d->depth_fail || d->depth_pass)) { fb_reason=FBR_STENCIL; g_fzero_draw = 0; }   /* (its alpha's second draw re-tests depth EQUAL and must find the stencil unchanged) */
+ 	if (g_fzero_draw) {
+ 		static uint32_t told[64]; static int ntold; uint32_t h = usse_program_hash(fp); int seen = 0;
+ 		static const char *what[6] = { "", "adds to it: ONE/ONE", "adds to it, alpha replaced: ONE/ONE, alpha ONE/ZERO", "blends over it, alpha kept: ONE/ONE_MINUS_SRC_ALPHA", "blends over it: ONE/ONE_MINUS_SRC_ALPHA", "blends over it, alpha too: ONE/ONE_MINUS_SRC_ALPHA, then its alpha added" };
+@@ -7918,6 +7979,7 @@
+ 		int cw = (sx1 - sx0) * scene_sx, ch = (sy1 - sy0) * scene_sy;
+ 		if (cw > 0 && ch > 0) {
+ 			BatchEvent *e = batch_event(); e->src = scene_entry->color; e->dst = scene_entry->fetch_copy; e->x = (uint32_t)(sx0 * scene_sx); e->y = (uint32_t)(sy0 * scene_sy); e->w = (uint32_t)cw; e->h = (uint32_t)ch;
++            if(fb_diag_on()){e->fb_diag=1;e->fb_reason=(uint8_t)fb_reason;e->fb_kind=(uint8_t)scene_entry->kind;e->fb_hash=usse_program_hash(fp);}
+ 			n_batch_fetch++; fetch_ev = batch.nev - 1;
+ 		}
+ 	}
+@@ -8299,6 +8361,7 @@
+ 			if (getenv("RECOMP_GPU_PASS_COUNT")) fprintf(stderr, "    %s\n", line);
+ 		}
+ 	} else memset(&pass_count, 0, sizeof pass_count); /* no stale interval on later logging enable */
++    fbs_present();
+ 	if (stats) {
+ 		fprintf(stderr, "    gpu stats: frame %llu: %u draws on the GPU (%llu indices), %u on the software path this frame, %u skipped (building), %u readbacks, tables %d shaders %d pipelines", (unsigned long long)gpu_frame_no, n_gpu_draws, (unsigned long long)n_gpu_indices, n_fallback, n_async_skips, n_readbacks, nshaders, npipelines); n_readbacks = 0; n_gpu_indices = 0; if (!hitch_log()) n_async_skips = 0;
+ 		for (int i = 0; i < n_fallback_why; i++) fprintf(stderr, "%s %u %s", i ? "," : ":", fallback_why[i].n, fallback_why[i].why);
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -195,6 +195,13 @@
+     snprintf(gpu_pass_detail,sizeof gpu_pass_detail,"%s",line);
+     gpu_pass_serial++;gpu_pass_at=now_us();
+     pthread_mutex_unlock(&mx);
++}
++
++static char gpu_fetch_detail[1536];
++static uint64_t gpu_fetch_serial,gpu_fetch_written,gpu_fetch_at;
++void metrics_set_gpu_fetch_detail(const char *line){
++    pthread_mutex_lock(&mx);snprintf(gpu_fetch_detail,sizeof gpu_fetch_detail,"%s",line);
++    gpu_fetch_serial++;gpu_fetch_at=now_us();pthread_mutex_unlock(&mx);
+ }
+ 
+ /* the overlay menu's Performance page ("show fps"): the same number the title bar and the F1
+@@ -569,6 +576,10 @@
+         int c=fprintf(plog,"# gpu-pass-v1 t_s=%.1f %s\n",(gpu_pass_at-plog_t0)/1e6,gpu_pass_detail);
+         if(c>0)plog_bytes+=(unsigned long)c;
+     }
++    if(gpu_fetch_serial!=gpu_fetch_written&&gpu_fetch_at>=plog_t0){
++        gpu_fetch_written=gpu_fetch_serial;int c=fprintf(plog,"# fb-snapshot-v1 t_s=%.1f %s\n",(gpu_fetch_at-plog_t0)/1e6,gpu_fetch_detail);
++        if(c>0)plog_bytes+=(unsigned long)c;
++    }
+ 	const MetricsSnapshot *p = &snap; const int m = p->machine;
+ 	int n = fprintf(plog, "%.1f,%.1f,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.2f,%.2f,%u,%u,%u,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.0f,%u,%u,%s,%dx%d",   /* (no newline: the renderer breakdown follows) */
+ 	            (now - plog_t0) / 1e6, p->fps, p->frame_ms_avg, p->frame_ms_max, low1_ms, m ? p->low1_fps : -1.0f, p->speed, p->window_fps, p->render_ms, p->present_ms,
+--- a/runtime/core/metrics.h
++++ b/runtime/core/metrics.h
+@@ -111,6 +111,7 @@
+ int metrics_perflog_on(void);
+ /* Bounded, static renderer split-reason text from pass_count.h; perf log comment only. */
+ void metrics_set_gpu_pass_detail(const char *line);
++void metrics_set_gpu_fetch_detail(const char *line);
+ void metrics_perflog_set(int on);   /* the menu's toggle (the caller saves the setting "perf_log") */
+ int metrics_perflog_path(char *buf, int n);   /* "perflog/<file>" of the current file once it exists (0: none yet) */
+ int metrics_costs_wanted(void);   /* the renderer should collect its per-frame costs: the full overlay or the log */

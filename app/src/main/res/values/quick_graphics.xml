@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_revert">Revert</string>
+    <string name="quick_preview_help">Supported changes preview in this session (native changes at the next safe scene or frame). Save keeps settings for this game only and tells you if a restart is needed. Closing without saving automatically discards unsaved choices and restores live previews.</string>
+    <string name="quick_restore_failed">A live preview could not be restored. Restart later to apply the saved settings.</string>
+    <string name="quick_custom_cap">Custom FPS limit…</string>
+    <string name="quick_cap_range">Enter 0 for the default, or a whole number from 15 to 240 FPS.</string>
+    <string name="quick_save_game">Save for this game</string>
+</resources>

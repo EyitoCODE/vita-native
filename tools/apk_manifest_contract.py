@@ -50,7 +50,7 @@ def parse_xmltree(dump):
     return root
 
 
-def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
+def verify(root, *, package, hosted_title=None, builder=False, debuggable=True, prepared_baseline=False):
     def require(ok, message):
         if not ok:
             raise ValueError("Packaged APK manifest: " + message)
@@ -79,6 +79,7 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
     expected = {
         APP + "LibraryActivity": ("activity", "true", None),
         APP + "UpdateApkProvider": ("provider", "false", None),
+        APP + "DriverZipProvider": ("provider", "false", None),
         APP + "QuickSettingsProvider": ("provider", "false", None),
     }
     if hosted_title:
@@ -95,6 +96,9 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
             APP + "PatchPlayActivity": ("activity", "false", ":patchgame"),
             GAME + "PatchedNativActivity": ("activity", "false", ":patchgame"),
         })
+    if prepared_baseline:
+        require(builder and hosted_title, "prepared baseline requires the hosted builder")
+        expected[APP + "BuildBlankScreenActivity"] = ("activity", "false", None)
     for name, (kind, exported, process) in expected.items():
         node = registered.get(name)
         require(node is not None, f"missing {name}")
@@ -120,10 +124,14 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
     provider = registered[APP + "UpdateApkProvider"]
     require(provider.get(NS + "authorities") == package + ".updates"
             and provider.get(NS + "grantUriPermissions") == "true", "incorrect update-provider declaration")
+    driver_zip = registered[APP + "DriverZipProvider"]
+    require(driver_zip.get(NS + "authorities") == package + ".driver-zips"
+            and driver_zip.get(NS + "grantUriPermissions") == "true", "incorrect driver ZIP provider declaration")
     settings = registered[APP + "QuickSettingsProvider"]
     require(settings.get(NS + "authorities") == package + ".quick-settings"
             and settings.get(NS + "grantUriPermissions") == "false", "incorrect quick-settings-provider declaration")
     permissions = {node.get(NS + "name") for node in root.findall("uses-permission")}
+    require("android.permission.PACKAGE_USAGE_STATS" not in permissions, "unexpected usage access")
     builder_perms = {"android.permission." + name for name in BUILDER_PERMISSIONS}
     require(permissions & builder_perms == (builder_perms if builder else set()),
             "builder permission set does not match build mode")
@@ -131,6 +139,8 @@ def verify(root, *, package, hosted_title=None, builder=False, debuggable=True):
         service = registered[APP + "AndroidBuildService"]
         require(service.get(NS + "foregroundServiceType") in ("dataSync", "0x00000001", "1"),
                 "build service must declare dataSync")
+        require(service.get(NS + "stopWithTask", "false") in ("false", "0x00000000", "0"),
+                "build service must continue when the library task is removed")
     return set(expected)
 
 

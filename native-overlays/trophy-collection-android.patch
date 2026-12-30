@@ -1,0 +1,374 @@
+--- a/runtime/core/trophy.c
++++ b/runtime/core/trophy.c
+@@ -15,6 +15,10 @@
+ #include <sys/stat.h>
+ #include <pthread.h>
+ #include <time.h>
++#ifdef __ANDROID__
++#include <errno.h>
++#include <unistd.h>
++#endif
+ #include "hle.h"
+ #include "overlay.h"
+ #include "trophy_parse.h"
+@@ -56,16 +60,38 @@
+     return folder && *folder ? folder : "trophy";
+ }
+ static void state_path(const Ctx *x, char *p, size_t n) { snprintf(p, n, "%s/%s/%s.dat", fs_root(), vita_trophy_folder(), x->id); }
+-static void state_load(Ctx *x) {
+-	char p[1024]; state_path(x, p, sizeof p); size_t n; uint8_t *b = read_all(p, &n);
+-	if (b && n >= 4 + 16 + 8 * TROPHY_MAX && !memcmp(b, "NTR1", 4)) { memcpy(x->flags, b + 4, 16); memcpy(x->ticks, b + 20, 8 * TROPHY_MAX); }
+-	free(b);
+-}
+-static void state_save(const Ctx *x) {
+-	char d[1024]; snprintf(d, sizeof d, "%s/%s", fs_root(), vita_trophy_folder()); mkdir(d, 0755);
+-	char p[1024]; state_path(x, p, sizeof p);
+-	FILE *f = fopen(p, "wb"); if (!f) { fprintf(stderr, "    trophy: can't write %s\n", p); return; }
+-	fwrite("NTR1", 1, 4, f); fwrite(x->flags, 1, 16, f); fwrite(x->ticks, 1, 8 * TROPHY_MAX, f); fclose(f);
++static int state_load(Ctx *x) {
++    char p[1024];state_path(x,p,sizeof p);
++#ifdef __ANDROID__
++    FILE *f=fopen(p,"rb");if(!f)return errno==ENOENT;
++    uint8_t data[4+16+8*TROPHY_MAX];
++    int ok=fread(data,1,sizeof data,f)==sizeof data&&fgetc(f)==EOF&&!ferror(f)&&!memcmp(data,"NTR1",4);
++    fclose(f);
++    if(ok){memcpy(x->flags,data+4,16);memcpy(x->ticks,data+20,8*TROPHY_MAX);}
++    return ok;
++#else
++    size_t n; uint8_t *data=read_all(p,&n);
++    if(data&&n>=4+16+8*TROPHY_MAX&&!memcmp(data,"NTR1",4)){memcpy(x->flags,data+4,16);memcpy(x->ticks,data+20,8*TROPHY_MAX);}
++    free(data);return 1;
++#endif
++}
++static int state_save(const Ctx *x) {
++    char d[1024];snprintf(d,sizeof d,"%s/%s",fs_root(),vita_trophy_folder());mkdir(d,0755);
++    char p[1024];state_path(x,p,sizeof p);
++#ifdef __ANDROID__
++    char temp[1100];if(snprintf(temp,sizeof temp,"%s.tmp-XXXXXX",p)>=(int)sizeof temp)return 0;
++    int fd=mkstemp(temp);if(fd<0)return 0;
++    FILE *f=fdopen(fd,"wb");if(!f){close(fd);unlink(temp);return 0;}
++    int ok=fwrite("NTR1",1,4,f)==4&&fwrite(x->flags,1,16,f)==16
++        &&fwrite(x->ticks,1,8*TROPHY_MAX,f)==8*TROPHY_MAX&&fflush(f)==0&&fsync(fd)==0;
++    if(fclose(f)!=0)ok=0;
++    if(ok&&rename(temp,p)==0)return 1;
++    unlink(temp);return 0;
++#else
++    FILE *f=fopen(p,"wb");if(!f)return 0;
++    int ok=fwrite("NTR1",1,4,f)==4&&fwrite(x->flags,1,16,f)==16&&fwrite(x->ticks,1,8*TROPHY_MAX,f)==8*TROPHY_MAX;
++    if(fclose(f)!=0)ok=0;return ok;
++#endif
+ }
+ static uint64_t rtc_tick_now(void) {   /* SceRtcTick: microseconds since 0001-01-01 */
+ 	struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+@@ -119,7 +145,11 @@
+ 		trp_elem((const char *)e, (const char *)e + n, "title-name", x->title, sizeof x->title);
+ 		trp_elem((const char *)e, (const char *)e + n, "title-detail", x->detail, sizeof x->detail);
+ 	}
+-	state_load(x); x->used = 1;
++    if(!state_load(x)){
++        fprintf(stderr,"    trophy: unreadable progress preserved; context not opened\n");
++        free(x->trp);memset(x,0,sizeof *x);pthread_mutex_unlock(&lock);RET(E_INVALID_ARGUMENT);return;
++    }
++    x->used=1;
+     char folder[1024], catalog[1200];
+     snprintf(folder, sizeof folder, "%s/%s", fs_root(), vita_trophy_folder());
+     mkdir(folder, 0755);
+@@ -146,7 +176,8 @@
+ static void h_abort_handle(Cpu *c) { h_destroy_handle(c); }
+ 
+ #ifdef __ANDROID__
+-__attribute__((visibility("hidden"))) void vita_trophy_chime_request(void);
++__attribute__((visibility("hidden"))) void vita_trophy_chime_request(unsigned grade);
++extern void window_android_trophy_vibrate(void);
+ #endif
+ 
+ #ifdef __ANDROID__
+@@ -162,6 +193,8 @@
+         if (ms > 60000u) return normal;
+     }
+     const double requested = (double)ms / 1000.0;
++    const char *explicit_ms=getenv("VITANATIVE_TROPHY_EXPLICIT_DURATION");
++    if(explicit_ms&&!strcmp(explicit_ms,"1")&&ms>=1000)return requested;
+     return requested > normal ? requested : normal;
+ }
+ extern void overlay_trophy_award(const char *, const char *, double, const char *, int,
+@@ -182,19 +215,31 @@
+ static void h_unlock(Cpu *c) {
+ 	pthread_mutex_lock(&lock);
+ 	Ctx *x; uint32_t r = check_call(A0, A1, &x); int32_t plat = -1;
+-	if (!r) r = trophy_unlock(x->defs, x->count, x->flags, (int32_t)A2, &plat);
++    uint32_t before_flags[4];uint64_t before_ticks[TROPHY_MAX];
++    if(!r){
++        memcpy(before_flags,x->flags,sizeof before_flags);memcpy(before_ticks,x->ticks,sizeof before_ticks);
++        r=trophy_unlock(x->defs,x->count,x->flags,(int32_t)A2,&plat);
++    }
+ 	if (!r) {
+ 		const uint64_t t = rtc_tick_now(); x->ticks[A2] = t; if (plat >= 0) x->ticks[plat] = t;
+-		state_save(x);
+-		#ifdef __ANDROID__
+-		/* One cue for this successful unlock, including an automatic Platinum if awarded. */
+-		vita_trophy_chime_request();
+-#endif
+-		static const char *const grade[] = {"", "Platinum", "Gold", "Silver", "Bronze"};
++        if(!state_save(x)){
++            memcpy(x->flags,before_flags,sizeof before_flags);memcpy(x->ticks,before_ticks,sizeof before_ticks);
++            plat=-1;r=E_INVALID_ARGUMENT;
++            fprintf(stderr,"    trophy: save failed; prior progress preserved\n");
++        }
++    }
++    if(!r){
++        static const char *const grade[] = {"", "Platinum", "Gold", "Silver", "Bronze"};
+ 		const int g = x->defs[A2].grade; char title[64]; snprintf(title, sizeof title, "Trophy unlocked (%s)", grade[g >= 0 && g <= 4 ? g : 0]);
+ #ifdef __ANDROID__
+-        post_trophy_award(x, (int)A2, g, title, "Trophy", 5.0);
+-        if (plat >= 0) post_trophy_award(x, plat, 1, "Trophy unlocked (Platinum)", "Platinum", 6.0);
++        const char *notices=getenv("VITANATIVE_TROPHY_NOTICES");
++        if(!notices||strcmp(notices,"0")){
++            /* One cue for this successful unlock; automatic Platinum takes precedence. */
++            vita_trophy_chime_request((unsigned)(plat>=0?1:g));
++            window_android_trophy_vibrate();
++            post_trophy_award(x,(int)A2,g,title,"Trophy",5.0);
++            if(plat>=0)post_trophy_award(x,plat,1,"Trophy unlocked (Platinum)","Platinum",6.0);
++        }
+ #else
+ 		overlay_toast_titled(title, x->defs[A2].name[0] ? x->defs[A2].name : "Trophy", 5.0);
+ 		if (plat >= 0) overlay_toast_titled("Trophy unlocked (Platinum)", x->defs[plat].name[0] ? x->defs[plat].name : "Platinum", 6.0);
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -1405,13 +1405,18 @@
+ }
+ 
+ static void build_toasts(float w, float hgt, double t) {
+-	(void)hgt;
+ 	/* (GetFontSize carries the window's scale, ui_scale.h: a toast keeps the share of the window it has at 1280x720) */
+ 	ImFont *font = ImGui::GetFont(); const float fs = ImGui::GetFontSize() * (w >= 1000 ? 2.0f : 1.0f);   /* (the bitmap font: integer multiples stay crisp) */
+ 	const float pad = fs * 0.75f, edge = fs * 0.3f, cap_pad = fs * 0.3f, space = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, " ").x, lh = fs * 1.35f;
+ 	const float maxw = fmaxf(w / 3.0f, fs * 18.0f);
+-	float y = fs * 0.75f + g_bar_h * g_bar_vis;
+-	ImDrawList *dl = ImGui::GetForegroundDrawList();
++    const float top=fs*.75f+g_bar_h*g_bar_vis,bottom=hgt-fs*.75f;
++    float cursors[4]={top,top,bottom,bottom};
++    int award_corner=0;
++#ifdef __ANDROID__
++    const char *corner=getenv("VITANATIVE_TROPHY_CORNER");
++    if(corner&&corner[0]>='0'&&corner[0]<='3'&&!corner[1])award_corner=corner[0]-'0';
++#endif
++    ImDrawList *dl = ImGui::GetForegroundDrawList();
+ 	for (int i = 0; i < g_ntoasts; i++) {
+ 		const Toast &q = g_toasts[i];
+ 		const float in = g_has_window ? (float)fmin(1.0, (t - q.start) / 0.15) : 1.0f, a = (float)fmin(1.0, (q.until - t) / 0.4) * in;   /* (a headless dump: as it settles) */
+@@ -1430,8 +1435,12 @@
+ 			tx[k] = lx; ty_line[k] = (float)(lines - 1); lx += tok[k].w; if (lx > widest) widest = lx;
+ 		}
+ 		const float cw = widest + 2 * pad + edge + icon_space, ch = fmaxf(icon_size, (q.title[0] ? lh : 0) + lines * lh - (lh - fs)) + 2 * pad;
+-		const float x0 = w - fs * 0.75f - cw + (1 - in) * fs * 1.5f;
+-		const ImVec2 p0(x0, y), p1(x0 + cw, y + ch);
++        int corner=award?award_corner:0;bool left=corner&1,lower=corner&2;
++        float y=lower?cursors[corner]-ch:cursors[corner];
++        if(award)y=fmaxf(top,fminf(y,bottom-ch));
++        const float x0=left?fs*.75f-(1-in)*fs*1.5f:fmaxf(0,w-fs*.75f-cw+(1-in)*fs*1.5f);
++        if(award)dl->PushClipRect(ImVec2(0,top),ImVec2(w,hgt),true);
++        const ImVec2 p0(x0,y),p1(x0+cw,y+ch);
+ 		dl->AddRectFilled(p0, p1, award ? IM_COL32(22, 36, 56, (int)(a * 245)) : IM_COL32(18, 20, 26, (int)(a * 235)), fs * 0.4f);
+ 		dl->AddRectFilled(p0, ImVec2(p0.x + edge, p1.y), award ? award_color : IM_COL32(255, 186, 72, (int)(a * 255)), fs * 0.4f, ImDrawFlags_RoundCornersLeft);
+ 		dl->AddRect(p0, p1, IM_COL32(255, 255, 255, (int)(a * 40)), fs * 0.4f);
+@@ -1448,8 +1457,9 @@
+ 				dl->AddText(font, fs, ImVec2(at.x + cap_pad, at.y), IM_COL32(255, 255, 255, (int)(a * 255)), tok[k].s, tok[k].s + tok[k].n);
+ 			} else dl->AddText(font, fs, at, IM_COL32(232, 234, 240, (int)(a * 255)), tok[k].s, tok[k].s + tok[k].n);
+ 		}
+-		y = p1.y + fs * 0.5f;
+-	}
++        if(award)dl->PopClipRect();
++        cursors[corner]=lower?p0.y-fs*.5f:p1.y+fs*.5f;
++    }
+ }
+ /* Game > Pause (not the menu): the picture stays, with this over it */
+ static void build_pause_banner(float w, float hgt) {
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -453,6 +453,23 @@
+     if((*env)->ExceptionCheck(env))(*env)->ExceptionClear(env);
+     if(c)(*env)->DeleteLocalRef(env,c);(*env)->DeleteLocalRef(env,a);
+ }
++static uint64_t vita_trophy_vibration_stamp;
++void window_android_trophy_vibrate(void){
++    const char *enabled=getenv("VITANATIVE_TROPHY_VIBRATION");
++    if(enabled&&!strcmp(enabled,"1")&&!overlay_game_paused())
++        __atomic_store_n(&vita_trophy_vibration_stamp,now_us(),__ATOMIC_RELEASE);
++}
++static void vita_trophy_vibration_tick(void){
++    uint64_t stamp=__atomic_exchange_n(&vita_trophy_vibration_stamp,0,__ATOMIC_ACQ_REL),now=now_us();
++    if(!stamp||now<stamp||now-stamp>250000||overlay_game_paused())return;
++    JNIEnv *env=(JNIEnv*)SDL_GetAndroidJNIEnv();if(!env)return;
++    jobject a=(jobject)SDL_GetAndroidActivity();if(!a)return;
++    jclass c=(*env)->GetObjectClass(env,a);
++    jmethodID f=c?(*env)->GetMethodID(env,c,"onVitaTrophyVibration","()V"):0;
++    if(f&&!(*env)->ExceptionCheck(env))(*env)->CallVoidMethod(env,a,f);
++    if((*env)->ExceptionCheck(env))(*env)->ExceptionClear(env);
++    if(c)(*env)->DeleteLocalRef(env,c);(*env)->DeleteLocalRef(env,a);
++}
+ static void vita_rumble_tick(SDL_Gamepad *pad){
+     static uint64_t last,last_send;static int playing;
+     uint64_t now=now_us(),stamp=__atomic_load_n(&vita_rumble_stamp,__ATOMIC_ACQUIRE);
+@@ -1360,38 +1377,40 @@
+ static uint64_t vita_chime_phase, vita_chime_finish;
+ static unsigned vita_chime_epoch;
+ 
+-static unsigned vita_chime_frames = VITA_CHIME_FRAMES;
+-static int vita_chime_custom;
+-enum { VITA_CHIME_CUSTOM_LIMIT = VITA_CHIME_RATE, VITA_CHIME_CUSTOM_PEAK = 5500 };
+-static int16_t vita_chime_pcm[VITA_CHIME_CUSTOM_LIMIT];
+-
+-/* Run once on the launcher thread before the guest starts; never touch files in audio_output. */
+-static void vita_chime_load_config(void) {
+-	vita_chime_frames = VITA_CHIME_FRAMES;
+-	vita_chime_custom = 0;
+-	const char *path = getenv("VITANATIVE_TROPHY_CONFIG");
+-	if (!path || !*path) return;
+-	FILE *input = fopen(path, "rb");
+-	if (!input) return;
+-	uint8_t header[8];
+-	int ok = fread(header, 1, sizeof header, input) == sizeof header
+-		&& !memcmp(header, "VTC1", 4);
+-	const unsigned count = ok ? ((unsigned)header[4] | ((unsigned)header[5] << 8)
+-		| ((unsigned)header[6] << 16) | ((unsigned)header[7] << 24)) : 0;
+-	if (count > VITA_CHIME_CUSTOM_LIMIT) ok = 0;
+-	for (unsigned i = 0; ok && i < count; ++i) {
+-		int lo = fgetc(input), hi = fgetc(input);
+-		if (lo < 0 || hi < 0) { ok = 0; break; }
+-		int sample = lo | (hi << 8);
+-		if (sample >= 32768) sample -= 65536;
+-		if (sample < -VITA_CHIME_CUSTOM_PEAK || sample > VITA_CHIME_CUSTOM_PEAK) { ok = 0; break; }
+-		vita_chime_pcm[i] = (int16_t)sample;
+-	}
+-	if (ok && fgetc(input) == EOF && !ferror(input)) {
+-		vita_chime_custom = 1;
+-		vita_chime_frames = count;
+-	}
+-	fclose(input);
++enum { VITA_CHIME_CUSTOM_LIMIT=VITA_CHIME_RATE,VITA_CHIME_CUSTOM_PEAK=5500 };
++typedef struct {unsigned frames;int custom,present;int16_t pcm[VITA_CHIME_CUSTOM_LIMIT];} VitaChime;
++static VitaChime vita_chimes[5];
++static unsigned vita_chime_grade;
++static int vita_chime_volume=100;
++static const VitaChime *vita_chime_for(unsigned grade){
++    return grade>0&&grade<=4&&vita_chimes[grade].present?&vita_chimes[grade]:&vita_chimes[0];
++}
++static void vita_chime_load_one(VitaChime *cue,const char *path){
++    cue->frames=VITA_CHIME_FRAMES;cue->custom=0;cue->present=0;
++    if(!path||!*path)return;
++    if(!strcmp(path,"builtin")){cue->present=1;return;}
++    FILE *input=fopen(path,"rb");if(!input)return;
++    uint8_t header[8];
++    int ok=fread(header,1,sizeof header,input)==sizeof header&&!memcmp(header,"VTC1",4);
++    const unsigned count=ok?((unsigned)header[4]|((unsigned)header[5]<<8)|((unsigned)header[6]<<16)|((unsigned)header[7]<<24)):0;
++    if(count>VITA_CHIME_CUSTOM_LIMIT)ok=0;
++    for(unsigned i=0;ok&&i<count;i++){
++        int lo=fgetc(input),hi=fgetc(input);if(lo<0||hi<0){ok=0;break;}
++        int sample=lo|(hi<<8);if(sample>=32768)sample-=65536;
++        if(sample<-VITA_CHIME_CUSTOM_PEAK||sample>VITA_CHIME_CUSTOM_PEAK){ok=0;break;}
++        cue->pcm[i]=(int16_t)sample;
++    }
++    if(ok&&fgetc(input)==EOF&&!ferror(input)){cue->custom=1;cue->present=1;cue->frames=count;}
++    fclose(input);
++}
++static void vita_chime_load_config(void){
++    vita_chime_load_one(&vita_chimes[0],getenv("VITANATIVE_TROPHY_CONFIG"));
++    for(unsigned grade=1;grade<=4;grade++){
++        char key[64];snprintf(key,sizeof key,"VITANATIVE_TROPHY_TIER_%u",grade);
++        vita_chime_load_one(&vita_chimes[grade],getenv(key));
++    }
++    const char *volume=getenv("VITANATIVE_TROPHY_VOLUME");
++    int n=volume?atoi(volume):100;vita_chime_volume=n>=0&&n<=100?n:100;
+ }
+ 
+ static void vita_chime_log(const char *reason, int port) {
+@@ -1404,13 +1423,14 @@
+ 	__atomic_add_fetch(&vita_chime_cancel, 1, __ATOMIC_RELAXED);
+ }
+ 
+-__attribute__((visibility("hidden"))) void vita_trophy_chime_request(void) {
++__attribute__((visibility("hidden"))) void vita_trophy_chime_request(unsigned grade) {
++    if(grade>4)grade=0;
+ 	const char *override = getenv("VITANATIVE_TROPHY_SOUND");
+ 	if (__atomic_load_n(&vita_chime_ports, __ATOMIC_RELAXED) <= 0) {
+ 		vita_chime_log("suppressed-no-game-audio", 0);
+ 		return;
+ 	}
+-	if (!vita_chime_frames || __atomic_load_n(&vita_chime_background, __ATOMIC_RELAXED) || overlay_game_paused()
++	if (!vita_chime_for(grade)->frames || !vita_chime_volume || __atomic_load_n(&vita_chime_background, __ATOMIC_RELAXED) || overlay_game_paused()
+ 		|| !(vita_game_audio_volume() > 0.0f)
+ 		|| !(override ? strcmp(override, "0") != 0 : settings_int("trophy_sound", 1))) {
+ 		vita_chime_log("suppressed-by-audio-or-session-setting", 0);
+@@ -1418,7 +1438,7 @@
+ 	}
+ 	if (__atomic_load_n(&vita_chime_owner, __ATOMIC_RELAXED)) return;
+ 	uint64_t idle = 0;
+-	if (__atomic_compare_exchange_n(&vita_chime_pending, &idle, SDL_GetTicks() + 500,
++	if (__atomic_compare_exchange_n(&vita_chime_pending, &idle, ((SDL_GetTicks()+500)<<3)|grade,
+ 		false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+ 		vita_chime_log("queued", 0);
+ }
+@@ -1448,16 +1468,17 @@
+ 		return false;
+ 	}
+ 	if (!owner) {
+-		const uint64_t deadline = __atomic_exchange_n(&vita_chime_pending, 0, __ATOMIC_RELAXED);
+-		if (!deadline || SDL_GetTicks() > deadline) {
++		const uint64_t packed=__atomic_exchange_n(&vita_chime_pending,0,__ATOMIC_RELAXED);
++        const uint64_t deadline=packed>>3;
++        if (!deadline || SDL_GetTicks() > deadline) {
+ 			if (deadline) vita_chime_log("expired-no-pcm", 0);
+ 			pthread_mutex_unlock(&vita_chime_lock);
+ 			return false;
+ 		}
+ 		owner = dev;
+ 		__atomic_store_n(&vita_chime_owner, dev, __ATOMIC_RELAXED);
+-		vita_chime_phase = 0;
+-		vita_chime_finish = SDL_GetTicks() + 500 + vita_chime_frames / (VITA_CHIME_RATE / 1000);
++        vita_chime_grade=(unsigned)(packed&7);vita_chime_phase=0;
++        vita_chime_finish=SDL_GetTicks()+500+vita_chime_for(vita_chime_grade)->frames/(VITA_CHIME_RATE/1000);
+ 		vita_chime_log("mix-started", dev);
+ 	}
+ 	if (owner != dev) {
+@@ -1465,19 +1486,20 @@
+ 		return false;
+ 	}
+ 
++    const VitaChime *cue_config=vita_chime_for(vita_chime_grade);
+ 	const uint64_t step = ((uint64_t)VITA_CHIME_RATE << 32) / rate;
+ 	const uint8_t *src = buf;
+ 	const unsigned stride = channels * 2;
+ 	bool injected = false;
+-	while (bytes && (vita_chime_phase >> 32) < vita_chime_frames) {
++	while (bytes && (vita_chime_phase >> 32) < cue_config->frames) {
+ 		if (__atomic_load_n(&vita_chime_cancel, __ATOMIC_RELAXED) != epoch) break;
+ 		int16_t mixed[512 * 2];
+ 		unsigned frames = bytes / stride;
+ 		if (frames > 512) frames = 512;
+ 		unsigned n = 0;
+-		while (n < frames && (vita_chime_phase >> 32) < vita_chime_frames) {
++		while (n < frames && (vita_chime_phase >> 32) < cue_config->frames) {
+ 			const unsigned frame = (unsigned)(vita_chime_phase >> 32);
+-			const int cue = vita_chime_custom ? vita_chime_pcm[frame] : vita_trophy_chime_sample(frame);
++			const int cue=(cue_config->custom?cue_config->pcm[frame]:vita_trophy_chime_sample(frame))*vita_chime_volume/100;
+ 			vita_chime_phase += step;
+ 			for (unsigned c = 0; c < channels; ++c) {
+ 				int16_t sample;
+@@ -1500,7 +1522,7 @@
+ 		src += count;
+ 		bytes -= count;
+ 	}
+-	if ((vita_chime_phase >> 32) >= vita_chime_frames) {
++	if ((vita_chime_phase >> 32) >= cue_config->frames) {
+ 		vita_chime_log("mix-complete", dev);
+ 		__atomic_store_n(&vita_chime_owner, 0, __ATOMIC_RELAXED);
+ 	}
+@@ -3097,6 +3119,7 @@
+ 		}
+ #ifdef __ANDROID__
+         vita_rumble_tick(pad);
++        vita_trophy_vibration_tick();
+         if(__atomic_exchange_n(&vita_capture_request,0,__ATOMIC_ACQ_REL)){
+             extern void gfxcap_request(void);gfxcap_request();
+         }

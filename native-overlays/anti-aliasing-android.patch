@@ -1,0 +1,174 @@
+--- a/runtime/gfx/post.c
++++ b/runtime/gfx/post.c
+@@ -89,7 +89,9 @@
+ static SDL_GPUGraphicsPipeline *p_fxaa, *p_cas; static SDL_GPUTextureFormat cas_fmt = SDL_GPU_TEXTUREFORMAT_INVALID;
+ static SDL_GPUSampler *smp;
+ static SDL_GPUTexture *aa_tex, *out_tex; static uint32_t aa_w, aa_h, aa_l, out_w, out_h;
+-static int broken;   /* a creation failed: say so once and fall back to the plain blit for the rest of the run */
++/* One unsupported pass must not disable the other. Common resources still
++ * gate both, but a failed FXAA or CAS shader/pipeline is isolated. */
++static int broken_common, broken_fxaa, broken_cas_shader;
+ 
+ static SDL_GPUShader *shader(SDL_GPUDevice *gpu, const char *entry, SDL_GPUShaderStage stage) {
+ 	SDL_GPUShaderCreateInfo ci = {0};
+@@ -111,36 +113,58 @@
+ 	pi.target_info.color_target_descriptions = &ct; pi.target_info.num_color_targets = 1;
+ 	return gfx_pipeline_create(gpu, &pi);
+ }
+-static int setup(SDL_GPUDevice *gpu, SDL_GPUTextureFormat swap_fmt) {
+-	if (broken) return 0;
+-	if (!vs) {
+-		vs = shader(gpu, "post_vs", SDL_GPU_SHADERSTAGE_VERTEX); fs_fxaa = shader(gpu, "fxaa_fs", SDL_GPU_SHADERSTAGE_FRAGMENT); fs_cas = shader(gpu, "cas_fs", SDL_GPU_SHADERSTAGE_FRAGMENT);
+-		SDL_GPUSamplerCreateInfo sci = {0};
+-		sci.min_filter = sci.mag_filter = SDL_GPU_FILTER_LINEAR; sci.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+-		sci.address_mode_u = sci.address_mode_v = sci.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+-		smp = SDL_CreateGPUSampler(gpu, &sci);
+-		if (vs && fs_fxaa) p_fxaa = pipeline(gpu, fs_fxaa, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
+-		if (!vs || !fs_fxaa || !fs_cas || !smp || !p_fxaa) { SDL_Log("post: FXAA/CAS unavailable (%s): plain blit", SDL_GetError()); broken = 1; return 0; }
++static int setup_common(SDL_GPUDevice *gpu) {
++	if (broken_common) return 0;
++	if (!vs || !smp) {
++		if (!vs) vs = shader(gpu, "post_vs", SDL_GPU_SHADERSTAGE_VERTEX);
++		if (!smp) {
++			SDL_GPUSamplerCreateInfo sci = {0};
++			sci.min_filter = sci.mag_filter = SDL_GPU_FILTER_LINEAR; sci.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
++			sci.address_mode_u = sci.address_mode_v = sci.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
++			smp = SDL_CreateGPUSampler(gpu, &sci);
++		}
++		if (!vs || !smp) { SDL_Log("post: common resources unavailable (%s): plain blit", SDL_GetError()); broken_common = 1; return 0; }
++	}
++	return 1;
++}
++static int setup_fxaa(SDL_GPUDevice *gpu) {
++	if (broken_fxaa || !setup_common(gpu)) return 0;
++	if (!p_fxaa) {
++		fs_fxaa = shader(gpu, "fxaa_fs", SDL_GPU_SHADERSTAGE_FRAGMENT);
++		if (fs_fxaa) p_fxaa = pipeline(gpu, fs_fxaa, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
++		if (!p_fxaa) { SDL_Log("post: FXAA unavailable (%s): skip this pass", SDL_GetError()); broken_fxaa = 1; return 0; }
++	}
++	return 1;
++}
++static int setup_cas(SDL_GPUDevice *gpu, SDL_GPUTextureFormat swap_fmt) {
++	if (broken_cas_shader || !setup_common(gpu)) return 0;
++	if (!fs_cas) {
++		fs_cas = shader(gpu, "cas_fs", SDL_GPU_SHADERSTAGE_FRAGMENT);
++		if (!fs_cas) { SDL_Log("post: CAS shader unavailable (%s): skip this pass", SDL_GetError()); broken_cas_shader = 1; return 0; }
+ 	}
+ 	if (cas_fmt != swap_fmt) {
+ 		if (p_cas) SDL_ReleaseGPUGraphicsPipeline(gpu, p_cas);
+ 		p_cas = pipeline(gpu, fs_cas, swap_fmt); cas_fmt = swap_fmt;
+-		if (!p_cas) { SDL_Log("post: CAS pipeline unavailable (%s): plain blit", SDL_GetError()); broken = 1; return 0; }
+-	}
+-	return 1;
++		if (!p_cas) SDL_Log("post: CAS pipeline unavailable (%s): skip this pass", SDL_GetError());
++	}
++	return p_cas != NULL;
+ }
+ static SDL_GPUTexture *ensure(SDL_GPUDevice *gpu, SDL_GPUTexture **t, uint32_t *tw, uint32_t *th, uint32_t *tl, uint32_t w, uint32_t h, uint32_t levels) {
+-	if (*t && *tw == w && *th == h && (!tl || *tl == levels)) return *t;
++	/* A failed allocation is retried only at a different size/level count
++	 * (or a fresh process), not every frame under memory pressure. */
++	if (*tw == w && *th == h && (!tl || *tl == levels)) return *t;
+ 	if (*t) SDL_ReleaseGPUTexture(gpu, *t);
+ 	SDL_GPUTextureCreateInfo ci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+ 		.width = w, .height = h, .layer_count_or_depth = 1, .num_levels = levels, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+ 	*t = SDL_CreateGPUTexture(gpu, &ci); *tw = w; *th = h; if (tl) *tl = levels;
+ 	return *t;
+ }
+-static void pass(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *dst, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *p, SDL_GPUTexture *src,
++static int pass(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *dst, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *p, SDL_GPUTexture *src,
+                  float vx, float vy, float vw, float vh, float sharp) {
++	if (!cmd || !dst || !p || !src || !smp || vw < 1 || vh < 1) return 0;
+ 	SDL_GPUColorTargetInfo ct = { .texture = dst, .load_op = load, .store_op = SDL_GPU_STOREOP_STORE, .clear_color = { 0, 0, 0, 1 } };
+ 	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
++	if (!rp) return 0;
+ 	SDL_GPUViewport v = { vx, vy, vw, vh, 0.0f, 1.0f }; SDL_SetGPUViewport(rp, &v);
+ 	SDL_BindGPUGraphicsPipeline(rp, p);
+ 	SDL_GPUTextureSamplerBinding b = { .texture = src, .sampler = smp }; SDL_BindGPUFragmentSamplers(rp, 0, &b, 1);
+@@ -148,6 +172,7 @@
+ 	SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
+ 	SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+ 	SDL_EndGPURenderPass(rp);
++	return 1;
+ }
+ 
+ /* the frame src (sw x sh, `levels` mip levels: window.c gives a frame over twice the window's size a mip
+@@ -158,7 +183,18 @@
+                  float px, float py, float pw, float ph, SDL_GPUTexture *swap, SDL_GPUTextureFormat swap_fmt, float dx, float dy, float dw, float dh) {
+ 	const char *e = getenv("RECOMP_POST_AA"), *k = getenv("RECOMP_SHARPEN");
+ 	extern int gfx_gpu_fsr_active(void);
+-	int aa = e ? atoi(e) != 0 : settings_int("post_aa", 1) != 0 && !gfx_gpu_fsr_active();   /* (FSR anti-aliases the 3D frame itself: FXAA over it would only blur) */
++	int aa = e ? atoi(e) != 0 : settings_int("post_aa", 1) != 0 && !gfx_gpu_fsr_active();
++#ifdef __ANDROID__
++	/* Launch choices affect only the supplemental frame pass, never guest
++	 * sample grids. An explicit FXAA request must still respect actual FSR. */
++	const char *mode = getenv("VITANATIVE_POST_AA_MODE");
++	if (mode && !strcmp(mode, "2")) aa = 1;
++	else if (mode && (!strcmp(mode, "1") || !strcmp(mode, "3"))) aa = 0;
++	if (aa && gfx_gpu_fsr_active()) {
++		static int said; if (!said++) SDL_Log("post: FXAA suppressed while temporal FSR is active");
++		aa = 0;
++	}
++#endif
+ 	float sharp = k ? (float)atof(k) : (float)settings_float("sharpen", 0.35);
+ 	static int vita_rcas = -1;
+     if (vita_rcas < 0) {
+@@ -167,29 +203,38 @@
+     }
+     if (vita_rcas && gfx_gpu_fsr_active()) sharp = 0;
+     if (sharp < 0) sharp = 0; if (sharp > 1) sharp = 1;
+-	if ((!aa && sharp <= 0) || !src || dw < 1 || dh < 1 || !setup(gpu, swap_fmt)) return 0;
++	if (!gpu || !cmd || !src || !swap || !sw || !sh || !levels || dw < 1 || dh < 1) return 0;
++	if (aa && !setup_fxaa(gpu)) aa = 0;
++	if (sharp > 0 && !setup_cas(gpu, swap_fmt)) sharp = 0;
++	if (!aa && sharp <= 0) return 0;
+ 	SDL_GPUTexture *cur = src;
+-	if (aa) {   /* FXAA at the frame's own resolution, into a copy with the same mip levels (rebuilt from it) */
+-		if (!ensure(gpu, &aa_tex, &aa_w, &aa_h, &aa_l, sw, sh, levels)) return 0;
+-		pass(cmd, aa_tex, SDL_GPU_LOADOP_DONT_CARE, p_fxaa, src, 0, 0, (float)sw, (float)sh, 0);
+-		if (levels > 1) SDL_GenerateMipmapsForGPUTexture(cmd, aa_tex);
+-		cur = aa_tex;
++	if (aa) {   /* FXAA at the frame's own resolution, into a copy with the same mip levels. */
++		if (ensure(gpu, &aa_tex, &aa_w, &aa_h, &aa_l, sw, sh, levels)
++				&& pass(cmd, aa_tex, SDL_GPU_LOADOP_DONT_CARE, p_fxaa, src, 0, 0, (float)sw, (float)sh, 0)) {
++			if (levels > 1) SDL_GenerateMipmapsForGPUTexture(cmd, aa_tex);
++			cur = aa_tex;
++		} else {
++			static int said; if (!said++) SDL_Log("post: FXAA target/pass unavailable; use the original frame");
++		}
+ 	}
+ 	uint32_t lv = 0;   /* the smallest level still at least the size it is drawn at (as window.c's own blit) */
+ 	while (lv + 1 < levels && ph / (float)(2u << lv) >= dh && pw / (float)(2u << lv) >= dw) lv++;
+-	if (sharp <= 0) {   /* AA only: the scaled blit straight into the swapchain */
+-		SDL_GPUBlitInfo bl = { .source = { .texture = cur, .mip_level = lv, .x = (Uint32)px >> lv, .y = (Uint32)py >> lv, .w = (Uint32)pw >> lv, .h = (Uint32)ph >> lv },
+-			.destination = { .texture = swap, .x = (Uint32)dx, .y = (Uint32)dy, .w = (Uint32)dw, .h = (Uint32)dh },
+-			.load_op = SDL_GPU_LOADOP_CLEAR, .clear_color = { 0, 0, 0, 1 }, .filter = SDL_GPU_FILTER_LINEAR };
+-		SDL_BlitGPUTexture(cmd, &bl);
+-		return 1;
+-	}
+-	/* sharpening at output resolution: scale into a window-sized copy, then CAS into the swapchain's rect */
+-	uint32_t ow = (uint32_t)(dw + 0.5f), oh = (uint32_t)(dh + 0.5f);
+-	if (!ensure(gpu, &out_tex, &out_w, &out_h, NULL, ow, oh, 1)) return 0;
++	/* CAS at output resolution when available; failure leaves a successful
++	 * FXAA result usable. Otherwise let the caller perform its normal blit. */
++	if (sharp > 0) {
++		uint32_t ow = (uint32_t)(dw + 0.5f), oh = (uint32_t)(dh + 0.5f);
++		if (ensure(gpu, &out_tex, &out_w, &out_h, NULL, ow, oh, 1)) {
++			SDL_GPUBlitInfo bl = { .source = { .texture = cur, .mip_level = lv, .x = (Uint32)px >> lv, .y = (Uint32)py >> lv, .w = (Uint32)pw >> lv, .h = (Uint32)ph >> lv },
++				.destination = { .texture = out_tex, .w = ow, .h = oh }, .load_op = SDL_GPU_LOADOP_DONT_CARE, .filter = SDL_GPU_FILTER_LINEAR };
++			SDL_BlitGPUTexture(cmd, &bl);
++			if (pass(cmd, swap, SDL_GPU_LOADOP_CLEAR, p_cas, out_tex, dx, dy, (float)ow, (float)oh, sharp)) return 1;
++		}
++		static int said; if (!said++) SDL_Log("post: CAS target/pass unavailable; skip sharpening");
++	}
++	if (cur == src) return 0;
+ 	SDL_GPUBlitInfo bl = { .source = { .texture = cur, .mip_level = lv, .x = (Uint32)px >> lv, .y = (Uint32)py >> lv, .w = (Uint32)pw >> lv, .h = (Uint32)ph >> lv },
+-		.destination = { .texture = out_tex, .w = ow, .h = oh }, .load_op = SDL_GPU_LOADOP_DONT_CARE, .filter = SDL_GPU_FILTER_LINEAR };
++		.destination = { .texture = swap, .x = (Uint32)dx, .y = (Uint32)dy, .w = (Uint32)dw, .h = (Uint32)dh },
++		.load_op = SDL_GPU_LOADOP_CLEAR, .clear_color = { 0, 0, 0, 1 }, .filter = SDL_GPU_FILTER_LINEAR };
+ 	SDL_BlitGPUTexture(cmd, &bl);
+-	pass(cmd, swap, SDL_GPU_LOADOP_CLEAR, p_cas, out_tex, dx, dy, (float)ow, (float)oh, sharp);
+-	return 1;
+-}
++	return 1;
++}

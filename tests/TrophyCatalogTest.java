@@ -22,6 +22,9 @@ public final class TrophyCatalogTest {
             System.arraycopy("NTR1".getBytes(StandardCharsets.US_ASCII), 0, data, 0, 4);
             data[8] = 2;
             data[19] = -128;
+            long seconds=1_700_000_000L;
+            java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    .putLong(20+33*8,Vita3kTrophyMerge.RTC_EPOCH+seconds*1_000_000L);
             Path state = progress.resolve(set + ".dat");
             Files.write(state, data);
             var main = TrophyCatalog.read(catalog, progress);
@@ -30,6 +33,8 @@ public final class TrophyCatalogTest {
                     main.trophies().get(0).state() == TrophyCatalog.State.LOCKED, "decoded locked trophy");
             check(main.trophies().get(1).name().equals("Secret title") &&
                     main.trophies().get(1).state() == TrophyCatalog.State.UNLOCKED, "unlocked secret");
+            check(main.trophies().get(1).unlockedAtMillis()==1_700_000_000_000L
+                    &&main.trophies().get(2).unlockedAtMillis()==null,"RTC date decoded and unknown date retained");
             check(main.trophies().get(2).id() == 127 && main.trophies().get(2).state() == TrophyCatalog.State.UNLOCKED,
                     "high bit flag");
             var isolated = TrophyCatalog.read(catalog, other);
@@ -57,7 +62,7 @@ public final class TrophyCatalogTest {
             check(TrophyCatalog.read(dir.resolve("missing"), other).trophies().isEmpty(), "empty title");
         } finally {
             try (var paths = Files.walk(dir)) {
-                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) Files.delete(path);
             }
         }
     }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pipeline_cache_title">Vulkan pipeline caches</string>
+    <string name="pipeline_cache_clear">Clear pipeline binaries</string>
+    <string name="pipeline_cache_cleared">Removed %1$d pipeline cache files. Shader archives, recipes and saves kept.</string>
+    <string name="pipeline_cache_supported">Verified cache-capable Vulkan runtime. The driver validates device, version, UUID and payload on use.</string>
+    <string name="pipeline_cache_missing">Persistent driver pipeline binaries need a verified patched SDL runtime. Recipe preparation is still available.</string>
+    <string name="pipeline_cache_summary">%1$d pipeline files, %2$s; %3$d structurally readable headers. Actual driver compatibility is checked at launch. Clearing removes only driver binaries, not shader archives, recipes, training data or saves.</string>
+    <string name="pipeline_prepare_help">Recorded (default) prepares previously encountered configurations. Predicted adds likely combinations. On demand avoids proactive pipelines; compatible driver caches remain separate. Intensity controls the shared shader/pipeline work needed for preparation.</string>
+    <string name="pipeline_intensity">Pipeline preparation intensity</string>
+    <string name="pipeline_startup">Pipeline preparation timing</string>
+    <string name="pipeline_before_game">Before gameplay (bounded)</string>
+    <string name="pipeline_background">Background only</string>
+    <string name="pipeline_prelaunch_missing">Pre-game preparation and independent shader/pipeline replay need the rebuilt native runtime. This runtime prepares recorded pipelines during gameplay.</string>
+</resources>

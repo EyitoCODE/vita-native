@@ -1,0 +1,253 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -90,6 +90,114 @@
+ 	return v || (!off && metrics_costs_wanted());   /* (the full overlay shows the build and wait times: on while it does) */
+ }
+ static uint64_t us_now(void) { return timing_on() ? plat_now_us() : 0; }
++/* BEGIN VN_GPU_SUBMIT_DIAG: pure bounded diagnostic counters, renderer serialized.
++ * No fences/polls or driver calls. Caller supplies only already-observed host times. */
++#define GSD_EVENTS 32u
++#define GSD_SAMPLE_MAX 512u
++#define GSD_MAX_US UINT64_C(30000000)
++#define GSD_MAX_FRAMES UINT64_C(900)
++typedef struct { uint64_t serial,frame,begin,record,submit,cpu0,cpu_ns,join,build; unsigned kind,draws,events; } GsdCmd;
++typedef struct { uint64_t type,serial,frame,t0,t1,t2,cpu,x,y,z,flags; } GsdEvent;
++typedef struct {
++    uint64_t attempt[2],submitted[2],failed[2],samples[2],record_us[2],record_cpu_ns[2],submit_us[2];
++    uint64_t join_us,build_us,ring_adds,ring_before_sum,ring_after_sum,ring_before_max,ring_after_max;
++    uint64_t complete,age_us,age_max,query_complete,capacity_complete,overlap_complete,wait_fail;
++    uint64_t ds_wait_n,ds_wait_us,ds_split_n,ds_prefix_us,ds_tail_us,ds_ready;
++    GsdEvent ev[GSD_EVENTS]; unsigned nev;uint64_t event_drops;
++} GsdWindow;
++typedef struct {
++    int active,started,ended,final_pending; uint64_t start_us,start_frame,window_us,window_frame,serial,selected,report_seq;
++    GsdWindow win;
++} GsdState;
++static uint64_t gsd_delta(uint64_t a,uint64_t b){return b>=a?b-a:0;}
++static void gsd_end(GsdState*s){if(s->active){s->active=0;s->ended=1;s->final_pending=1;}}
++static int gsd_start(GsdState*s,int requested,int perf,int eligible,uint64_t frame,uint64_t now){
++    if(s->started||s->ended||!requested||!perf)return 0;
++    s->started=1;if(!eligible){s->ended=1;return 0;}
++    s->active=1;s->start_us=s->window_us=now;s->start_frame=s->window_frame=frame;return 1;
++}
++static int gsd_check(GsdState*s,int log,uint64_t frame,uint64_t now){
++    if(!s->active)return 0;
++    if(!log||now<s->start_us||frame<s->start_frame||now-s->start_us>=GSD_MAX_US||frame-s->start_frame>=GSD_MAX_FRAMES){gsd_end(s);return 0;}return 1;
++}
++/* Shared durable Off generation: discard pending interval, never reactivate. */
++static int gsd_generation(GsdState*s,uint64_t captured,uint64_t current){
++    if(captured==current)return 1;
++    gsd_end(s);memset(&s->win,0,sizeof s->win);s->final_pending=0;return 0;
++}
++/* At most one selected sample per complete block of sixteen attempts;
++ * fixed offset within each block varied by a deterministic hash. */
++static int gsd_selected(uint64_t seq){uint32_t k=(uint32_t)((seq-1)>>4);k^=k>>16;k*=0x7feb352du;k^=k>>15;k*=0x846ca68bu;k^=k>>16;return (unsigned)((seq-1)&15u)==(k&15u);}
++static GsdCmd gsd_begin(GsdState*s,unsigned kind,uint64_t frame,uint64_t now,unsigned draws,unsigned events){
++    GsdCmd c={0};c.kind=kind;if(!s->active||kind>1)return c;
++    s->win.attempt[kind]++;uint64_t seq=++s->serial;
++    if(s->selected>=GSD_SAMPLE_MAX||!gsd_selected(seq))return c;
++    s->selected++;c.serial=seq;c.frame=frame;c.begin=now;c.draws=draws;c.events=events;return c;
++}
++static void gsd_event(GsdState*s,GsdEvent e){if(s->win.nev<GSD_EVENTS)s->win.ev[s->win.nev++]=e;else s->win.event_drops++;}
++static void gsd_submission(GsdState*s,GsdCmd*c,int ok,unsigned backlog){if(!s->active||c->kind>1)return;
++    if(ok)s->win.submitted[c->kind]++;else s->win.failed[c->kind]++;
++    if(!c->serial)return;
++    unsigned k=c->kind;
++    s->win.samples[k]++;s->win.record_us[k]+=gsd_delta(c->begin,c->record);s->win.record_cpu_ns[k]+=c->cpu_ns;s->win.submit_us[k]+=gsd_delta(c->record,c->submit);
++    s->win.join_us+=c->join;s->win.build_us+=c->build;
++    gsd_event(s,(GsdEvent){1+k,c->serial,c->frame,c->begin,c->record,c->submit,c->cpu_ns,c->draws,c->events,backlog,(unsigned)ok});
++}
++static void gsd_backlog(GsdState*s,unsigned before,unsigned after){if(!s->active)return;s->win.ring_adds++;s->win.ring_before_sum+=before;s->win.ring_after_sum+=after;if(before>s->win.ring_before_max)s->win.ring_before_max=before;if(after>s->win.ring_after_max)s->win.ring_after_max=after;}
++/* Ring completion is an observation, not GPU execution duration. Reason: query=1, capacity=2, overlap=3. */
++static void gsd_completion(GsdState*s,uint64_t serial,uint64_t frame,uint64_t submit,uint64_t now,unsigned reason,int ok,unsigned backlog){
++    if(!s->active||!serial)return;
++    if(ok){uint64_t age=gsd_delta(submit,now);s->win.complete++;s->win.age_us+=age;if(age>s->win.age_max)s->win.age_max=age;if(reason==1)s->win.query_complete++;else if(reason==2)s->win.capacity_complete++;else if(reason==3)s->win.overlap_complete++;}else s->win.wait_fail++;
++    gsd_event(s,(GsdEvent){3,serial,frame,submit,now,0,0,reason,(unsigned)ok,backlog,0});
++}
++static void gsd_ds_wait(GsdState*s,const GsdCmd*c,uint64_t begin,uint64_t end,uint64_t split,int valid,int ready,unsigned planes,int waited){if(!s->active||!c->serial)return;
++    s->win.ds_wait_n++;s->win.ds_wait_us+=gsd_delta(begin,end);if(valid){s->win.ds_split_n++;s->win.ds_prefix_us+=gsd_delta(begin,split);s->win.ds_tail_us+=gsd_delta(split,end);s->win.ds_ready+=!!ready;}
++    gsd_event(s,(GsdEvent){4,c->serial,c->frame,begin,end,valid?split:0,0,(unsigned)valid,(unsigned)ready,planes,(unsigned)waited});
++}
++#define GSU(x) (unsigned long long)(x)
++/* Numeric-only bounded records. One line per reporting interval, latest slot may overwrite;
++ * serial/report sequence/capped dropped counts make missing samples visible. */
++static int gsd_report(GsdState*s,uint64_t frame,uint64_t now,char*out,size_t cap){if(!s->started||(!s->active&&!s->final_pending)||cap<2)return 0;
++    if(!s->final_pending&&gsd_delta(s->window_us,now)<1000000&&gsd_delta(s->window_frame,frame)<60)return 0;
++    GsdWindow*w=&s->win;uint64_t seq=++s->report_seq;
++    int n=snprintf(out,cap,"seq=%llu frame0=%llu frame1=%llu us0=%llu us1=%llu final=%u serial=%llu selected_total=%llu batch_attempt=%llu ds_attempt=%llu batch_submit=%llu ds_submit=%llu batch_fail=%llu ds_fail=%llu batch_samples=%llu ds_samples=%llu batch_record_us=%llu ds_record_us=%llu batch_record_cpu_ns=%llu ds_record_cpu_ns=%llu batch_submit_us=%llu ds_submit_us=%llu fetch_join_us=%llu post_join_prepare_us=%llu ring_adds=%llu ring_before_sum=%llu ring_after_sum=%llu ring_before_max=%llu ring_after_max=%llu known_complete=%llu known_age_us=%llu known_age_max=%llu query_complete=%llu capacity_complete=%llu overlap_complete=%llu wait_fail=%llu ds_wait_n=%llu ds_wait_us=%llu ds_split_n=%llu ds_prefix_us=%llu ds_tail_us=%llu ds_ready=%llu event_drops=%llu ev_n=%u",
++        GSU(seq),GSU(s->window_frame),GSU(frame),GSU(s->window_us),GSU(now),(unsigned)s->final_pending,GSU(s->serial),GSU(s->selected),GSU(w->attempt[0]),GSU(w->attempt[1]),GSU(w->submitted[0]),GSU(w->submitted[1]),GSU(w->failed[0]),GSU(w->failed[1]),GSU(w->samples[0]),GSU(w->samples[1]),GSU(w->record_us[0]),GSU(w->record_us[1]),GSU(w->record_cpu_ns[0]),GSU(w->record_cpu_ns[1]),GSU(w->submit_us[0]),GSU(w->submit_us[1]),GSU(w->join_us),GSU(w->build_us),GSU(w->ring_adds),GSU(w->ring_before_sum),GSU(w->ring_after_sum),GSU(w->ring_before_max),GSU(w->ring_after_max),GSU(w->complete),GSU(w->age_us),GSU(w->age_max),GSU(w->query_complete),GSU(w->capacity_complete),GSU(w->overlap_complete),GSU(w->wait_fail),GSU(w->ds_wait_n),GSU(w->ds_wait_us),GSU(w->ds_split_n),GSU(w->ds_prefix_us),GSU(w->ds_tail_us),GSU(w->ds_ready),GSU(w->event_drops),w->nev);
++    if(n<0||(size_t)n>=cap)return 0;
++    for(unsigned i=0;i<w->nev;i++){GsdEvent*e=&w->ev[i];char one[272];int k=snprintf(one,sizeof one," ev%u=%llu_%llu_%llu_%llu_%llu_%llu_%llu_%llu_%llu_%llu_%llu",i,GSU(e->type),GSU(e->serial),GSU(e->frame),GSU(e->t0),GSU(e->t1),GSU(e->t2),GSU(e->cpu),GSU(e->x),GSU(e->y),GSU(e->z),GSU(e->flags));if(k<0||(size_t)k>=sizeof one||(size_t)n+(size_t)k+32>=cap){int z=snprintf(out+n,cap-(size_t)n," truncated=%u",w->nev-i);if(z>0&&(size_t)z<cap-(size_t)n)n+=z;break;}memcpy(out+n,one,(size_t)k+1);n+=k;}
++    memset(w,0,sizeof *w);s->window_us=now;s->window_frame=frame;s->final_pending=0;return 1;
++}
++#undef GSU
++/* END VN_GPU_SUBMIT_DIAG */
++
++static GsdState gpu_submit_diag;
++static uint64_t gpu_submit_frame;
++static uint64_t gpu_submit_generation,gpu_submit_arm_us;
++extern __attribute__((visibility("hidden"))) uint64_t metrics_gpu_attribution_generation(void);
++extern __attribute__((visibility("hidden"))) uint64_t metrics_gpu_attribution_arm_us(void);
++extern __attribute__((visibility("hidden"))) uint64_t metrics_gpu_attribution_begin(void);
++extern __attribute__((visibility("hidden"))) void metrics_set_gpu_submit_detail(uint64_t generation,uint64_t serial,const char *line);
++static int gpu_submit_current(void) {
++    if(!gpu_submit_diag.active)return 0;
++    if(!gsd_generation(&gpu_submit_diag,gpu_submit_generation,metrics_gpu_attribution_generation()))return 0;
++    return gsd_check(&gpu_submit_diag,metrics_perflog_on(),gpu_submit_frame,plat_now_us());
++}
++static uint64_t gpu_submit_cpu_ns(void) {
++#ifdef CLOCK_THREAD_CPUTIME_ID
++    struct timespec t;if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)==0)return (uint64_t)t.tv_sec*1000000000ull+t.tv_nsec;
++#endif
++    return 0;
++}
++static GsdCmd gpu_submit_begin(unsigned kind,unsigned draws,unsigned events) {
++    GsdCmd c={0};c.kind=kind;if(!gpu_submit_current())return c;
++    uint64_t now=plat_now_us();
++    c=gsd_begin(&gpu_submit_diag,kind,gpu_submit_frame,now,draws,events);if(c.serial)c.cpu0=gpu_submit_cpu_ns();return c;
++}
++static void gpu_submit_join(GsdCmd*c){if(c->serial&&gpu_submit_current())c->join=gsd_delta(c->begin,plat_now_us());}
++static void gpu_submit_build(GsdCmd*c){if(c->serial&&gpu_submit_current())c->build=gsd_delta(c->begin+c->join,plat_now_us());}
++static void gpu_submit_before(GsdCmd*c){if(c->serial&&gpu_submit_current()){c->record=plat_now_us();uint64_t ns=gpu_submit_cpu_ns();c->cpu_ns=c->cpu0&&ns?gsd_delta(c->cpu0,ns):0;}}
++static void gpu_submit_after(GsdCmd*c,int ok,unsigned backlog){if(!gpu_submit_current()){c->serial=0;return;}if(c->serial)c->submit=plat_now_us();gsd_submission(&gpu_submit_diag,c,ok,backlog);}
++static void gpu_submit_known(uint64_t serial,uint64_t frame,uint64_t when,unsigned reason,int ok,unsigned backlog){if(serial&&gpu_submit_current())gsd_completion(&gpu_submit_diag,serial,frame,when,plat_now_us(),reason,ok,backlog);}
++
+ static uint32_t n_shader_builds, n_vring_wraps;
+ /* RECOMP_HITCH_LOG=ms (display.c): a presented frame longer than that logs what the renderer did in it.
+  * These count this frame's first-use work (a shader translated, cross-compiled and compiled; a pipeline
+@@ -164,7 +272,7 @@
+  * present can free -- and present was waiting on the renderer lock for this draw. */
+ static SDL_GPUDevice *gpu(void);
+ #define RING_FENCES 64
+-typedef struct { SDL_GPUFence *f; uint32_t vlo, vhi, ilo, ihi, wlo, whi; uint64_t vlap, ilap, wlap; } RingFence;   /* the words [lo, hi) of each ring its draws' records occupy, and in which lap of that ring */
++typedef struct { SDL_GPUFence *f; uint32_t vlo, vhi, ilo, ihi, wlo, whi; uint64_t vlap, ilap, wlap; uint64_t diag_serial,diag_frame,diag_submit; } RingFence;   /* the words [lo, hi) of each ring its draws' records occupy, and in which lap of that ring */
+ static RingFence ring_fences[RING_FENCES]; static int n_ring_fences;
+ static uint64_t vring_lap, iring_lap, wring_lap;
+ /* Diagnostic-only attribution of the mandatory synchronous DS fence.
+@@ -195,14 +303,16 @@
+         (unsigned long long)ds_stat.prefix_max_us,(unsigned long long)ds_stat.tail_max_us);
+     metrics_set_gpu_ds_detail(line);memset(&ds_stat,0,sizeof ds_stat);
+ }   /* each ring's lap: bumped at its wrap */
+-static void ring_fence_add(SDL_GPUFence *f, uint32_t vlo, uint32_t vhi, uint32_t ilo, uint32_t ihi, uint32_t wlo, uint32_t whi) {
++static void ring_fence_add(SDL_GPUFence *f, uint32_t vlo, uint32_t vhi, uint32_t ilo, uint32_t ihi, uint32_t wlo, uint32_t whi,const GsdCmd *diag) {
+ 	if (!f) return;
++    unsigned diag_before=(unsigned)n_ring_fences;
+     ++ds_ring_serial;
+ 	int k = 0;   /* drop the completed ones first */
+-	for (int i = 0; i < n_ring_fences; i++) { if (SDL_QueryGPUFence(gpu(), ring_fences[i].f)) SDL_ReleaseGPUFence(gpu(), ring_fences[i].f); else ring_fences[k++] = ring_fences[i]; }
++	for (int i = 0; i < n_ring_fences; i++) { if (SDL_QueryGPUFence(gpu(), ring_fences[i].f)) { RingFence *r=&ring_fences[i];gpu_submit_known(r->diag_serial,r->diag_frame,r->diag_submit,1,1,(unsigned)n_ring_fences); SDL_ReleaseGPUFence(gpu(), r->f); } else ring_fences[k++] = ring_fences[i]; }
+ 	n_ring_fences = k;
+-	if (n_ring_fences == RING_FENCES) { SDL_WaitForGPUFences(gpu(), true, &ring_fences[0].f, 1); SDL_ReleaseGPUFence(gpu(), ring_fences[0].f); memmove(ring_fences, ring_fences + 1, sizeof ring_fences[0] * (size_t)--n_ring_fences); }
+-	ring_fences[n_ring_fences++] = (RingFence){ f, vlo, vhi, ilo, ihi, wlo, whi, vring_lap, iring_lap, wring_lap };
++	if (n_ring_fences == RING_FENCES) { int ok=SDL_WaitForGPUFences(gpu(), true, &ring_fences[0].f, 1); RingFence*r=&ring_fences[0];gpu_submit_known(r->diag_serial,r->diag_frame,r->diag_submit,2,ok,(unsigned)n_ring_fences);SDL_ReleaseGPUFence(gpu(), r->f); memmove(ring_fences, ring_fences + 1, sizeof ring_fences[0] * (size_t)--n_ring_fences); }
++	ring_fences[n_ring_fences++] = (RingFence){ f, vlo, vhi, ilo, ihi, wlo, whi, vring_lap, iring_lap, wring_lap, diag->serial,diag->frame,diag->submit };
++    if(gpu_submit_current())gsd_backlog(&gpu_submit_diag,diag_before,(unsigned)n_ring_fences);
+ }
+ /* Before the CPU writes words [pos, pos+n) of the vertex (ring 0), index (ring 1) or LDST window (ring 2) ring: wait for the scene
+  * command buffers of an EARLIER lap whose records are still there -- the previous lap's draws over that
+@@ -219,7 +329,7 @@
+ 		RingFence *r = &ring_fences[i];
+ 		uint64_t rlap = ring == 2 ? r->wlap : ring ? r->ilap : r->vlap; uint32_t lo = ring == 2 ? r->wlo : ring ? r->ilo : r->vlo, hi = ring == 2 ? r->whi : ring ? r->ihi : r->vhi;
+ 		if (all || (rlap < lap && lo < hi && lo < pos + n && hi > pos)) {
+-			uint64_t t0 = us_now(); SDL_WaitForGPUFences(gpu(), true, &r->f, 1); t_ring_wait += us_now() - t0; n_ring_waits++;
++			uint64_t t0 = us_now(); int ok=SDL_WaitForGPUFences(gpu(), true, &r->f, 1); t_ring_wait += us_now() - t0; n_ring_waits++;gpu_submit_known(r->diag_serial,r->diag_frame,r->diag_submit,3,ok,(unsigned)n_ring_fences);
+ 			SDL_ReleaseGPUFence(gpu(), r->f);
+ 		} else ring_fences[k++] = *r;
+ 	}
+@@ -1538,6 +1648,40 @@
+ 	return h;
+ }
+ static uint64_t gpu_frame_no;   /* counts presents: an unwatched texture's content is checked once per frame (see get_texture) */
++static int gpu_submit_eligible(void) {
++#ifdef __ANDROID__
++    const char *dv=gpu()?SDL_GetGPUDeviceDriver(gpu()):0;
++    const char *name=gpu()?SDL_GetStringProperty(SDL_GetGPUDeviceProperties(gpu()),SDL_PROP_GPU_DEVICE_NAME_STRING,""):"";
++    return dv&&!strcmp(dv,"vulkan")&&name&&(strstr(name,"Adreno")||strstr(name,"ADRENO"))&&vk_accuracy_single_vendor==0x5143u&&vk_vendor_id==0x5143u&&!getenv("NATIV_CUSTOM_VULKAN")&&!getenv("SDL_VULKAN_LIBRARY")&&!getenv("VITANATIVE_FETCH_COPY_ONCE");
++#else
++    return gpu()&&SDL_GetGPUDeviceDriver(gpu())&&!strcmp(SDL_GetGPUDeviceDriver(gpu()),"vulkan");
++#endif
++}
++static void gpu_submit_diag_present(uint64_t frame){
++    static int requested=-1;if(requested<0){
++#ifdef __ANDROID__
++        const char *v=getenv("VITANATIVE_GPU_ATTRIBUTION_ONCE");
++#else
++        const char *v=getenv("RECOMP_GPU_SUBMIT_DIAG");
++#endif
++        requested=v&&!strcmp(v,"1");if(requested)gpu_submit_arm_us=metrics_gpu_attribution_arm_us();
++    }
++    if(!requested||(!gpu_submit_diag.active&&gpu_submit_diag.ended&&!gpu_submit_diag.final_pending))return;
++    gpu_submit_frame=frame;int perf=metrics_perflog_on();
++    if(!perf&&!gpu_submit_diag.started)return;
++    uint64_t now=plat_now_us();
++    if(!gpu_submit_diag.started){
++        if(!gpu_submit_arm_us||now<gpu_submit_arm_us||now-gpu_submit_arm_us>=UINT64_C(600000000)){gpu_submit_diag.started=gpu_submit_diag.ended=1;return;}
++        int eligible=gpu_submit_eligible();if(!eligible){gpu_submit_diag.started=gpu_submit_diag.ended=1;return;}
++        gpu_submit_generation=metrics_gpu_attribution_begin();if(gpu_submit_generation==UINT64_MAX){gpu_submit_diag.started=gpu_submit_diag.ended=1;return;}
++        if(!gsd_start(&gpu_submit_diag,1,perf,eligible,frame,now))return;
++    }
++    if(!gsd_generation(&gpu_submit_diag,gpu_submit_generation,metrics_gpu_attribution_generation()))return;
++    gsd_check(&gpu_submit_diag,perf,frame,now);
++    if(!perf){gpu_submit_diag.final_pending=0;return;}
++    char line[4096];if(gsd_report(&gpu_submit_diag,frame,now,line,sizeof line))metrics_set_gpu_submit_detail(gpu_submit_generation,gpu_submit_diag.report_seq,line);
++}
++
+ /* GXM's SceGxmTextureAddrMode: 0 repeat, 1 mirror, 2 clamp match SDL's REPEAT/MIRROR/CLAMP 1:1; the
+  * rest (3 mirror-once, 4 repeat-ignore-border, 5-7 clamp-full/half-border) have no direct SDL
+  * equivalent, so fold to the nearest: 3,5,6,7 -> clamp, 4 -> repeat. */
+@@ -5303,6 +5447,7 @@
+ 	}
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+ 	if (!cmd) goto failed;
++    GsdCmd submit_diag=gpu_submit_begin(1,0,(unsigned)planes);
+ 	if (planes & PLANE_Z) {
+ 		SDL_GPUColorTargetInfo ct = { .texture = s->z, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE };
+ 		SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, 0);
+@@ -5328,7 +5473,7 @@
+ 		SDL_DownloadFromGPUTexture(cp, &region, &dst);
+ 	}
+ 	SDL_EndGPUCopyPass(cp);
+-	SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
++	gpu_submit_before(&submit_diag); SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd); gpu_submit_after(&submit_diag,f!=0,(unsigned)n_ring_fences);
+ 	dp_live[DP_DS_RECORD] += us_now() - record0;
+ 	if (!f) goto failed;
+ 	uint64_t t0 = us_now(), split=t0;
+@@ -5354,6 +5499,7 @@
+         }
+     }
+ 	t_readback_wait += elapsed; dp_live[DP_DS_WAIT] += elapsed; n_readback_waits++;
++    if (submit_diag.serial && t0 && gpu_submit_current()) gsd_ds_wait(&gpu_submit_diag,&submit_diag,t0,t0+elapsed,split,measured&&prefix_ok&&waited,ready,(unsigned)planes,waited);
+ 	SDL_ReleaseGPUFence(gpu(), f);
+ 	if (!waited) goto failed;
+ 	/* The command completed; its canonical stencil image is now valid,
+@@ -6349,10 +6495,11 @@
+ 	if (nview_released) view_released_free();   /* evicted view variants: nothing unsubmitted binds them now */
+ }
+ static void batch_flush_body(const char *why) {
+-	fetch_join();
++    GsdCmd submit_diag={0}; if(batch.n||batch.nev)submit_diag=gpu_submit_begin(0,(unsigned)batch.n,(unsigned)batch.nev);
++	fetch_join(); gpu_submit_join(&submit_diag);
+ 	if (!batch.n && !batch.nev) return;   /* (events alone -- a scene whose views were built but whose draws never reached the GPU -- still go: their consumer may be a later scene) */
+ 	hud_layout();
+-	for (int i = 0; i < batch.n; i++) if (pipeline_pending(batch.d[i].pipe)) build_wait(&batch.d[i].pipe->pending);   /* (gpu_overlap: recorded while building, all in flight at once) */
++	for (int i = 0; i < batch.n; i++) if (pipeline_pending(batch.d[i].pipe)) build_wait(&batch.d[i].pipe->pending); gpu_submit_build(&submit_diag);   /* (gpu_overlap: recorded while building, all in flight at once) */
+     fbs_observe();
+ 	uint64_t t0 = us_now();
+ 	{ int i; for (i = 0; i < n_flush_why; i++) if (flush_why[i].why == why) break;
+@@ -6488,7 +6635,7 @@
+ 		}
+ 	}
+ 	t_pass += us_now() - tp0;
+-	{ uint64_t ts0 = us_now(); SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd); t_submit += us_now() - ts0; ring_fence_add(f, vlo / 4, vhi / 4, ilo == ~0u ? 0 : ilo / 4, ilo == ~0u ? 0 : ihi / 4, bwr_lo == ~0u ? 0 : bwr_lo, bwr_hi);
++	{ gpu_submit_before(&submit_diag); uint64_t ts0 = us_now(); SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd); t_submit += us_now() - ts0;gpu_submit_after(&submit_diag,f!=0,(unsigned)n_ring_fences); ring_fence_add(f, vlo / 4, vhi / 4, ilo == ~0u ? 0 : ilo / 4, ilo == ~0u ? 0 : ihi / 4, bwr_lo == ~0u ? 0 : bwr_lo, bwr_hi,&submit_diag);
+         scene_eligibility_fenced(scene_eligible,f!=0,vlo,vhi,ilo,ihi,bwr_lo,bwr_hi);
+         if (f && ds_probe_on() && !strcmp(why,"end of scene") && scene_depth_entry && scene_depth_entry->dirty) {
+             ds_probe.prefix=f;ds_probe.serial=ds_ring_serial;ds_probe.vis=(unsigned)batch.nq;
+@@ -8621,6 +8768,7 @@
+ 		} else if (!window_active() && !gfx_soft_shot_due() && format == 0 && present_nosync()) { /* headless default (2026-11-07): the frame stays on the GPU, as it does with a window; RECOMP_GPU_PRESENT_NOSYNC=0 presents through guest memory (a download and a wait per frame) */ }
+ 		else { sync_why = "(present)"; target_sync_for_cpu(e); }   /* guest memory must hold what the GPU rendered before anything reads it below */
+ 	}
++	gpu_submit_diag_present(gpu_frame_no);
+ 	dp_finish_frame(metrics_costs_wanted());
+ 	if (hitch_log() || metrics_costs_wanted()) {   /* this frame's first-use work and waits, for display.c's hitch line and the full overlay; then the counters start the next frame (RECOMP_GPU_STATS, if also on, zeroed them above already: run one or the other) */
+ 		GfxGpuFrameCosts c = { .draws = __atomic_load_n(&n_gpu_draws, __ATOMIC_RELAXED), .fallback = __atomic_load_n(&n_fallback, __ATOMIC_RELAXED), .shaders = n_shader_builds, .pipes = n_pipe_builds, .tex_uploads = n_tex_uploads, .tex_new = n_tex_new,

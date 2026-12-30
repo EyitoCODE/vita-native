@@ -1,0 +1,303 @@
+--- a/runtime/audio/ngs.c
++++ b/runtime/audio/ngs.c
+@@ -68,13 +68,16 @@
+ 	int16_t *mix;                          /* a master bus's output granule (stereo) */
+ 	float lim_red;                         /* a master bus's limiter: its gain reduction now (master_limit) */
+ 	void *at9; uint32_t at9_cfg;           /* an ATRAC9 player's decoder, for its configuration word */
+-	int16_t *pcm; int pcm_len, pcm_pos, at9_ch, at9_samples;   /* the last decoded frame */
++	int16_t *pcm; int pcm_len, pcm_pos, at9_ch, at9_samples, at9_rate;   /* the last decoded frame */
+ 	/* an ADPCM player (type 1, HE-VAG): the decoded 16-byte frame per channel, which frame it is, the
+ 	 * sample within it and each channel's four-sample history */
+ 	int16_t ad_pcm[2][28]; uint32_t ad_frame_buf, ad_frame_pos; int ad_valid, ad_idx; float ad_hist[2][4];
+ 	int at9_sf_bytes, at9_sf_frames, at9_frame;   /* frames are packed in fixed-size superframes */
+ 	uint32_t at9_sf_start;
+-	uint8_t stage[1024]; int stage_on, stage_pos;   /* a superframe that straddles two buffers, joined */
++	uint8_t *stage; int stage_on, stage_pos, stage_fill;   /* bounded owned superframe */
++	int at9_riff, at9_skip_start, at9_tail_skip, at9_riff_spanned;
++	uint32_t at9_riff_origin, at9_swapped_mask;
++	uint32_t at9_riff_left;
+ 	float *acc;                            /* its accumulator */
+ 	struct Reverb *rv;                     /* a reverb bus's state (reverb_run) */
+ 	uint32_t rack;                         /* the rack it belongs to (callback info) */
+@@ -462,7 +465,7 @@
+ 	}
+ 	if (v) { v->playing = 1; v->paused = 0; v->buffer = 0; v->byte_pos = 0; v->samples_gen = v->bytes_consumed = 0; v->loops_done = 0; v->upd_active = 0;
+ 		v->frac = 1; memset(v->rs_h, 0, sizeof v->rs_h); v->rs_i = 0;   /* (1: the first output fetches the first source sample) */
+-		v->pcm_len = v->pcm_pos = 0; v->at9_cfg = 0; v->stage_on = 0;   /* (a fresh decoder: ATRAC9 frames carry state) */
++		v->pcm_len = v->pcm_pos = 0; v->at9_cfg = 0; v->stage_on = v->stage_pos = v->stage_fill = 0; v->at9_riff = v->at9_skip_start = v->at9_tail_skip = v->at9_riff_spanned = 0; v->at9_riff_left = v->at9_swapped_mask = 0;   /* (a fresh decoder: ATRAC9 frames carry state) */
+ 		v->ad_valid = 0; v->ad_idx = 0; memset(v->ad_hist, 0, sizeof v->ad_hist);
+ 		v->at9_waited = v->at9_decoded = 0; v->env_pt = 0; v->env_ms = 0; v->env_level = 0; v->releasing = v->released_out = 0; v->rel_ms = 0; memset(v->bq, 0, sizeof v->bq);
+ 		uint32_t pp = v->params[0]; if (pp && PCM_PLAYER(v->def)) { v->buffer = hle_ngs_player_start((int8_t)RD8(pp + P_START)); } }
+@@ -827,71 +830,187 @@
+ }
+ /* the next source sample of an ATRAC9 player: 1, 0 when its data ends (or fails), 2 while it waits for the game to
+  * queue more */
++/* ATRAC9 may arrive in a WAVE container. Require the actual ATRAC9
++ * extensible format and config rather than accepting any RIFF as audio.
++ * Metadata must fit the current buffer; the data chunk may stream.
++ * Format table: https://github.com/Thealexbarney/VGAudio/blob/master/docs/audio-formats/atrac9/container.md */
++static uint32_t at9_le32(const uint8_t *p) {
++	return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
++}
++static uint32_t at9_le16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1]<<8; }
++static int at9_wave_range(const uint8_t *p, uint32_t n, uint32_t cfg, int sf, int ch, int rate,
++                          uint32_t *offset, uint32_t *length) {
++	static const uint8_t guid[16]={0xd2,0x42,0xe1,0x47,0xba,0x36,0x8d,0x4d,0x88,0xfc,0x61,0x65,0x4f,0x8c,0x83,0x6c};
++	if(n<4 || memcmp(p,"RIFF",4)) return 0;
++	if(n<12 || memcmp(p+8,"WAVE",4) || sf<=0) return -1;
++	uint64_t end=(uint64_t)at9_le32(p+4)+8;
++	int fmt=0;
++	unsigned chunks=0;
++	for(uint64_t i=12;i+8<=n && i+8<=end && chunks++<128;) {
++		uint32_t len=at9_le32(p+i+4); uint64_t body=i+8, next=body+len+(len&1u);
++		if(next>end) return -1;
++		if(!memcmp(p+i,"data",4)) {
++			if(!fmt || !len || len%(uint32_t)sf) return -1;
++			*offset=(uint32_t)body; *length=len; return 1;
++		}
++		if(next>n) return -1;
++		if(!memcmp(p+i,"fmt ",4)) {
++			const uint8_t *f=p+body;
++			if(fmt || len<48 || at9_le16(f)!=0xfffe || at9_le16(f+2)!=(uint32_t)ch ||
++			   at9_le32(f+4)!=(uint32_t)rate || at9_le16(f+12)!=(uint32_t)sf ||
++			   at9_le16(f+16)<30 || 18u+at9_le16(f+16)>len ||
++			   memcmp(f+24,guid,16) || at9_le32(f+44)!=cfg) return -1;
++			fmt=1;
++		}
++		i=next;
++	}
++	return -1;
++}
++static int at9_fail(Voice *v, uint32_t data, const char *why, int e) {
++	fprintf(stderr, "    ngs: ATRAC9 %s at %#x+%#x (buffer %u) failed (%d)\n",
++	        why, data, v->byte_pos, v->buffer, e);
++	player_event(v, EV_DECODE_ERROR, v->byte_pos, data); return 0;
++}
++static int at9_advance(Voice *v, uint32_t pp, uint32_t data) {
++	int16_t loops=(int16_t)RD16(pp+A_BUF(v->buffer)+8), next=(int16_t)RD16(pp+A_BUF(v->buffer)+10);
++	v->byte_pos=0; v->at9_frame=0;
++	if(loops!=0 && (loops<0 || v->loops_done<(uint32_t)loops)) {
++		v->loops_done++; player_event(v,EV_LOOPED(v),v->loops_done,data);
++	} else {
++		uint32_t prev=v->buffer; v->loops_done=0;
++		if(next<0 || next>3) return next==-1?0:-1;
++		if(v->mod_cb[0]) v->at9_swapped_mask|=1u<<prev;
++		if(v->at9_riff && v->at9_riff_left) v->at9_riff_spanned=1;
++		v->buffer=next; player_event(v,EV_SWAPPED,prev,RD32(pp+A_BUF(next)));
++		at9_log(v,pp,prev,v->stage_fill?"swap (joined)":"swap");
++	}
++	return 1;
++}
++static void at9_pcm_ready(Voice *v) {
++	int skip=v->at9_skip_start<v->at9_samples?v->at9_skip_start:v->at9_samples;
++	v->pcm_pos=skip;v->at9_skip_start-=skip;
++	v->pcm_len=v->at9_samples;
++	if(v->at9_tail_skip>0) {
++		int future=(v->at9_frame==0?0:v->at9_sf_frames-v->at9_frame)*v->at9_samples;
++		int trim=v->at9_tail_skip-future;
++		if(trim>0) {
++			v->pcm_len=trim>=v->at9_samples?0:v->at9_samples-trim;
++			v->at9_tail_skip-=trim<v->at9_samples?trim:v->at9_samples;
++		}
++	}
++}
+ static int fetch_at9(Voice *v, uint32_t pp, float rate, float *l, float *r) {
+-	while (v->pcm_pos >= v->pcm_len) {   /* the next frame */
+-		int used = 0, e;
+-		if (v->stage_on) {   /* inside a superframe joined from two buffers */
+-			e = Atrac9Decode(v->at9, v->stage + v->stage_pos, v->pcm, &used);
+-			if (e) { fprintf(stderr, "    ngs: ATRAC9 frame (joined superframe) failed (%d)\n", e); player_event(v, EV_DECODE_ERROR, v->byte_pos, 0); return 0; }
+-			v->stage_pos += used;
+-			if (++v->at9_frame >= v->at9_sf_frames) { v->at9_frame = 0; v->stage_on = 0; }
+-			v->pcm_len = v->at9_samples; v->pcm_pos = 0;
+-			if (dump_dir) dump_src(v, v->pcm, (uint32_t)v->at9_samples, (uint32_t)v->at9_ch, rate);
++	for(unsigned spin=0; v->pcm_pos>=v->pcm_len; ++spin) {
++		if(spin>=128) return 2; /* bounded even when skipping or swapping many buffers */
++		int used=0,e;
++		if(v->stage_on) {
++			int left=v->at9_sf_bytes-v->stage_pos;
++			if(left<=0) return at9_fail(v,0,"joined frame bounds",0);
++			e=Atrac9Decode(v->at9,v->stage+v->stage_pos,v->pcm,&used);
++			if(e || used<=0 || used>left || (v->at9_frame+1<v->at9_sf_frames && used==left))
++				return at9_fail(v,0,"joined superframe",e);
++			v->stage_pos+=used;
++			if(++v->at9_frame>=v->at9_sf_frames) {
++				v->at9_frame=0;v->stage_on=v->stage_pos=v->stage_fill=0;
++			}
++			at9_pcm_ready(v);v->at9_decoded+=(uint64_t)v->at9_samples;
++			if(dump_dir && v->pcm_pos<v->pcm_len) dump_src(v,v->pcm+v->pcm_pos*v->at9_ch,(uint32_t)(v->pcm_len-v->pcm_pos),(uint32_t)v->at9_ch,rate);
+ 			continue;
+ 		}
+-		if (v->buffer > 3) return 0;
+-		uint32_t data = RD32(pp + A_BUF(v->buffer)), bytes = RD32(pp + A_BUF(v->buffer) + 4);
+-		if (!data || !bytes) return 2;   /* waiting for the game to queue data */
+-		if (v->byte_pos >= bytes) {   /* this buffer is done: repeat it, or move to the next */
+-			int16_t loops = (int16_t)RD16(pp + A_BUF(v->buffer) + 8), next = (int16_t)RD16(pp + A_BUF(v->buffer) + 10);
+-			v->byte_pos = 0; v->at9_frame = 0;
+-			if (loops != 0 && (loops < 0 || v->loops_done < (uint32_t)loops)) { v->loops_done++; player_event(v, EV_LOOPED(v), v->loops_done, data); }
+-			else {
+-				uint32_t prev = v->buffer;
+-				v->loops_done = 0; if (next < 0 || next > 3) return 0; v->buffer = next;
+-				player_event(v, EV_SWAPPED, prev, RD32(pp + A_BUF(next)));
+-				at9_log(v, pp, prev, "swap");
++		if(v->buffer>3) return 0;
++		/* At declared EOF, output samples are drained. Never interpret
++		 * a reused streaming ring as raw continuation beyond the file.
++		 * An explicit whole-container loop in the original single buffer
++		 * still follows the ordinary LOOPED callback path. */
++		if(v->at9_riff && !v->at9_riff_left) {
++			int16_t loops=(int16_t)RD16(pp+A_BUF(v->buffer)+8);
++			if(v->at9_riff_spanned || v->buffer!=v->at9_riff_origin ||
++			   !loops || (loops>0 && v->loops_done>=(uint32_t)loops)) return 0;
++			v->at9_riff=0;v->byte_pos=RD32(pp+A_BUF(v->buffer)+4);
++		}
++		/* SWAPPED callbacks are deferred until this SystemUpdate ends.
++		 * Do not read a ring slot again until its callback could refill it.
++		 * Explicit same-buffer repeats do not set this bit. */
++		if(v->at9_swapped_mask&(1u<<v->buffer)) return 2;
++		uint32_t data=RD32(pp+A_BUF(v->buffer)), bytes=RD32(pp+A_BUF(v->buffer)+4);
++		if(!data || !bytes) return 2;
++		if((uint64_t)data+bytes>(1ull<<32)) return at9_fail(v,data,"buffer range",0);
++		if(v->byte_pos>=bytes) {
++			int transition=at9_advance(v,pp,data);
++			if(transition<0) return at9_fail(v,data,"invalid next buffer",0);
++			if(!transition) {
++				/* The caller expressly ended this queued stream. An excerpt
++				 * may finish before the RIFF declares its whole file length.
++				 * Drop any undecodeable partial packet, never feed a short
++				 * packet or manufacture samples to finish it. */
++				v->stage_fill=v->stage_pos=v->stage_on=0;
++				v->at9_riff=0;v->at9_riff_left=0;
++				return 0;
+ 			}
+ 			continue;
+ 		}
+-		if (v->at9_frame == 0 && v->byte_pos + (uint32_t)v->at9_sf_bytes > bytes && v->at9_sf_bytes <= (int)sizeof v->stage) {
+-			/* the superframe continues in the next buffer: join its two parts, then decode from the join */
+-			uint32_t part = bytes - v->byte_pos;
+-			memcpy(v->stage, G(data + v->byte_pos), part);
+-			int16_t loops = (int16_t)RD16(pp + A_BUF(v->buffer) + 8), next = (int16_t)RD16(pp + A_BUF(v->buffer) + 10);
+-			if (loops != 0 && (loops < 0 || v->loops_done < (uint32_t)loops)) { v->loops_done++; player_event(v, EV_LOOPED(v), v->loops_done, data); }
+-			else {
+-				uint32_t prev = v->buffer;
+-				v->loops_done = 0; if (next < 0 || next > 3) return 0; v->buffer = next;
+-				player_event(v, EV_SWAPPED, prev, RD32(pp + A_BUF(next)));
+-				at9_log(v, pp, prev, "swap (joined)");
++		if(v->byte_pos==0 && v->at9_frame==0 && !v->stage_fill && !v->at9_riff) {
++			uint32_t off=0,len=0;
++			int wave=at9_wave_range(G(data),bytes,v->at9_cfg,v->at9_sf_bytes,v->at9_ch,v->at9_rate,&off,&len);
++			if(wave<0) return at9_fail(v,data,"invalid WAVE header",0);
++			if(wave>0) {
++				v->byte_pos=off;v->at9_riff=1;v->at9_riff_left=len;
++				v->at9_riff_spanned=0;v->at9_riff_origin=v->buffer;
++				int skip=(int16_t)RD16(pp+A_BUF(v->buffer)+12);
++				v->at9_skip_start=skip>0?skip:0;v->at9_tail_skip=0;
++				if(off==bytes) continue;
+ 			}
+-			uint32_t ndata = RD32(pp + A_BUF(v->buffer));
+-			if (!ndata) return 2;
+-			memcpy(v->stage + part, G(ndata), (size_t)v->at9_sf_bytes - part);
+-			v->byte_pos = (uint32_t)v->at9_sf_bytes - part; v->bytes_consumed += (uint32_t)v->at9_sf_bytes;
+-			v->stage_on = 1; v->stage_pos = 0;
++		}
++		uint32_t avail=bytes-v->byte_pos;
++		if(v->at9_riff && avail>v->at9_riff_left) avail=v->at9_riff_left;
++		/* Partial superframes persist across queued-buffer/callback waits. */
++		if(v->stage_fill || (v->at9_frame==0 && avail<(uint32_t)v->at9_sf_bytes)) {
++			uint32_t want=(uint32_t)(v->at9_sf_bytes-v->stage_fill), n=avail<want?avail:want;
++			if(!n) return at9_fail(v,data,"empty partial superframe",0);
++			memcpy(v->stage+v->stage_fill,G(data+v->byte_pos),n);
++			v->stage_fill+=(int)n;v->byte_pos+=n;v->bytes_consumed+=n;
++			if(v->at9_riff) {
++				v->at9_riff_left-=n;
++				if(!v->at9_riff_left) {
++					int end=(int16_t)RD16(pp+A_BUF(v->buffer)+14);
++					if(end>v->at9_samples*v->at9_sf_frames) return at9_fail(v,data,"unsupported tail discard",0);
++					v->at9_tail_skip=end>0?end:0;
++				}
++			}
++			if(v->stage_fill==v->at9_sf_bytes) {
++				memset(v->stage+v->stage_fill,0,16);v->stage_on=1;v->stage_pos=0;
++			} else if(v->at9_riff && !v->at9_riff_left) return at9_fail(v,data,"partial final superframe",0);
+ 			continue;
+ 		}
+-		if (v->at9_frame == 0) v->at9_sf_start = v->byte_pos;
+-		e = Atrac9Decode(v->at9, G(data + v->byte_pos), v->pcm, &used);
+-		if (e || used <= 0) {
+-			fprintf(stderr, "    ngs: ATRAC9 frame at %#x+%#x (buffer %u of %u bytes) failed (%d)\n", data, v->byte_pos, v->buffer, bytes, e);
+-			player_event(v, EV_DECODE_ERROR, v->byte_pos, data); return 0;
+-		}
+-		/* within a superframe the next frame follows this one; after its last, the next superframe starts */
+-		uint32_t was = v->byte_pos;
+-		if (++v->at9_frame >= v->at9_sf_frames) { v->at9_frame = 0; v->byte_pos = v->at9_sf_start + v->at9_sf_bytes; }
+-		else v->byte_pos += used;
+-		v->bytes_consumed += v->byte_pos - was;
+-		v->pcm_len = v->at9_samples; v->pcm_pos = 0; v->at9_decoded += (uint64_t)v->at9_samples;
+-		if (dump_dir) dump_src(v, v->pcm, (uint32_t)v->at9_samples, (uint32_t)v->at9_ch, rate);
+-	
+-	}
+-	int16_t a = v->pcm[v->pcm_pos * v->at9_ch], b = v->at9_ch > 1 ? v->pcm[v->pcm_pos * v->at9_ch + 1] : a;
+-	*l = a / 32768.0f; *r = b / 32768.0f;
+-	v->pcm_pos++; v->samples_gen += (uint32_t)v->at9_ch;   /* source samples, all channels (h_voice_state) */
+-	return 1;
++		if(v->at9_frame==0) {
++			v->at9_sf_start=v->byte_pos;
++			if(v->at9_riff && v->at9_riff_left==(uint32_t)v->at9_sf_bytes) {
++				int end=(int16_t)RD16(pp+A_BUF(v->buffer)+14);
++				if(end>v->at9_samples*v->at9_sf_frames) return at9_fail(v,data,"unsupported tail discard",0);
++				v->at9_tail_skip=end>0?end:0;
++			}
++		}
++		uint32_t sf_left=(uint32_t)v->at9_sf_bytes-(v->byte_pos-v->at9_sf_start);
++		if(!sf_left || sf_left>avail) return at9_fail(v,data,"direct frame bounds",0);
++		const uint8_t *packet=G(data+v->byte_pos);
++		/* libatrac9's reader may load up to 4 bytes for a short peek.
++		 * Keep final-superframe lookahead in owned zero padding rather
++		 * than outside the declared payload/guest buffer. This is not
++		 * a length-aware decoder for malformed compressed bitstreams. */
++		if(avail-sf_left<4) { memcpy(v->stage,packet,sf_left);memset(v->stage+sf_left,0,16);packet=v->stage; }
++		e=Atrac9Decode(v->at9,packet,v->pcm,&used);
++		if(e || used<=0 || (uint32_t)used>sf_left || (v->at9_frame+1<v->at9_sf_frames && (uint32_t)used==sf_left))
++			return at9_fail(v,data,"frame",e);
++		uint32_t advance=(uint32_t)used;
++		if(++v->at9_frame>=v->at9_sf_frames){v->at9_frame=0;advance=sf_left;}
++		v->byte_pos+=advance;v->bytes_consumed+=advance;
++		if(v->at9_riff)v->at9_riff_left-=advance;
++		at9_pcm_ready(v);v->at9_decoded+=(uint64_t)v->at9_samples;
++		if(dump_dir && v->pcm_pos<v->pcm_len) dump_src(v,v->pcm+v->pcm_pos*v->at9_ch,(uint32_t)(v->pcm_len-v->pcm_pos),(uint32_t)v->at9_ch,rate);
++	}
++	int16_t a=v->pcm[v->pcm_pos*v->at9_ch],b=v->at9_ch>1?v->pcm[v->pcm_pos*v->at9_ch+1]:a;
++	*l=a/32768.0f;*r=b/32768.0f;
++	v->pcm_pos++;v->samples_gen+=(uint32_t)v->at9_ch;return 1;
+ }
+ static void render_at9(Voice *v, float *out) {
+ 	uint32_t pp = v->params[0], cfg = RD32(pp + A_CONFIG);
+@@ -903,16 +1022,25 @@
+ 		int e = Atrac9InitDecoder(v->at9, b);
+ 		if (e) { fprintf(stderr, "    ngs: ATRAC9 configuration %02x %02x %02x %02x rejected (%d)\n", b[0], b[1], b[2], b[3], e); Atrac9ReleaseHandle(v->at9); v->at9 = 0; v->playing = 0; return; }
+ 		Atrac9CodecInfo ci; Atrac9GetCodecInfo(v->at9, &ci);
+-		v->at9_ch = ci.channels; v->at9_samples = ci.frameSamples; v->at9_cfg = cfg;
++		v->at9_ch = ci.channels; v->at9_samples = ci.frameSamples; v->at9_rate=ci.samplingRate; v->at9_cfg = cfg;
+ 		v->at9_sf_bytes = ci.superframeSize; v->at9_sf_frames = ci.framesInSuperframe; v->at9_frame = 0;
+-		v->pcm = realloc(v->pcm, sizeof(int16_t) * ci.frameSamples * ci.channels);
+-		v->pcm_len = v->pcm_pos = 0;
++		if(ci.superframeSize<=0 || ci.superframeSize>16384 || ci.framesInSuperframe<=0 ||
++		   ci.framesInSuperframe>8 || ci.frameSamples<=0 || ci.frameSamples>256 || ci.channels<=0 || ci.channels>8) {
++			Atrac9ReleaseHandle(v->at9);v->at9=0;v->playing=0;return;
++		}
++		int16_t *newpcm=realloc(v->pcm,sizeof(int16_t)*ci.frameSamples*ci.channels);
++		if(!newpcm){Atrac9ReleaseHandle(v->at9);v->at9=0;v->playing=0;return;}v->pcm=newpcm;
++		uint8_t *newstage=realloc(v->stage,(size_t)ci.superframeSize+16);
++		if(!newstage){Atrac9ReleaseHandle(v->at9);v->at9=0;v->playing=0;return;}v->stage=newstage;
++		v->pcm_len=v->pcm_pos=0;v->stage_on=v->stage_fill=v->stage_pos=0;
++		v->at9_riff=v->at9_skip_start=v->at9_tail_skip=v->at9_riff_spanned=0;v->at9_riff_left=v->at9_swapped_mask=0;
+ 	}
+ 	float freq; memcpy(&freq, G(pp + A_FREQ), 4);
+ 	float scal; memcpy(&scal, G(pp + A_SCALAR), 4);
+ 	if (!(freq > 0)) freq = (float)sample_rate;
+ 	if (!(scal > 0)) scal = 1;
+ 	double step = freq * scal / sample_rate;
++	v->at9_swapped_mask=0;
+ 	rs_init();
+ 	for (uint32_t f = 0; f < granularity; f++) {
+ 		while (v->frac >= 1.0) {   /* past the newest source sample: the next one */

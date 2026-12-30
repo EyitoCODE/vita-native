@@ -1,0 +1,571 @@
+--- a/runtime/gfx/gfx.h
++++ b/runtime/gfx/gfx.h
+@@ -106,6 +106,32 @@
+ 	 * RECOMP_REPLAY_DS_TILED=addr,... names the tiled ones) */
+ 	uint8_t ds_type;
+ } GfxTarget;
++/* A stencil-only S8 surface carries memory even with a NULL depth pointer.
++ * Keep fmt=0/old capture behavior as before; a real S8 never owns guest Z. */
++#define GFX_DS_S8 0x00022000u
++static inline int gfx_target_s8(const GfxTarget *t) {
++    return t->depth && t->ds_format==GFX_DS_S8 && !t->ds_data && t->ds_stencil_data;
++}
++/* Full physical S8 span for linear/tiled software fallback, never accept
++ * malformed pitch, extent, unsupported layout or 32-bit address wrap. */
++static inline int gfx_target_s8_storage(const GfxTarget *t) {
++    if(!gfx_target_s8(t)||!t->width||!t->height||t->width>t->stride||t->ds_type>1)return 0;
++    uint64_t pitch=t->ds_stride?t->ds_stride:t->stride;
++    uint64_t rows=t->ds_type?((uint64_t)t->height+31)&~31ull:t->height;
++    if(t->width>pitch||(t->ds_type&&(pitch&31)))return 0;
++    uint64_t n=pitch*rows;
++    return n && n<=(1ull<<30) && (uint64_t)t->ds_stencil_data+n<=(1ull<<32)
++        && (uint64_t)t->stride*t->height<=UINT32_MAX/4u;
++}
++static inline int gfx_target_has_ds(const GfxTarget *t) {
++    return t->ds_data || gfx_target_s8(t);
++}
++static inline int gfx_target_depth_plane(const GfxTarget *t) {
++    return !gfx_target_s8(t) && (!t->ds_data || (t->ds_format & 0x00044000u));
++}
++static inline int gfx_target_stencil_plane(const GfxTarget *t) {
++    return gfx_target_s8(t) || !t->ds_data || (t->ds_format & 0x00022000u);
++}
+ typedef struct {
+ 	int present;
+ 	uint8_t mask, color_func, alpha_func, color_src, color_dst, alpha_src, alpha_dst;
+--- a/runtime/gfx/view_swz.h
++++ b/runtime/gfx/view_swz.h
+@@ -62,6 +62,20 @@
+            z + 4*n <= (1ull<<32) && st + n <= (1ull<<32) &&
+            !ds_overlap(z, 4*n, st, n);
+ }
++/* Exact standalone S8: no guest Z or overlap. Keep the existing
++ * separate D32/S8 predicate and all packed/float view routing untouched. */
++static inline int ds_s8_ok(uint32_t fmt,uint32_t z,uint32_t st,uint32_t w,uint32_t h,
++        uint32_t pitch,int type,int multisample) {
++    uint64_t n=(uint64_t)pitch*h;
++    return fmt==0x00022000u && !z && st && w && h && !type && !multisample
++        && w<=pitch && n<=(1ull<<30) && st+n<=(1ull<<32);
++}
++static inline int ds_s8_mode(uint32_t st,uint32_t w,uint32_t h,uint32_t pitch,uint32_t addr,
++        uint32_t fmt,uint32_t tw,uint32_t th,int layout,int levels) {
++    uint32_t row=(fmt&4095u)?fmt&4095u:(tw+7u)&~7u;
++    return st && addr==st && (fmt&0xff000000u)==0 && tw==w && th==h
++        && !layout && levels==1 && row==pitch && tw<=pitch ? VIEW_STENCIL_U8 : -1;
++}
+ /* Require the complete active rectangle. A total byte-span check alone
+  * would accept a row extending into unrendered padding. */
+ static inline int ds_plane_mode(uint32_t z, uint32_t st, uint32_t w, uint32_t h,
+--- a/runtime/gfx/gfx_dispatch.c
++++ b/runtime/gfx/gfx_dispatch.c
+@@ -140,7 +140,7 @@
+ 	                   ? (t->rt_width > 1 || t->rt_height > 1 ||
+ 	                      (!t->scale_mode && (t->ms_x > 1 || t->ms_y > 1)))
+ 	                   : (!t->rt_width && !t->rt_height && t->ds_stride > 1));
+-	if (t->data || !t->depth || !t->ds_data || (t->width && !dummy)) return t;
++	if (t->data || !t->depth || !gfx_target_has_ds(t) || (t->width && !dummy)) return t;
+ 	*tmp = *t;
+ 	uint32_t sx = t->ms_x && !t->scale_mode ? t->ms_x : 1, sy = t->ms_y && !t->scale_mode ? t->ms_y : 1;
+ 	tmp->width = t->rt_width ? t->rt_width * sx : t->ds_stride;
+--- a/runtime/gfx/gfx_soft.c
++++ b/runtime/gfx/gfx_soft.c
+@@ -27,7 +27,7 @@
+ static GfxTarget target;
+ /* depth buffers, one per depth/stencil surface address (ds_data; t->data, the COLOUR address, for
+  * an old capture that never carried the surface -- see gfx.h's GfxTarget comment) */
+-typedef struct { uint32_t key, w, h; float *z; uint8_t *st; uint64_t used; } Depth;
++typedef struct { uint32_t key, w, h; float *z; uint8_t *st; uint64_t used; int s8; } Depth;
+ #define MAXDEPTH 64
+ static Depth depths[MAXDEPTH];
+ static Depth *depth;
+@@ -41,17 +41,18 @@
+  * this surface wasn't already cached (so its guest-memory contents, if force-load wants them,
+  * still need pulling in) -- gfx_soft_begin_scene. */
+ static Depth *depth_for(const GfxTarget *t, int *fresh) {
+-	uint32_t key = t->ds_data ? t->ds_data : t->data;
++	int s8=gfx_target_s8(t);
++	uint32_t key = s8 ? t->ds_stencil_data : t->ds_data ? t->ds_data : t->data;
+ 	Depth *free_slot = 0, *oldest = &depths[0];
+ 	for (int i = 0; i < MAXDEPTH; i++) {
+ 		Depth *d = &depths[i];
+-		if (d->key == key && d->w == t->stride && d->h == t->height) { d->used = ++depth_clock; if (fresh) *fresh = 0; return d; }
++		if (d->key == key && d->s8 == s8 && d->w == t->stride && d->h == t->height) { d->used = ++depth_clock; if (fresh) *fresh = 0; return d; }
+ 		if (!d->key && !free_slot) free_slot = d;
+ 		if (d->used < oldest->used) oldest = d;
+ 	}
+ 	Depth *d = free_slot ? free_slot : oldest;
+ 	free(d->z); free(d->st);
+-	*d = (Depth){key, t->stride, t->height, malloc(sizeof(float) * t->stride * t->height), malloc(t->stride * t->height), ++depth_clock};
++	*d = (Depth){key, t->stride, t->height, malloc(sizeof(float) * t->stride * t->height), malloc(t->stride * t->height), ++depth_clock, s8};
+ 	if (fresh) *fresh = 1;
+ 	return d;
+ }
+@@ -67,10 +68,14 @@
+ 	return y * stride + x;
+ }
+ static void depth_load_from_guest(Depth *dp, const GfxTarget *t) {
++    if(gfx_target_s8(t)&&!gfx_target_s8_storage(t))return;
+ 	uint32_t fmt = t->ds_format, da = t->ds_data, sa = t->ds_stencil_data, stride = t->ds_stride ? t->ds_stride : dp->w;
+ 	for (uint32_t i = 0; i < dp->w * dp->h; i++) {
+ 		uint32_t m = ds_index(t, stride, i % dp->w, i / dp->w);   /* the sample's index in the surface's own layout */
+ 		float z = t->ds_background_depth; uint8_t s = t->ds_background_stencil;
++        if(gfx_target_s8(t) && i%dp->w>=t->width) {
++            dp->z[i]=1.0f;dp->st[i]=s;continue; /* host padding, not guest pixels */
++        }
+ 		if (ds_packed(fmt) && da) { uint32_t p = RD32(da + 4 * m); z = (p & 0xFFFFFFu) / 16777215.f; s = (uint8_t)(p >> 24); }
+ 		else {
+ 			if (ds_has_depth(fmt) && da) {
+@@ -84,12 +89,14 @@
+ }
+ /* for gfx_gpu.c: the surface decoded into w*h depth values and stencil bytes (its preload) */
+ void gfx_decode_depth_stencil(const GfxTarget *t, uint32_t w, uint32_t h, float *z, uint8_t *st) {
+-	Depth dp = { t->ds_data ? t->ds_data : t->data, w, h, z, st, 0 };
++	Depth dp = { t->ds_data ? t->ds_data : t->data, w, h, z, st, 0, gfx_target_s8(t) };
+ 	depth_load_from_guest(&dp, t);
+ }
+ static void depth_store_to_guest(const Depth *dp, const GfxTarget *t) {
++    if(gfx_target_s8(t)&&!gfx_target_s8_storage(t))return;
+ 	uint32_t fmt = t->ds_format, da = t->ds_data, sa = t->ds_stencil_data, stride = t->ds_stride ? t->ds_stride : dp->w;
+ 	for (uint32_t i = 0; i < dp->w * dp->h; i++) {
++        if(gfx_target_s8(t) && i%dp->w>=t->width)continue;
+ 		uint32_t m = ds_index(t, stride, i % dp->w, i / dp->w);
+ 		if (ds_packed(fmt) && da) { uint32_t d24 = (uint32_t)(dp->z[i] * 16777215.f + 0.5f); WR32(da + 4 * m, (d24 & 0xFFFFFFu) | ((uint32_t)dp->st[i] << 24)); continue; }
+ 		if (ds_has_depth(fmt) && da) {
+@@ -2574,17 +2581,20 @@
+ 	stats_scene++; stats_skipped = 0;
+ 	target = *t;
+ 	scene_target = *t;
+-	scene_has_depth_plane = !t->ds_data || ds_has_depth(t->ds_format);     /* no surface (old capture): assume both, as before */
+-	scene_has_stencil_plane = !t->ds_data || ds_has_stencil(t->ds_format);
++	scene_has_depth_plane = gfx_target_depth_plane(t);
++	scene_has_stencil_plane = gfx_target_stencil_plane(t);
+ 	int fresh = 0;
+-	depth = t->depth && (t->data || t->ds_data) ? depth_for(t, &fresh) : 0;   /* a depth-only scene too (gfx_dispatch.c's scene_dims sized it) */
++	if(gfx_target_s8(t)&&!gfx_target_s8_storage(t)) {
++        gap_str(GAP_GXM_STATE,"S8 stencil: invalid storage extent/layout (not read or written)");
++        depth=0;
++    } else depth = t->depth && (t->data || gfx_target_has_ds(t)) ? depth_for(t, &fresh) : 0;   /* a depth-only scene too (gfx_dispatch.c's scene_dims sized it) */
+ 	scene_depth = depth;
+ 	if (depth) {
+-		if (t->ds_data && t->ds_force_load) {
+-			if (fresh || t->ds_format == 0x00066000u) depth_load_from_guest(depth, t);   /* separate planes can change independently */
++		if (gfx_target_has_ds(t) && t->ds_force_load) {
++			if (fresh || t->ds_format == 0x00066000u || gfx_target_s8(t)) depth_load_from_guest(depth, t);   /* separate planes can change independently */
+ 		} else {
+ 			float bg = t->ds_data ? t->ds_background_depth : 1.0f;    /* old captures: always far, as before */
+-			uint8_t bgs = t->ds_data ? t->ds_background_stencil : 0;
++			uint8_t bgs = gfx_target_has_ds(t) ? t->ds_background_stencil : 0;
+ 			for (uint32_t i = 0; i < depth->w * depth->h; i++) depth->z[i] = bg;
+ 			memset(depth->st, bgs, depth->w * depth->h);
+ 		}
+@@ -2607,7 +2617,7 @@
+ }
+ void gfx_soft_end_scene(void) {
+ 	flush();
+-	if (scene_depth && scene_target.ds_data && scene_target.ds_force_store) depth_store_to_guest(scene_depth, &scene_target);
++	if (scene_depth && gfx_target_has_ds(&scene_target) && scene_target.ds_force_store) depth_store_to_guest(scene_depth, &scene_target);
+ }
+ 
+ /* RECOMP_SHOT_MS=n (RECOMP_SHOT_LAST_MS=m: exit after the shot at m ms): shots keyed by wall time since the first
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -3254,8 +3254,12 @@
+ 	SDL_GPUTexture *bits;
+ } DepthEntry;
+ enum { PLANE_Z = 1, PLANE_S = 2, PLANE_BOTH = 3 };
++static int ds_entry_planes(const DepthEntry *d) {
++    return d->fmt==GFX_DS_S8 ? PLANE_S : PLANE_BOTH;
++}
+ static int ds_download(DepthEntry *de, int planes);
+ static uint64_t ds_bytes(const DepthEntry *d, int plane) {
++    if(!(ds_entry_planes(d)&plane))return 0;
+ 	return (uint64_t)d->ds_stride * d->h * (plane == PLANE_Z ? 4 : 1);
+ }
+ static int ds_intersect(const DepthEntry *d, uint32_t addr, uint64_t len) {
+@@ -3269,6 +3273,7 @@
+ 	if (planes & PLANE_S) d->stencil_possible = 0xff;
+ }
+ static void ds_updated(DepthEntry *d, int planes, int from_guest) {
++    planes &= ds_entry_planes(d);
+ 	if (!planes) return;
+ 	d->gen = ++write_clock;
+ 	if (planes & PLANE_Z) d->zgen = d->gen;
+@@ -3353,20 +3358,22 @@
+ 	*my = t->scale_mode && t->height && (uint32_t)t->rt_height * (t->ms_y ? t->ms_y : 1u) >= 2u * t->height ? 2 : 1;
+ }
+ static DepthEntry *depth_entry_for(const GfxTarget *t, int sx, int sy, int *fresh) {   /* sx, sy: the scene's target's scale */
+-	uint32_t key = t->ds_data ? t->ds_data : t->data;
++	int s8=gfx_target_s8(t);
++    uint32_t key = s8 ? t->ds_stencil_data : t->ds_data ? t->ds_data : t->data;
+ 	uint8_t mx, my; depth_samples(t, &mx, &my);
+ 	uint32_t pitch = t->ds_stride ? t->ds_stride : t->stride;
+-	int separate = ds_pair_ok(t->ds_format, t->ds_data, t->ds_stencil_data, t->width,
+-		t->height, pitch, t->ds_type, mx > 1 || my > 1 || t->ms_x > 1 || t->ms_y > 1 || t->scale_mode)
+-		&& t->width <= t->stride && t->stride <= pitch;
+-	if (t->ds_format == VIEW_DF32_S8 && !separate) return 0;
++	int multi=mx>1||my>1||t->ms_x>1||t->ms_y>1||t->scale_mode;
++    int separate=(ds_pair_ok(t->ds_format,t->ds_data,t->ds_stencil_data,t->width,t->height,pitch,t->ds_type,multi)
++        || (s8&&gfx_target_s8_storage(t)&&ds_s8_ok(t->ds_format,t->ds_data,t->ds_stencil_data,t->width,t->height,pitch,t->ds_type,multi)))
++        && t->width<=t->stride && t->stride<=pitch;
++	if ((t->ds_format == VIEW_DF32_S8 || t->ds_format==GFX_DS_S8) && !separate) return 0;
+ 	if (separate && !SDL_GPUTextureSupportsFormat(gpu(), depth_attachment(2), SDL_GPU_TEXTURETYPE_2D,
+ 		SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) return 0;
+ 	DepthEntry *slot = 0, *oldest = &depthsg[0];
+ 	for (int i = 0; i < MAXDEPTHG; i++) {
+ 		DepthEntry *d = &depthsg[i];
+ 		if (d->key == key && d->w == t->stride && d->h == t->height && d->sx == sx && d->sy == sy &&
+-		    (separate ? (d->stencil == t->ds_stencil_data && d->active == t->width && d->ds_stride == pitch &&
++		    (separate ? (d->fmt==t->ds_format && d->stencil == t->ds_stencil_data && d->active == t->width && d->ds_stride == pitch &&
+ 		                 d->store == !!t->ds_force_store) : !d->stencil)) { d->used = ++depthg_clock; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; if (fresh) *fresh = 0; return d; }
+ 		if (!d->key && !slot) slot = d;
+ 		if (d->used < oldest->used) oldest = d;
+@@ -3375,7 +3382,7 @@
+ 	if (!ds_sync(d, PLANE_BOTH)) return 0;
+ 	if (d->bits) SDL_ReleaseGPUTexture(gpu(), d->bits);
+ 	if (d->tex) SDL_ReleaseGPUTexture(gpu(), d->tex); if (d->pre_z) SDL_ReleaseGPUTexture(gpu(), d->pre_z); if (d->pre_s) SDL_ReleaseGPUTexture(gpu(), d->pre_s);
+-	memset(d, 0, sizeof *d); d->key = key; d->w = t->stride; d->h = t->height; d->sx = (uint8_t)sx; d->sy = (uint8_t)sy; d->ds_stride = t->ds_stride ? t->ds_stride : t->stride; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; d->used = ++depthg_clock; d->gen = d->zgen = ++write_clock;
++	memset(d, 0, sizeof *d); d->key = key; d->w = t->stride; d->h = t->height; d->sx = (uint8_t)sx; d->sy = (uint8_t)sy; d->ds_stride = t->ds_stride ? t->ds_stride : t->stride; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; d->used = ++depthg_clock; d->gen = ++write_clock; d->zgen = s8 ? 0 : d->gen;
+ 	if (separate) { d->stencil = t->ds_stencil_data; d->active = t->width; d->store = !!t->ds_force_store; d->stencil_possible = 0xff; }
+ 	SDL_GPUTextureCreateInfo dci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = depth_attachment(separate ? 2 : 1), .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,   /* SAMPLER: a depth buffer read back as an X8U24 texture is a view of this (target_view) */
+ 		.width = TSX(d, d->w), .height = TSY(d, d->h), .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+@@ -3465,6 +3472,8 @@
+ }
+ static int depth_preload_from_guest(DepthEntry *de, const GfxTarget *t, int planes) {
+ 	int separate = de->stencil != 0;
++	planes &= ds_entry_planes(de);
++	int s8=de->fmt==GFX_DS_S8;
+ 	int want_z = planes & PLANE_Z, want_s = planes & PLANE_S;
+ 	uint32_t n = de->w * de->h;
+ 	float *z = malloc(sizeof(float) * n); uint8_t *st = malloc(n);
+@@ -3475,31 +3484,37 @@
+ 	uint32_t W = TSX(de, de->w), H = TSY(de, de->h);
+ 	if (TSCALED(de)) {   /* render scale: each sample replicated over its block */
+ 		float *zs = malloc(sizeof(float) * W * H); uint8_t *ss = malloc((size_t)W * H);
++        if(!zs||!ss){free(zs);free(ss);free(z);free(st);return 0;}
+ 		for (uint32_t y = 0; y < H; y++) for (uint32_t x = 0; x < W; x++) { uint32_t i = (y / (uint32_t)de->sy) * de->w + x / (uint32_t)de->sx; zs[y * W + x] = z[i]; ss[y * W + x] = st[i]; }
+ 		free(z); free(st); z = zs; st = ss; n = W * H;
+ 	}
+-	if (!de->pre_z) {
++	if (!de->pre_s || (!s8&&!de->pre_z)) {
+ 		SDL_GPUTextureCreateInfo zi = { .type = SDL_GPU_TEXTURETYPE_2D, .format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT, .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER, .width = W, .height = H, .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+-		de->pre_z = SDL_CreateGPUTexture(gpu(), &zi);
+-		SDL_GPUTextureCreateInfo si = zi; si.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM; de->pre_s = SDL_CreateGPUTexture(gpu(), &si);   /* (UNORM: SDL_GPU won't sample an integer format -- its debug mode stops there -- and the shaders scale it back) */
+-	}
+-	if (!de->pre_z || !de->pre_s || (want_z && !preload_pipeline(-1, separate))) { free(z); free(st); return 0; }
++		if(!s8&&!de->pre_z)de->pre_z = SDL_CreateGPUTexture(gpu(), &zi);
++		SDL_GPUTextureCreateInfo si = zi; si.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
++        if(!de->pre_s)de->pre_s = SDL_CreateGPUTexture(gpu(), &si);
++	}
++	if ((!s8&&!de->pre_z) || !de->pre_s || (want_z && !preload_pipeline(-1, separate))) { free(z); free(st); return 0; }
+ 	for (int b = 0; b < 8; b++) if ((stbits & (1 << b)) && !preload_pipeline(b, separate)) { free(z); free(st); return 0; }
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+ 	SDL_GPUTransferBufferCreateInfo xzi = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = 4u * n }, xsi = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = n };
+-	SDL_GPUTransferBuffer *xz = SDL_CreateGPUTransferBuffer(gpu(), &xzi), *xs = SDL_CreateGPUTransferBuffer(gpu(), &xsi);
+-	void *mz = SDL_MapGPUTransferBuffer(gpu(), xz, false); memcpy(mz, z, 4u * n); SDL_UnmapGPUTransferBuffer(gpu(), xz);
+-	void *ms = SDL_MapGPUTransferBuffer(gpu(), xs, false); memcpy(ms, st, n); SDL_UnmapGPUTransferBuffer(gpu(), xs);
++	SDL_GPUTransferBuffer *xz = s8?0:SDL_CreateGPUTransferBuffer(gpu(), &xzi), *xs = SDL_CreateGPUTransferBuffer(gpu(), &xsi);
++    if(!cmd||(!s8&&!xz)||!xs)goto preload_failed;
++	if(xz){void *mz = SDL_MapGPUTransferBuffer(gpu(), xz, false);if(!mz)goto preload_failed;memcpy(mz,z,4u*n);SDL_UnmapGPUTransferBuffer(gpu(),xz);}
++	void *ms = SDL_MapGPUTransferBuffer(gpu(), xs, false);if(!ms)goto preload_failed;memcpy(ms,st,n);SDL_UnmapGPUTransferBuffer(gpu(),xs);
+ 	SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
++    if(!cp)goto preload_failed;
+ 	SDL_GPUTextureTransferInfo srcz = { .transfer_buffer = xz, .pixels_per_row = W, .rows_per_layer = H }, srcs = { .transfer_buffer = xs, .pixels_per_row = W, .rows_per_layer = H };
+ 	SDL_GPUTextureRegion dz = { .texture = de->pre_z, .w = W, .h = H, .d = 1 }, ds = { .texture = de->pre_s, .w = W, .h = H, .d = 1 };
+-	SDL_UploadToGPUTexture(cp, &srcz, &dz, false); SDL_UploadToGPUTexture(cp, &srcs, &ds, false);
++	if(xz)SDL_UploadToGPUTexture(cp, &srcz, &dz, false);
++    SDL_UploadToGPUTexture(cp, &srcs, &ds, false);
+ 	SDL_EndGPUCopyPass(cp);
+ 	SDL_GPUViewport vp = { 0, 0, (float)W, (float)H, 0, 1 }; SDL_Rect sc = { 0, 0, (int)W, (int)H };
+ 	/* Keep the other plane when only one has been changed by the CPU. */
+-	SDL_GPUDepthStencilTargetInfo dti = { .texture = de->tex, .clear_depth = t->ds_background_depth, .load_op = want_z ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE,
++	SDL_GPUDepthStencilTargetInfo dti = { .texture = de->tex, .clear_depth = s8?1.0f:t->ds_background_depth, .load_op = (want_z||s8) ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE,
+ 		.stencil_load_op = want_s ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, .stencil_store_op = SDL_GPU_STOREOP_STORE, .clear_stencil = 0 };
+ 	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, 0, 0, &dti);
++    if(!rp)goto preload_failed;
+ 	if (want_z) {
+ 		SDL_BindGPUGraphicsPipeline(rp, preload_pipeline(-1, separate)); SDL_SetGPUViewport(rp, &vp); SDL_SetGPUScissor(rp, &sc);
+ 		SDL_GPUTextureSamplerBinding tb = { de->pre_z, nearest_sampler() }; SDL_BindGPUFragmentSamplers(rp, 0, &tb, 1);
+@@ -3511,6 +3526,7 @@
+ 		if (!(stbits & (1 << b))) continue;
+ 		SDL_GPUDepthStencilTargetInfo sti = { .texture = de->tex, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE, .stencil_load_op = SDL_GPU_LOADOP_LOAD, .stencil_store_op = SDL_GPU_STOREOP_STORE };
+ 		rp = SDL_BeginGPURenderPass(cmd, 0, 0, &sti);
++        if(!rp)goto preload_failed;
+ 		SDL_BindGPUGraphicsPipeline(rp, preload_pipeline(b, separate)); SDL_SetGPUViewport(rp, &vp); SDL_SetGPUScissor(rp, &sc);
+ 		SDL_SetGPUStencilReference(rp, (Uint8)(1u << b));
+ 		SDL_GPUTextureSamplerBinding sb = { de->pre_s, nearest_sampler() }; SDL_BindGPUFragmentSamplers(rp, 0, &sb, 1);
+@@ -3518,7 +3534,8 @@
+ 		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0); SDL_EndGPURenderPass(rp);
+ 	}
+ 	int ok = SDL_SubmitGPUCommandBuffer(cmd);
+-	SDL_ReleaseGPUTransferBuffer(gpu(), xz); SDL_ReleaseGPUTransferBuffer(gpu(), xs);
++	if(xz)SDL_ReleaseGPUTransferBuffer(gpu(), xz);
++    SDL_ReleaseGPUTransferBuffer(gpu(), xs);
+ 	free(z); free(st);
+ 	if (ok) {
+ 		ds_updated(de, planes, 1);
+@@ -3526,6 +3543,11 @@
+ 		ds_track(de, planes);
+ 	}
+ 	return ok;
++preload_failed:
++    if(cmd)SDL_CancelGPUCommandBuffer(cmd);
++    if(xz)SDL_ReleaseGPUTransferBuffer(gpu(),xz);
++    if(xs)SDL_ReleaseGPUTransferBuffer(gpu(),xs);
++    free(z);free(st);return 0;
+ }
+ 
+ /* SDL exposes the depth aspect to shaders. Recover the stencil bytes via the
+@@ -3640,9 +3662,10 @@
+  * attachment. Resolve it before decoding the new pair. A non-storing pass
+  * has its own transient attachment and never publishes its writes. */
+ static int ds_reload(DepthEntry *d, const GfxTarget *t) {
+-	ds_check(d, PLANE_BOTH);
+-	int missing = PLANE_BOTH & ~d->valid;
+-	if (!d->store) missing = PLANE_BOTH;
++	int all=ds_entry_planes(d);
++    ds_check(d, all);
++	int missing = all & ~d->valid;
++	if (!d->store) missing = all;
+ 	if (!missing) return 1;
+ 	if ((missing & PLANE_Z) && !ds_guest_sync(d->key, ds_bytes(d, PLANE_Z))) return 0;
+ 	if ((missing & PLANE_S) && !ds_guest_sync(d->stencil, ds_bytes(d, PLANE_S))) return 0;
+@@ -3656,6 +3679,23 @@
+ 		if (planes & PLANE_Z) ds_invalidate(old, ds_intersect(old, d->key, ds_bytes(d, PLANE_Z)));
+ 		if (planes & PLANE_S) ds_invalidate(old, ds_intersect(old, d->stencil, ds_bytes(d, PLANE_S)));
+ 	}
++}
++/* A storing S8 scene with no draws still initializes its guest stencil
++ * to the declared background when no force-load is requested. */
++static int ds_s8_clear_empty(DepthEntry *d,uint8_t background) {
++    if(!d||d->fmt!=GFX_DS_S8||!d->tex||!d->store)return 0;
++    SDL_GPUCommandBuffer *cmd=SDL_AcquireGPUCommandBuffer(gpu());
++    if(!cmd)return 0;
++    SDL_GPUDepthStencilTargetInfo ds={.texture=d->tex,.clear_depth=1.0f,
++        .load_op=SDL_GPU_LOADOP_CLEAR,.store_op=SDL_GPU_STOREOP_STORE,
++        .stencil_load_op=SDL_GPU_LOADOP_CLEAR,.stencil_store_op=SDL_GPU_STOREOP_STORE,.clear_stencil=background};
++    SDL_GPURenderPass *rp=SDL_BeginGPURenderPass(cmd,0,0,&ds);
++    if(!rp){SDL_CancelGPUCommandBuffer(cmd);return 0;}
++    SDL_EndGPURenderPass(rp);
++    if(!SDL_SubmitGPUCommandBuffer(cmd))return 0;
++    ds_updated(d,PLANE_S,0);d->stencil_possible=background;
++    ds_publish(d,PLANE_S);d->published|=PLANE_S;
++    return 1;
+ }
+ static DepthEntry *scene_depth_entry;
+ static int scene_depth_mode(void) {
+@@ -3724,7 +3764,9 @@
+ 	}
+ }
+ static void ds_aliases(const GfxTarget *t, int planes, int stored) {
+-	uint64_t n = (uint64_t)(t->ds_stride ? t->ds_stride : t->stride) * t->height;
++    if(gfx_target_s8(t)&&!gfx_target_s8_storage(t))return;
++	uint64_t rows=gfx_target_s8(t)&&t->ds_type==1?((uint64_t)t->height+31)&~31ull:t->height;
++    uint64_t n = (uint64_t)(t->ds_stride ? t->ds_stride : t->stride) * rows;
+ 	if (!n || n > UINT32_MAX/4) return;
+ 	for (int k = 0; k < 2; k++) if (planes & (1 << k)) {
+ 		uint32_t a = k ? t->ds_stencil_data : t->ds_data, len = (uint32_t)n * (k ? 1 : 4);
+@@ -4426,14 +4468,18 @@
+ 	}
+ 	scene_hud = hud_scene(t->data); scene_disp_draws = 0;
+ 	static int no_depth_only = -1; if (no_depth_only < 0) no_depth_only = getenv("RECOMP_GPU_NO_DEPTH_ONLY") != 0;   /* RECOMP_GPU_NO_DEPTH_ONLY=1: depth-only scenes on the software path, as before */
+-	scene_entry = t->data ? get_target(t) : t->depth && t->ds_data && t->width && !no_depth_only ? scratch_target(t) : 0;
++	scene_entry = t->data ? get_target(t) : t->depth && gfx_target_has_ds(t) && t->width && !no_depth_only ? scratch_target(t) : 0;
+ 	scene_first_draw = 1; ++ds_scene;
+ 	scene_soft = !scene_entry;
+ 	scene_depth_entry = 0;
+ 	scene_sx = scene_entry ? scene_entry->sx : rscale_x; scene_sy = scene_entry ? scene_entry->sy : rscale;   /* (the target's own scale: target_scale) */
+ 	if (t->depth && t->ds_format == VIEW_DF32_S8) ds_aliases(t, PLANE_BOTH, 0);
++    else if(gfx_target_s8(t))ds_aliases(t,PLANE_S,0);
+ 	if (scene_entry && scene_entry != &scratch_entry) ds_cpu_access(scene_entry->addr, target_bytes(scene_entry));
+-	if (scene_soft) { gfx_soft_begin_scene(t); return; }   /* gfx_gpu_draw hands every draw of this scene to the software path */
++	if (scene_soft) {
++        if(gfx_target_s8(t))gap_str(GAP_GXM_STATE,"S8 stencil: GPU scratch/color attachment unavailable; software scene");
++        gfx_soft_begin_scene(t);return;
++    }
+ 	scene_entry->alias_in = 0;
+ 	if (scene_entry != &scratch_entry) target_alias_sync(scene_entry);
+ 	if (scene_entry->drawn_frame != gpu_frame_no + 1) { scene_entry->prev_drawn_frame = scene_entry->drawn_frame; scene_entry->drawn_frame = gpu_frame_no + 1; }   /* (+1: 0 = never) */
+@@ -4445,20 +4491,28 @@
+ 	scene_entry->depth = scene_entry->own_depth;   /* (never a texture a previous scene borrowed from the depth table: it may be gone) */
+ 	if (t->depth) {   /* the depth/stencil buffer by its own address, shared between the scenes that use it */
+ 		int fresh = 0; DepthEntry *de = depth_entry_for(t, scene_entry->sx, scene_entry->sy, &fresh);
+-		if (t->ds_format == VIEW_DF32_S8 && (!de || !de->tex || (de->stencil && !stencil_ready()))) {
++		if ((t->ds_format == VIEW_DF32_S8 || t->ds_format==GFX_DS_S8) && (!de || !de->tex || (de->stencil && !stencil_ready()))) {
+ 			static int warned;
+-			if (!warned++) fprintf(stderr, "    gpu: D32/S8 view unavailable, using software scene\n");
++			if (!warned++) fprintf(stderr, "    gpu: separate/S8 view unavailable, using software scene\n");
++            if(t->ds_format==GFX_DS_S8)gap_str(GAP_GXM_STATE,"S8 stencil: GPU unsupported layout or capability; software scene");
+ 			if (scene_entry->gpu_dirty) target_download_to_guest(scene_entry);
+ 			scene_entry->cpu_dirty = 1;
+ 			scene_entry = 0; scene_soft = 1; gfx_soft_begin_scene(t); return;
+ 		}
+ 		if (de && de->tex) {
+ 			scene_depth_entry = de; scene_entry->depth = de->tex; de->published = 0;
+-			if (t->ds_data && t->ds_force_load) {
++			if (gfx_target_has_ds(t) && t->ds_force_load) {
+ 				static int no_preload = -1; if (no_preload < 0) no_preload = getenv("RECOMP_GPU_NO_DEPTH_PRELOAD") != 0;
+ 				/* force-load: the surface as it stands -- on the GPU if a GPU scene wrote it last, else from guest memory */
+ 				if (de->stencil) {
+-					if (!ds_reload(de, t)) { scene_depth_entry = 0; scene_entry = 0; scene_soft = 1; gfx_soft_begin_scene(t); return; }
++					if (!ds_reload(de, t)) {
++                        if(gfx_target_s8(t)) {
++                            gap_str(GAP_GXM_STATE,"S8 stencil: GPU preload unavailable; software scene");
++                            if(scene_entry->gpu_dirty)target_download_to_guest(scene_entry);
++                            scene_entry->cpu_dirty=1;
++                        }
++                        scene_depth_entry = 0; scene_entry = 0; scene_soft = 1; gfx_soft_begin_scene(t); return;
++                    }
+ 				} else if ((fresh || !de->gpu_newer) && !no_preload) depth_preload_from_guest(de, t, PLANE_BOTH);
+ 			}
+ 			/* (no force-load: the first draw's render pass clears it to the background values, as before) */
+@@ -4466,8 +4520,8 @@
+ 	}
+ 	if (scene_entry == &scratch_entry && !scene_depth_entry) { scene_entry = 0; scene_soft = 1; gfx_soft_begin_scene(t); }   /* a depth-only scene is its depth texture */
+ 	ao_draws = ao_ncand = 0;
+-	ao_scene = ao_spec_ok() && scene_entry && scene_entry != &scratch_entry && scene_depth_entry && (t->format & ~0x3000u) == ao_spec.fmt && ssao_enabled();   /* (ambient occlusion, above) */
+-	mv_scene = mv_on() && scene_depth_entry && mv_is_main(t, scene_entry);   /* (motion vectors, above) */
++	ao_scene = !gfx_target_s8(t) && ao_spec_ok() && scene_entry && scene_entry != &scratch_entry && scene_depth_entry && (t->format & ~0x3000u) == ao_spec.fmt && ssao_enabled();   /* (ambient occlusion, above) */
++	mv_scene = !gfx_target_s8(t) && mv_on() && scene_depth_entry && mv_is_main(t, scene_entry);   /* (motion vectors, above) */
+ 	if (mv_scene_log()) {
+ 		static uint64_t f = ~0ull; if (f != mv_qframe) { f = mv_qframe; mv_scene_no = 0; }
+ 		mv_scene_said = 0; mv_scene_nd = 0;
+@@ -4773,12 +4827,16 @@
+ 	if (scene_soft) {
+ 		gfx_soft_end_scene(); scene_soft = 0;
+ 		if (scene_target.ds_format == VIEW_DF32_S8 && scene_target.ds_force_store) ds_aliases(&scene_target, PLANE_BOTH, 1);
++        else if(gfx_target_s8(&scene_target)&&scene_target.ds_force_store)ds_aliases(&scene_target,PLANE_S,1);
+ 	}
+ 	if (gpu()) {
+ 		batch_flush("end of scene");
+ 		/* Direct guest loads bypass the transfer callbacks. Publish each
+ 		 * modified plane once per storing scene, never once per sampler. */
+ 		DepthEntry *d = scene_depth_entry;
++        if(d&&gfx_target_s8(&scene_target)&&scene_first_draw&&d->store&&!scene_target.ds_force_load)
++            if(!ds_s8_clear_empty(d,scene_target.ds_background_stencil))
++                gap_str(GAP_GXM_STATE,"S8 stencil: empty scene clear failed");
+ 		if (d && d->dirty) {
+ 			int dirty = d->dirty;
+ 			if (!ds_sync(d, dirty)) fprintf(stderr, "    gpu: deferred separate plane store\n");
+@@ -5454,7 +5512,9 @@
+ 	uint64_t gen = plane == PLANE_S ? d->sgen : d->zgen;
+ 	if (gen <= *latest) return 0;
+ 	*latest = gen;
+-	*mode = ds_plane_mode(d->key, d->stencil, d->active, d->h, d->ds_stride,
++	*mode = d->fmt==GFX_DS_S8 ?
++        ds_s8_mode(d->stencil,d->active,d->h,d->ds_stride,t->data,t->format,t->width,t->height,(t->u_mode>>4)&3,gfx_texture_levels(t)):
++        ds_plane_mode(d->key, d->stencil, d->active, d->h, d->ds_stride,
+ 		t->data, t->format, t->width, t->height, (t->u_mode >> 4) & 3, gfx_texture_levels(t));
+ 	return 1;
+ }
+@@ -5488,7 +5548,7 @@
+ 	const int x8u24 = (tex->format & 0xff000000u) == 0x15000000u;
+ 	for (int i = 0; i < MAXDEPTHG; i++) {   /* the newest depth surface starting at the texture (an X8U24 one: or in its first two sample rows, the next sample of an MSAA surface's pixel -- Killzone reads its 4X pass's depth at +0 and +4) */
+ 		DepthEntry *de = &depthsg[i];
+-		if (de->fmt == VIEW_DF32_S8) {
++		if (de->fmt == VIEW_DF32_S8 || de->fmt==GFX_DS_S8) {
+ 			if (ds_select(de, tex, (uint32_t)(xhi - tex->data), protected_target, &dgen, &separate_mode)) dbest = de;
+ 			continue;
+ 		}
+@@ -6347,19 +6407,25 @@
+ 	switch (f & 7) { case 0: return 0; case 1: return ref < st; case 2: return ref == st; case 3: return ref <= st; case 4: return ref > st; case 5: return ref != st; case 6: return ref >= st; default: return 1; }
+ }
+ static void soft_fallback(const GfxDraw *d, const char *why) {
+-	int skip = scene_entry == &scratch_entry;
+-	if (skip) why = "depth-only scene: draw skipped";   /* the software path's depth buffer isn't the GPU's: drawn there, it would be lost */
++	int s8=gfx_target_s8(&scene_target), scratch=scene_entry==&scratch_entry;
++    int storing_s8=s8&&scene_depth_entry&&scene_depth_entry->store;
++    int skip = scratch&&!storing_s8;
++    /* A storing standalone S8 can materialize/reload its only plane even
++     * without a color target. Nonstoring mixed GPU/CPU draws cannot
++     * preserve the private stencil state with the old fallback. */
++    if(s8&&!storing_s8){skip=1;why="S8 nonstoring mixed GPU/software draw unsupported (private stencil)";}
++	else if (skip) why = "depth-only scene: draw skipped";   /* the software path's depth buffer isn't the GPU's: drawn there, it would be lost */
+ 	/* a draw whose stencil test fails at every pixel on the software path does nothing there: each fallback is a software
+ 	 * scene of its own whose stencil starts at the background value (no force-load) and is never stored (no force-store) --
+ 	 * the marks the scene's earlier draws made are in the GPU's depth/stencil texture, which the CPU can't read. Skipped
+ 	 * whole: no target download or upload. Killzone's edge mask (0x11337280) tests the marks 0x11337a20 made where the
+ 	 * quarter-res effects buffer has edges and stores upsampling classes into the composite's stencil plane: ~8 ms a frame
+ 	 * of round trips that never wrote a byte. (On the hardware it runs at the marked pixels; that needs it on the GPU.) */
+-	else if (scene_target.depth && (!scene_target.ds_data || (scene_target.ds_format & 0x00022000u))
+-	    && !(scene_target.ds_data && (scene_target.ds_force_load || scene_target.ds_force_store))
+-	    && !stencil_passes(d->stencil_func, d->stencil_ref & d->stencil_cmask, (scene_target.ds_data ? scene_target.ds_background_stencil : 0) & d->stencil_cmask)
++	else if (scene_target.depth && gfx_target_stencil_plane(&scene_target)
++	    && !(gfx_target_has_ds(&scene_target) && (scene_target.ds_force_load || scene_target.ds_force_store))
++	    && !stencil_passes(d->stencil_func, d->stencil_ref & d->stencil_cmask, (gfx_target_has_ds(&scene_target) ? scene_target.ds_background_stencil : 0) & d->stencil_cmask)
+ 	    && (!d->two_sided_stencil || !stencil_passes(d->back_stencil_func, d->stencil_ref & d->stencil_cmask,
+-	                                                 (scene_target.ds_data ? scene_target.ds_background_stencil : 0) & d->stencil_cmask)))
++	                                                 (gfx_target_has_ds(&scene_target) ? scene_target.ds_background_stencil : 0) & d->stencil_cmask)))
+ 		why = "stencil test can't pass on the software path: draw skipped", skip = 1;
+ 	gap_str(GAP_GPU_SOFT, why);   /* GAPS-01 (each draw, by reason) */
+ 	__atomic_add_fetch(&n_fallback, 1, __ATOMIC_RELAXED); disp_note(DISP_SOFT);
+@@ -6368,7 +6434,7 @@
+ 	  if (i == n_fallback_why && n_fallback_why < 8) { fallback_why[n_fallback_why].why = why; fallback_why[n_fallback_why++].n = 0; }   /* (a reason's count carried over from an earlier frame before this reset) */
+ 	  if (i < 8) fallback_why[i].n++; }
+ 	if (skip) return;
+-	target_sync_for_cpu(scene_entry);
++    if(!scratch)target_sync_for_cpu(scene_entry);
+ 	sync_draw_reads(d, 1, 0);
+ 	GfxTarget soft = scene_target;
+ 	int separate = scene_depth_entry && scene_depth_entry->store;
+@@ -6381,11 +6447,18 @@
+ 	gfx_soft_draw(d);
+ 	gfx_soft_end_scene();
+ 	if (separate) {
+-		ds_aliases(&soft, PLANE_BOTH, 1);
+-		ds_reload(scene_depth_entry, &soft);
+-	}
+-	if (scene_entry != &scratch_entry) ds_guest_changed(scene_entry->addr, target_bytes(scene_entry));
+-	target_upload_from_guest(scene_entry);   /* keep the GPU texture consistent for any later GPU draw this scene, or present */
++		ds_aliases(&soft, s8?PLANE_S:PLANE_BOTH, 1);
++		if(!ds_reload(scene_depth_entry, &soft)&&s8) {
++            gap_str(GAP_GXM_STATE,"S8 stencil: mixed GPU reload failed; continuing software scene");
++            if(!scratch)scene_entry->cpu_dirty=1;
++            scene_depth_entry=0;scene_entry=0;scene_soft=1;
++            soft.ds_force_load=1;gfx_soft_begin_scene(&soft);scene_first_draw=0;return;
++        }
++	}
++	if (!scratch) {
++        ds_guest_changed(scene_entry->addr,target_bytes(scene_entry));
++        target_upload_from_guest(scene_entry);
++    }
+ 	scene_first_draw = 0;
+ }
+ /* ---- a draw's vertex data path. Default: the GPU-side fetch -- the raw vertex streams of the draw's index range [lo, hi]
+@@ -7531,8 +7604,8 @@
+ 	if (!vs || !fs || (!shader_pending(vs) && !vs->ok) || (!shader_pending(fs) && !fs->ok)) { soft_fallback(d, "program not translated"); return; }   /* translator doesn't cover this pair yet */
+ 	/* the pipeline, before anything below touches the rings or the targets: a draw whose pipeline is still being built is skipped whole */
+ 	/* ds_format 0 (an old capture, or a surface we never saw ourselves): both planes present, as before */
+-	int ds_depth_ok = !scene_target.ds_data || (scene_target.ds_format & 0x00044000u) != 0;
+-	int ds_stencil_ok = !scene_target.ds_data || (scene_target.ds_format & 0x00022000u) != 0;
++	int ds_depth_ok = gfx_target_depth_plane(&scene_target);
++	int ds_stencil_ok = gfx_target_stencil_plane(&scene_target);
+ 	/* SceGxmCullMode names the NDC winding to cull. The pipeline's clockwise front face instead
+ 	 * matches GXM's post-viewport front/back stencil sense, so the corresponding SDL cull face is
+ 	 * inverted here. RECOMP_GPU_CULL_SWAP=1 keeps the opposite mapping for diagnosis. */
+@@ -7820,7 +7893,7 @@
+ 	 * before it (a re-upload) or put a view pass after them; a FRAGCOLOR draw gets its framebuffer
+ 	 * copy, taken between the render pass of the draws before it and its own */
+ 	uint64_t trc0 = us_now();
+-	int ds_clear = scene_target.depth && scene_first_draw && !(scene_target.ds_data && scene_target.ds_force_load);
++	int ds_clear = scene_target.depth && scene_first_draw && !(gfx_target_has_ds(&scene_target) && scene_target.ds_force_load);
+ 	if (batch.n && (batch.color != scene_entry->color || batch.depth != (scene_target.depth ? scene_entry->depth : 0))) batch_flush("attachments changed");   /* not expected inside a scene; kept so a batch never mixes them */
+ 	int fetch_ev = -1;   /* this draw's copy event (narrowed to its extent below, once b->hud is known) */
+ 	if (pipe->fetch && scene_entry->fetch_copy) {   /* (fetch mode 1) only the draw's scissor rectangle can be read: Unit 13's half-res particle draws copy a quarter of the target */
+@@ -7840,7 +7913,7 @@
+ 	if (batch.n == 1) {
+ 		batch.color = scene_entry->color; batch.depth = scene_target.depth ? scene_entry->depth : 0; batch.debug_clear = debug_clear;
+ 		/* an old capture (ds_data 0) clears to 1.0/0, as before */
+-		batch.clear_ds = ds_clear; batch.clear_z = scene_target.ds_data ? scene_target.ds_background_depth : 1.0f; batch.clear_s = scene_target.ds_data ? scene_target.ds_background_stencil : 0;
++		batch.clear_ds = ds_clear; batch.clear_z = scene_target.ds_data ? scene_target.ds_background_depth : 1.0f; batch.clear_s = gfx_target_has_ds(&scene_target) ? scene_target.ds_background_stencil : 0;
+ 	}
+ 	b->pipe = pipe; b->stencil_ref = d->stencil_ref; b->indexed = indexed; b->nsbuf = vs->nldst || vs_layout_uniform() ? 2 : 1; b->ntsb = ntsb; b->qslot = -1;
+ 	b->hud = scene_hud && d->viewport_set && !d->viewport_disabled && vp2.w > 0 && hud_classify(d, b->hud_b);   /* the HUD at its native shape (hud_layout, at the flush) */
+@@ -7962,7 +8035,7 @@
+ 		             || (bst && (d->back_stencil_fail || d->back_depth_fail || d->back_depth_pass));
+ 		int zwrites = ds_clear || (ds_depth_ok && d->depth_write);
+ 		int swrites = ds_clear || (ds_stencil_ok && d->stencil_wmask && st_writes);
+-		int planes = (zwrites ? PLANE_Z : 0) | (swrites ? PLANE_S : 0);
++		int planes = ((zwrites ? PLANE_Z : 0) | (swrites ? PLANE_S : 0)) & ds_entry_planes(scene_depth_entry);
+ 		scene_depth_entry->gpu_newer = 1;
+ 		uint8_t possible = stencil_possible_draw(scene_depth_entry->stencil_possible, d, ds_clear,
+ 			scene_target.ds_background_stencil, ds_stencil_ok && d->stencil_wmask && st_writes);

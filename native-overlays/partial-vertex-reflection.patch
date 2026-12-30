@@ -1,0 +1,14 @@
+--- a/runtime/gfx/usse.c
++++ b/runtime/gfx/usse.c
+@@ -1626,8 +1626,9 @@
+ 		vl->index_reg = (int)(int16_t)RD16(vb + 28); vl->instance_reg = (int)(int16_t)RD16(vb + 30);
+ 		if (!(RD32(p + H_FLAGS) & 0x20000)) vl->index_reg = -1;
+ 		if (!(RD32(p + H_FLAGS) & 0x40000)) vl->instance_reg = -1;
+-		if (!cnt) {
+-			/* No parameter records. Only allow live input words within the PA
++		if (!vl->nattrs) {
++			/* No reflected vertex attributes (uniform records may remain).
++			 * Only allow live input words within the PA
+ 			 * allocation, excluding the registers supplied by the draw itself. */
+ 			int n = RD16(p + H_PRIM_REGS);
+ 			uint64_t inputs = RD64(vb);

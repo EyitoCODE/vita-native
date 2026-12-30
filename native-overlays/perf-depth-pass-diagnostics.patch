@@ -1,0 +1,244 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -100,11 +100,23 @@
+ static uint64_t t_pipe_build, t_tgt_download, t_readback_wait, t_ring_wait, t_shader_xlate, t_shader_msl, t_shader_compile, t_vfetch_max;
+ static uint32_t n_shader_cached;   /* shaders whose MSL came from the cache this frame (msl_cache_get) */
+ static GfxGpuFrameCosts last_costs;
++/* Additional opt-in diagnostic buckets. These overlap existing draw/wait
++ * timings: do NOT add them to draw-path time or subtract them from other_ms.
++ * Values through PASS_RECORD are microseconds; the rest are counts/bytes.
++ * Live counters are renderer-serialized, latched at present with last_costs. */
++enum { DP_DS_TOTAL, DP_DS_RECORD, DP_DS_WAIT, DP_DS_COPY, DP_DS_TRACK, DP_DS_CHECK, DP_PASS_API, DP_PASS_RECORD, DP_DS_Z, DP_DS_S, DP_DS_BOTH, DP_DS_FAILED, DP_DS_BYTES, DP_DS_CHECK_HASH, DP_DS_CHECK_STAMP, DP_DS_EXTRACT, DP_DS_BITDRAW, DP_DS_BITS_HIT, DP_DS_VIEW_HIT, DP_DS_VIEW_MISS, DP_SCENE_PASS, DP_SCENE_DRAW, DP_PIPE_BIND, DP_UNIFORM_PUSH, DP_N };
++static uint64_t dp_live[DP_N], dp_last[DP_N];
++static void dp_finish_frame(int wanted) {
++    if (wanted) memcpy(dp_last, dp_live, sizeof dp_last);
++    else memset(dp_last, 0, sizeof dp_last);
++    memset(dp_live, 0, sizeof dp_live);
++}
+ void gfx_gpu_last_frame_costs(GfxGpuFrameCosts *out) { *out = last_costs; }
+ int gfx_gpu_perf_steps(uint64_t *us, int n) {   /* (DECKPERF-01: the performance log's step columns; the same buckets as RECOMP_GPU_STATS' "gpu time" line) */
+ 	const GfxGpuFrameCosts *c = &last_costs;
+-	const uint64_t v[GFX_PERF_STEPS] = { c->t_total, c->t_setup, c->t_vfetch, c->t_shader, c->t_pipe_get, c->t_vbuf, c->t_bind, c->t_texhash, c->t_texup, c->t_scene_sync, c->t_pass, c->t_submit };
+-	int k = 0; for (; k < n && k < GFX_PERF_STEPS; k++) us[k] = v[k];
++	const uint64_t v[GFX_PERF_BASE_STEPS] = { c->t_total, c->t_setup, c->t_vfetch, c->t_shader, c->t_pipe_get, c->t_vbuf, c->t_bind, c->t_texhash, c->t_texup, c->t_scene_sync, c->t_pass, c->t_submit };
++	int k = 0; for (; k < n && k < GFX_PERF_BASE_STEPS; k++) us[k] = v[k];
++	for (; k < n && k < GFX_PERF_STEPS; k++) us[k] = dp_last[k - GFX_PERF_BASE_STEPS];
+ 	return k;
+ }
+ /* the full performance overlay (metrics.c, once a game frame while it shows): the frame just presented's shader and
+@@ -3285,21 +3297,33 @@
+ 	for (int k = 0; k < 2; k++) if (planes & d->valid & ~d->dirty & (1 << k)) {
+ 		uint32_t a = k ? d->stencil : d->key, n = (uint32_t)ds_bytes(d, 1 << k);
+ 		if (d->watch[k]) {
++			uint64_t ck0 = us_now();
+ 			if (!gwatch_on() || !gwatch_unchanged(a, n, &d->watch[k])) ds_invalidate(d, 1 << k);
++			dp_live[DP_DS_CHECK] += us_now() - ck0; dp_live[DP_DS_CHECK_STAMP]++;
+ 		} else if (d->checked[k] != ds_scene) {
+ 			d->checked[k] = ds_scene;
++			uint64_t ck0 = us_now();
+ 			if (hash_bytes(G(a), n) != d->fingerprint[k]) ds_invalidate(d, 1 << k);
++			dp_live[DP_DS_CHECK] += us_now() - ck0; dp_live[DP_DS_CHECK_HASH]++;
+ 		}
+ 	}
+ }
+ static int ds_sync(DepthEntry *d, int planes) {
+ 	int todo = d->dirty & planes;
+ 	if (!todo) return 1;
++	uint64_t ds0 = us_now();
+ 	/* One command buffer and one fence for all dirty planes. Only publish
+ 	 * bytes actually copied back, even if the second mapping failed. */
+ 	int copied = ds_download(d, todo) & todo;
+ 	d->dirty &= ~copied;
++	uint64_t track0 = us_now();
+ 	if (copied) ds_track(d, copied);
++	dp_live[DP_DS_TRACK] += us_now() - track0;
++	dp_live[DP_DS_TOTAL] += us_now() - ds0;
++	dp_live[todo == PLANE_BOTH ? DP_DS_BOTH : todo == PLANE_Z ? DP_DS_Z : DP_DS_S]++;
++	dp_live[DP_DS_FAILED] += copied != todo;
++	if (copied & PLANE_Z) dp_live[DP_DS_BYTES] += (uint64_t)d->active * d->h * 4u;
++	if (copied & PLANE_S) dp_live[DP_DS_BYTES] += (uint64_t)d->active * d->h;
+ 	return copied == todo;
+ }
+ #define MAXDEPTHG 32
+@@ -3594,14 +3618,15 @@
+ 		SDL_SetGPUStencilReference(rp, (Uint8)(1u << b));
+ 		SDL_PushGPUFragmentUniformData(cmd, 0, &weight, sizeof weight);
+ 		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+-		ds_stencil_bit_draws++;
++		ds_stencil_bit_draws++; dp_live[DP_DS_BITDRAW]++;
+ 	}
+ 	SDL_EndGPURenderPass(rp);
++	dp_live[DP_DS_EXTRACT]++;
+ 	return 1;
+ }
+ static SDL_GPUTexture *stencil_extract(DepthEntry *de) {
+ 	if (!stencil_prepare(de)) return 0;
+-	if (de->extracted == de->sgen) return de->bits;
++	if (de->extracted == de->sgen) { dp_live[DP_DS_BITS_HIT]++; return de->bits; }
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+ 	if (!cmd) return 0;
+ 	if (!stencil_record(cmd, de)) { SDL_CancelGPUCommandBuffer(cmd); return 0; }
+@@ -5139,6 +5164,7 @@
+ }
+ static int ds_download(DepthEntry *de, int planes) {
+ 	int copied = 0, recorded_s = 0;
++	uint64_t record0 = us_now();
+ 	uint32_t w = TSX(de, de->w), h = TSY(de, de->h);
+ 	uint64_t n = (uint64_t)w * h;
+ 	if (!n || n > UINT32_MAX / 4u) return 0;
+@@ -5192,15 +5218,18 @@
+ 	}
+ 	SDL_EndGPUCopyPass(cp);
+ 	SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
++	dp_live[DP_DS_RECORD] += us_now() - record0;
+ 	if (!f) goto failed;
+ 	uint64_t t0 = us_now();
+ 	int waited = SDL_WaitForGPUFences(gpu(), true, &f, 1);
+-	t_readback_wait += us_now() - t0; n_readback_waits++;
++	uint64_t elapsed = us_now() - t0;
++	t_readback_wait += elapsed; dp_live[DP_DS_WAIT] += elapsed; n_readback_waits++;
+ 	SDL_ReleaseGPUFence(gpu(), f);
+ 	if (!waited) goto failed;
+ 	/* The command completed; its canonical stencil image is now valid,
+ 	 * regardless of a later CPU mapping failure. */
+ 	if (recorded_s) de->extracted = de->sgen;
++	uint64_t copy0 = us_now();
+ 	for (int k = 0; k < 2; k++) if (planes & (1 << k)) {
+ 		const uint8_t *map = SDL_MapGPUTransferBuffer(gpu(), s->buf[k], false);
+ 		if (!map) continue;
+@@ -5217,6 +5246,7 @@
+ 		SDL_UnmapGPUTransferBuffer(gpu(), s->buf[k]);
+ 		copied |= 1 << k;
+ 	}
++	dp_live[DP_DS_COPY] += us_now() - copy0;
+ 	if (s == &temp || copied != planes) ds_store_release(s);
+ 	if (copied != planes) fprintf(stderr, "    gpu: separate plane download incomplete: %s\n", SDL_GetError());
+ 	return copied;
+@@ -5514,7 +5544,8 @@
+ 				SDL_GPUTextureFormat fmt = view_format(0, u.mode, TK_U8, tex->min_filter || tex->mag_filter);
+ 				u.vfmt = (uint32_t)fmt;
+ 				v = view_entry(tex, fmt, dbest->sx, dbest->sy); v->vlinear = 0;
+-				if (ds_view_current(v, dbest, 1)) return v;
++				if (ds_view_current(v, dbest, 1)) { dp_live[DP_DS_VIEW_HIT]++; return v; }
++				dp_live[DP_DS_VIEW_MISS]++;
+ 				if (dbest->extracted != dgen) batch_flush("separate stencil producer and readers");
+ 				SDL_GPUTexture *bits = stencil_extract(dbest);
+ 				if (!bits || !view_render(v, bits, 0, &u)) goto guest;
+@@ -5529,7 +5560,9 @@
+ 				if (msx > 1 || msy > 1) { u.tgt_w = dbest->w; u.tgt_h = dbest->h; u.ms_x = msx; u.ms_y = msy; }   /* a sample -> the texture's pixel holding it (drawn single-sampled) */
+ 				SDL_GPUTextureFormat vfmt = view_format(1, (int)u.mode, 0, tex->min_filter || tex->mag_filter); u.vfmt = (uint32_t)vfmt;
+ 				v = view_entry(tex, vfmt, dbest->sx, dbest->sy); v->vlinear = 0;
+-				if (!ds_view_current(v, dbest, 0)) {
++				int current = ds_view_current(v, dbest, 0);
++				if (dbest->stencil) dp_live[current ? DP_DS_VIEW_HIT : DP_DS_VIEW_MISS]++;
++				if (!current) {
+ 					if (trace_sync()) fprintf(stderr, "gpu trace: view of depth %#x %ux%u for texture %#x fmt %#x %ux%u u%#x (rebuilt)\n", dbest->key, dbest->w, dbest->h, tex->data, tex->format, tex->width, tex->height, tex->u_mode);
+ 					if (view_render(v, dbest->tex, 1, &u)) { v->view_src = dbest; v->view_gen = dbest->zgen; v->view_depth = 1; } else v = 0;
+ 				}
+@@ -6062,18 +6095,22 @@
+ 			SDL_GPUDepthStencilTargetInfo dti = { .texture = batch.depth, .clear_depth = batch.clear_z, .clear_stencil = batch.clear_s,
+ 				.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, .stencil_load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
+ 				.store_op = SDL_GPU_STOREOP_STORE, .stencil_store_op = SDL_GPU_STOREOP_STORE };
++			uint64_t api0 = us_now();
+ 			SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &cti, 1, batch.depth ? &dti : 0);
++			dp_live[DP_PASS_API] += us_now() - api0; dp_live[DP_SCENE_PASS]++;
+ 			if (pass_count_on()) pc_scene_pass(&pass_count, first ? 0 : pc_inside);
+ 			pc_inside = 0;
+ 			n_batch_pass++; first = 0;
+ 			/* the dynamic state between draws of the pass, set only when it changes (uniform data pushed
+ 			 * stays bound for the later draws of the command buffer, across pipeline binds -- but a view
+ 			 * pass in between pushes its own, so every pass starts from nothing) */
++			uint64_t record0 = us_now();
++			uint32_t ndraw=0, nbind=0, npush=0;
+ 			PipeEntry *lpipe = 0; const BatchDraw *last = 0; SDL_GPUBuffer *last_fbuf = 0; int ibound = 0;
+ 			for (int i = pos; i < end && !batch.debug_clear; i++) {
+ 				BatchDraw *b = &batch.d[i];
+ 				if (!b->pipe->pipe) continue;   /* (gpu_overlap: its pipeline failed to build -- dropped, the state before it still current) */
+-				if (b->pipe != lpipe) { SDL_BindGPUGraphicsPipeline(rp, b->pipe->pipe); lpipe = b->pipe; }
++				if (b->pipe != lpipe) { SDL_BindGPUGraphicsPipeline(rp, b->pipe->pipe); lpipe = b->pipe; nbind++; }
+ 				/* SDL_GPU's viewport/scissor/stencil reference are dynamic state, not baked into the pipeline:
+ 				 * a pass that never sets a viewport rasterises nothing (a real bug here once: no errors, the
+ 				 * target left as Metal's magenta fill); a stencil reference never set stays 0 */
+@@ -6084,8 +6121,8 @@
+ 					SDL_GPUBuffer *sbufs[2] = { vring, b->wring ? wring : vring };   /* the shader declared 2 when it has LDST windows; a window-less draw of such a program binds the PA buffer twice */
+ 					SDL_BindGPUVertexStorageBuffers(rp, 0, sbufs, (uint32_t)b->nsbuf);
+ 				}
+-				if (!last || memcmp(&last->vu, &b->vu, sizeof b->vu)) SDL_PushGPUVertexUniformData(cmd, 0, &b->vu, sizeof b->vu);
+-				if (!last || memcmp(&last->fu, &b->fu, sizeof b->fu)) SDL_PushGPUFragmentUniformData(cmd, 0, &b->fu, sizeof b->fu);
++				if (!last || memcmp(&last->vu, &b->vu, sizeof b->vu)) { SDL_PushGPUVertexUniformData(cmd, 0, &b->vu, sizeof b->vu); npush++; }
++				if (!last || memcmp(&last->fu, &b->fu, sizeof b->fu)) { SDL_PushGPUFragmentUniformData(cmd, 0, &b->fu, sizeof b->fu); npush++; }
+ 				if (b->ntsb && (!last || last->ntsb != b->ntsb || memcmp(last->tsb, b->tsb, (size_t)b->ntsb * sizeof b->tsb[0]))) SDL_BindGPUFragmentSamplers(rp, 0, b->tsb, (uint32_t)b->ntsb);
+ 				if (b->nvtsb && (!last || last->nvtsb != b->nvtsb || memcmp(last->vtsb, b->vtsb, (size_t)b->nvtsb * sizeof b->vtsb[0]))) SDL_BindGPUVertexSamplers(rp, 0, b->vtsb, (uint32_t)b->nvtsb);
+ 				SDL_GPUBuffer *fbuf = b->qslot >= 0 ? qbuf : b->fwring ? (wring ? wring : vring) : 0;
+@@ -6094,9 +6131,11 @@
+ 					if (ibound != b->isize) { SDL_GPUBufferBinding ib = { .buffer = iring }; SDL_BindGPUIndexBuffer(rp, &ib, b->isize == 2 ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT); ibound = b->isize; }   /* the whole ring, rebound when the element size changes: each draw starts at its own first index */
+ 					SDL_DrawGPUIndexedPrimitives(rp, b->nidx, 1, b->iring_off / (uint32_t)b->isize, (int32_t)b->first_vertex, 0);   /* gl_VertexIndex = index + first_vertex: this draw's records in the ring (the GPU-side fetch: the game's own index, first_vertex 0) */
+ 				} else SDL_DrawGPUPrimitives(rp, b->nidx, 1, b->first_vertex, 0);   /* gl_VertexIndex = first_vertex + i */
+-				last = b;
++				last = b; ndraw++;
+ 			}
+-			SDL_EndGPURenderPass(rp);
++			dp_live[DP_PASS_RECORD] += us_now() - record0;
++			dp_live[DP_SCENE_DRAW] += ndraw; dp_live[DP_PIPE_BIND] += nbind; dp_live[DP_UNIFORM_PUSH] += npush;
++			api0 = us_now(); SDL_EndGPURenderPass(rp); dp_live[DP_PASS_API] += us_now() - api0;
+ 			pos = end;
+ 		}
+ 		if (e == batch.nev) break;
+@@ -8186,6 +8225,7 @@
+ 		} else if (!window_active() && !gfx_soft_shot_due() && format == 0 && present_nosync()) { /* headless default (2026-11-07): the frame stays on the GPU, as it does with a window; RECOMP_GPU_PRESENT_NOSYNC=0 presents through guest memory (a download and a wait per frame) */ }
+ 		else { sync_why = "(present)"; target_sync_for_cpu(e); }   /* guest memory must hold what the GPU rendered before anything reads it below */
+ 	}
++	dp_finish_frame(metrics_costs_wanted());
+ 	if (hitch_log() || metrics_costs_wanted()) {   /* this frame's first-use work and waits, for display.c's hitch line and the full overlay; then the counters start the next frame (RECOMP_GPU_STATS, if also on, zeroed them above already: run one or the other) */
+ 		GfxGpuFrameCosts c = { .draws = __atomic_load_n(&n_gpu_draws, __ATOMIC_RELAXED), .fallback = __atomic_load_n(&n_fallback, __ATOMIC_RELAXED), .shaders = n_shader_builds, .pipes = n_pipe_builds, .tex_uploads = n_tex_uploads, .tex_new = n_tex_new,
+ 			.tgt_downloads = n_tgt_downloads, .readback_waits = n_readback_waits, .ring_waits = n_ring_waits, .flushes = n_batch_cmd,
+--- a/runtime/gfx/gfx.h
++++ b/runtime/gfx/gfx.h
+@@ -262,8 +262,10 @@
+ void gfx_gpu_last_frame_costs(GfxGpuFrameCosts *out);
+ /* the performance log's renderer columns (metrics.c): the frame just presented's draw-path time by step, microseconds, in
+  * GFX_PERF_STEP order; 0 on the software backend or while nothing collects the costs. Returns the count filled. */
++#define GFX_PERF_DIAGNOSTICS 1
+ enum { GFX_PERF_TOTAL, GFX_PERF_SETUP, GFX_PERF_VFETCH, GFX_PERF_SHADER, GFX_PERF_PIPE, GFX_PERF_VBUF, GFX_PERF_BIND, GFX_PERF_TEXHASH, GFX_PERF_TEXUP,
+-       GFX_PERF_SCENE_SYNC, GFX_PERF_PASS, GFX_PERF_SUBMIT, GFX_PERF_STEPS };
++       GFX_PERF_SCENE_SYNC, GFX_PERF_PASS, GFX_PERF_SUBMIT, GFX_PERF_BASE_STEPS,
++       GFX_PERF_STEPS = GFX_PERF_BASE_STEPS + 24 };
+ int gfx_gpu_perf_steps(uint64_t *us, int n);
+ void gfx_gpu_builds_stop(void);   /* before exit(): the build workers stop (gfx_gpu.c) */
+ void gfx_gpu_builds_wait(void);   /* asynchronous shader/pipeline builds (RECOMP_GPU_ASYNC): wait for every queued one */
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -72,10 +72,12 @@
+ void metrics_add_window_acquire(uint64_t us) { __atomic_add_fetch(&acc_win_acq_us, us, __ATOMIC_RELAXED); }
+ /* (DECKPERF-01) the performance log's renderer breakdown, ms per game frame over the last tick: the lock wait and hold above,
+  * the window's swapchain acquire wait (window.c), then gfx_gpu_perf_steps' draw-path steps (gfx.h GFX_PERF_*) and what the steps leave of their total. -1: not collected */
+-#define PL_STEPS 12
++#define PL_BASE_STEPS 12
++#define PL_STEPS (PL_BASE_STEPS + 24)
++#define PL_FIRST_COUNT (PL_GPU0 + PL_BASE_STEPS + 8)
+ enum { PL_LOCK_WAIT, PL_WIN_LOCK, PL_WIN_ACQ, PL_GPU0, PL_OTHER = PL_GPU0 + PL_STEPS, PL_N };
+-static const char *const pl_names = "lock_wait_ms,window_lock_ms,acquire_ms,draw_path_ms,setup_ms,vfetch_ms,shader_ms,pipe_ms,vbuf_ms,bind_ms,texhash_ms,texup_ms,scene_sync_ms,pass_ms,submit_ms,other_ms";
+-static uint64_t pl_acc[PL_N]; static uint32_t pl_frames, pl_gpu_frames; static float pl_ms[PL_N] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
++static const char *const pl_names = "lock_wait_ms,window_lock_ms,acquire_ms,draw_path_ms,setup_ms,vfetch_ms,shader_ms,pipe_ms,vbuf_ms,bind_ms,texhash_ms,texup_ms,scene_sync_ms,pass_ms,submit_ms,ds_store_ms,ds_record_ms,ds_wait_ms,ds_copy_ms,ds_track_ms,ds_check_ms,scene_pass_api_ms,scene_record_ms,ds_z_stores,ds_s_stores,ds_both_stores,ds_failed_stores,ds_guest_bytes,ds_hash_checks,ds_stamp_checks,ds_extract_passes,ds_bit_draws,ds_extract_hits,ds_view_hits,ds_view_misses,scene_passes,scene_recorded_draws,scene_pipe_binds,scene_uniform_pushes,other_ms";
++static uint64_t pl_acc[PL_N]; static uint32_t pl_frames, pl_gpu_frames; static float pl_ms[PL_N] = { [0 ... PL_N - 1] = -1 };
+ void metrics_set_backend(int gpu) { __atomic_store_n(&backend_gpu, gpu, __ATOMIC_RELAXED); }
+ static int render_scale = 1;
+ void metrics_set_render_scale(int n) { __atomic_store_n(&render_scale, n, __ATOMIC_RELAXED); }
+@@ -580,7 +582,7 @@
+ 	rc_frames = rc_builds = rc_uploads = rc_skipped = rc_build_us = rc_wait_us = 0;
+ 	for (int k = 0; k < PL_N; k++) {
+ 		const uint32_t nf = k < PL_GPU0 ? pl_frames : pl_gpu_frames;
+-		pl_ms[k] = nf ? (float)((k == PL_OTHER ? (double)(int64_t)pl_acc[k] : (double)pl_acc[k]) / 1000.0 / nf) : -1.0f; pl_acc[k] = 0;
++		pl_ms[k] = nf ? (float)((k == PL_OTHER ? (double)(int64_t)pl_acc[k] : (double)pl_acc[k]) / ((k >= PL_FIRST_COUNT && k < PL_OTHER) ? 1.0 : 1000.0) / nf) : -1.0f; pl_acc[k] = 0;
+ 	}
+ 	pl_frames = pl_gpu_frames = 0;
+ 	if (metrics_costs_wanted()) sampler_start();
+@@ -630,7 +632,7 @@
+ 		pl_frames++; pl_acc[PL_LOCK_WAIT] += lw; pl_acc[PL_WIN_LOCK] += wl; pl_acc[PL_WIN_ACQ] += wa;
+ 		if (st_have) {   /* (other: the total less the named steps -- signed, as RECOMP_GPU_STATS prints it; the syncs at present and guest-write time are outside the total) */
+ 			pl_gpu_frames++; int64_t other = (int64_t)st[0];
+-			for (int k = 0; k < PL_STEPS; k++) { pl_acc[PL_GPU0 + k] += st[k]; if (k && k != 7 && k != 8) other -= (int64_t)st[k]; }   /* (7, 8: texture hash and upload are inside binding) */
++			for (int k = 0; k < PL_STEPS; k++) { pl_acc[PL_GPU0 + k] += st[k]; if (k && k < PL_BASE_STEPS && k != 7 && k != 8) other -= (int64_t)st[k]; }   /* (7, 8: texture hash and upload are inside binding) */
+ 			pl_acc[PL_OTHER] += (uint64_t)other;   /* (wraps if negative; read back as signed below) */
+ 		}
+ 	}

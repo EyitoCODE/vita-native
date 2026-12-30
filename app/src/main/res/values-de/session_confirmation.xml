@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_confirm_settings_title">Spiel neu starten, um Einstellungen anzuwenden?</string>
+    <string name="session_confirm_settings_message">Deine Einstellungen sind gespeichert. Der Neustart beendet die aktuelle Sitzung. Speichere deinen Fortschritt im Spiel, bevor du neu startest.</string>
+    <string name="session_confirm_language_title">Spiel neu starten, um die Sprache anzuwenden?</string>
+    <string name="session_confirm_language_message">Deine Sprachauswahl ist gespeichert. Der Neustart beendet die aktuelle Sitzung. Speichere deinen Fortschritt im Spiel, bevor du neu startest.</string>
+    <string name="session_confirm_now">Jetzt neu starten</string>
+    <string name="session_confirm_later">Später neu starten</string>
+    <string name="session_confirm_legacy">Nutze das Android-Schnellmenü, um mit Bestätigung neu zu starten oder das Spiel zu beenden. Das separate native Menü dieser älteren Laufzeit kann das Spiel direkt beenden.</string>
+</resources>

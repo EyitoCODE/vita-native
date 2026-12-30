@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pipeline_cache_title">Vulkan-Pipeline-Caches</string>
+    <string name="pipeline_cache_clear">Pipeline-Binärdateien löschen</string>
+    <string name="pipeline_cache_cleared">%1$d Pipeline-Cache-Dateien gelöscht. Shader-Archive, Rezepte und Spielstände erhalten.</string>
+    <string name="pipeline_cache_supported">Vulkan-Laufzeit mit geprüftem Cache-Support. Treiber prüft Gerät, Version, UUID und Nutzdaten bei Verwendung.</string>
+    <string name="pipeline_cache_missing">Persistente Pipeline-Binärdateien benötigen eine geprüfte SDL-Laufzeit mit Patch. Rezept-Vorbereitung bleibt verfügbar.</string>
+    <string name="pipeline_cache_summary">%1$d Pipeline-Dateien, %2$s; %3$d strukturell lesbare Kopfzeilen. Treiberkompatibilität wird beim Start geprüft. Nur Treiber-Binärdateien werden gelöscht, keine Shader-Archive, Rezepte, Trainingsdaten oder Spielstände.</string>
+    <string name="pipeline_prepare_help">Aufgezeichnet (Standard) bereitet frühere Konfigurationen vor. Vorhersage ergänzt wahrscheinliche Kombinationen. Bei Bedarf keine proaktiven Pipelines; kompatible Treiber-Caches bleiben separat. Intensität steuert die gemeinsame Shader-/Pipeline-Arbeit.</string>
+    <string name="pipeline_intensity">Intensität der Pipeline-Vorbereitung</string>
+    <string name="pipeline_startup">Zeitpunkt der Pipeline-Vorbereitung</string>
+    <string name="pipeline_before_game">Vor dem Spiel (begrenzt)</string>
+    <string name="pipeline_background">Nur im Hintergrund</string>
+    <string name="pipeline_prelaunch_missing">Vorbereitung vor dem Spiel und getrennte Shader-/Pipeline-Wiedergabe benötigen die neu erstellte native Laufzeit. Diese Laufzeit bereitet aufgezeichnete Pipelines während des Spiels vor.</string>
+</resources>

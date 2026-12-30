@@ -23,18 +23,26 @@ class MovieTests(unittest.TestCase):
             app.write_text('/* ---- SceAvPlayer (movies: original */\n'
                 'static void h_app_state(Cpu *c) {}\n'
                 '\t{"sceAvPlayerInit", h_avplayer_init},\n' + entries + '\n')
+            hle = root/'core/hle.c'
+            hle.write_text('#ifdef __ANDROID__\nextern const HleEntry hle_actuator[] __attribute__((visibility("hidden")));\n#endif\nstatic const HleEntry *const modules[] = {\n#ifdef __ANDROID__\n    hle_actuator,\n#endif\n    hle_apputil,\n};\n')
             build = root/'build.py'
             build.write_text('        ENVDEF.append("-DVITANATIVE_SPLIT_MODULE")\n')
             movie.apply(root)
             result = app.read_text()
             self.assertIn('#else\n/* ---- SceAvPlayer', result)
             self.assertIn('"sceAvPlayerGetVideoData", h_avplayer_video', result)
+            self.assertEqual(result.count('"sceAvPlayerSetLooping", h_avplayer_loop'), 1)
+            self.assertIn('const HleEntry hle_movie_loop[] __attribute__((visibility("hidden")))', result)
+            self.assertLess(result.index('hle_movie_loop[]'), result.index('static void h_app_state'))
+            self.assertEqual(hle.read_text().count('hle_movie_loop'),2)
+            resolver = hle.read_text()
             self.assertIn('"sceAvPlayerGetVideoData", h_avplayer_frame', result)
             self.assertEqual(build.read_text().count('-lmediandk'), 1)
             self.assertEqual((root/'core/vita_native_movie_player.h').read_bytes(),
                              (ANDROID/'movie_player.h').read_bytes())
             movie.apply(root)
             self.assertEqual(app.read_text(), result)
+            self.assertEqual(hle.read_text(), resolver)
             self.assertEqual(build.read_text().count('-lmediandk'), 1)
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('cc'), 'needs a POSIX C compiler')

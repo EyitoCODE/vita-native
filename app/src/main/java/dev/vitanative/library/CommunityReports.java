@@ -42,18 +42,31 @@ final class CommunityReports {
         panel.setOrientation(LinearLayout.VERTICAL);
         int margin = (int)(16 * activity.getResources().getDisplayMetrics().density);
         panel.setPadding(margin, 0, margin, 0);
-        search = new EditText(activity);
+        search = DiagnosticPresentationUi.field(activity);
         search.setSingleLine();
         search.setHint("Title, ID, device or result");
         search.setText(title);
-        panel.addView(search);
-        status = new TextView(activity);
-        panel.addView(status);
+        search.setContentDescription("Title, ID, device or result");
+        panel.addView(search,new LinearLayout.LayoutParams(-1,-2));
+        status=DiagnosticPresentationUi.label(panel,"",15,BrandColors.TEXT,false,false);
+        status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        DiagnosticPresentationUi.label(panel,"Unverified reports. Issue dates are not playtest dates. Searches stay on this device.",14,BrandColors.SUBTLE,false,false);
         var list = new ListView(activity);
-        adapter = new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1, labels);
+        adapter=new ArrayAdapter<String>(activity,android.R.layout.simple_list_item_1,labels){
+            @Override public android.view.View getView(int position,android.view.View recycled,android.view.ViewGroup parent){
+                var row=super.getView(position,recycled,parent);
+                if(row instanceof TextView text) DiagnosticPresentationUi.listText(activity,text);
+                return row;
+            }
+        };
         list.setAdapter(adapter);
-        panel.addView(list, new LinearLayout.LayoutParams(-1, -1));
+        panel.addView(list,new LinearLayout.LayoutParams(-1,0,1f));
         list.setOnItemClickListener((parent, row, position, id) -> {
+            if (OnlineRequests.disconnected(activity)) {
+                refreshMessage = activity.getString(R.string.online_connection_required);
+                filter();
+                return;
+            }
             Uri link = Uri.parse("https://github.com/" + REPO + "/issues/" + ids.get(position));
             try { activity.startActivity(new Intent(Intent.ACTION_VIEW, link)); }
             catch (android.content.ActivityNotFoundException unavailable) { status.setText("No browser available."); }
@@ -64,31 +77,41 @@ final class CommunityReports {
             public void afterTextChanged(android.text.Editable s) { filter(); }
         });
         filter();
-        var dialog = new AlertDialog.Builder(activity).setTitle("Community compatibility")
+        var dialog = new ReviewSheet.Builder(activity).setTitle("Community compatibility")
                 .setView(panel).setPositiveButton("Close", null).setNeutralButton("Refresh GitHub", null).show();
         dialog.getWindow().setLayout(-1, (int)(activity.getResources().getDisplayMetrics().heightPixels * .85));
         var refresh = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         refresh.setOnClickListener(v -> {
+            if (OnlineRequests.disconnected(activity)) {
+                refreshMessage = activity.getString(R.string.online_connection_required);
+                filter();
+                return;
+            }
             refresh.setEnabled(false);
             refreshMessage = "Reading public compatibility reports.";
             filter();
             new Thread(() -> {
                 try {
+                    var before = badges(activity);
                     var reports = download();
                     long time = System.currentTimeMillis();
                     cache.edit().putString("reports", reports.toString()).putLong("time", time).apply();
+                    var after = badges(activity);
                     activity.runOnUiThread(() -> {
                         if (!dialog.isShowing()) return;
                         entries = reports;
                         updated = time;
                         refreshMessage = "";
+                        if (activity instanceof LibraryActivity library) library.showCompatibilityChanges(before, after);
                         filter();
                         refresh.setEnabled(true);
                     });
                 } catch (Exception error) {
                     activity.runOnUiThread(() -> {
                         if (!dialog.isShowing()) return;
-                        refreshMessage = "Refresh failed. Try again later.";
+                        refreshMessage = OnlineRequests.disconnected(activity)
+                                ? activity.getString(R.string.online_connection_required)
+                                : "Refresh failed. Try again later.";
                         filter();
                         refresh.setEnabled(true);
                     });
@@ -98,32 +121,27 @@ final class CommunityReports {
     }
 
     private static String badgeSource;
-    private static java.util.Map<String, String> badgeCache;
+    private static java.util.Map<String, CommunityRating> badgeCache = java.util.Map.of();
 
-    static synchronized java.util.Map<String, String> badges(Activity activity) {
-        String source = activity.getSharedPreferences("community-v1", 0).getString("reports", "[]");
+    /** Read the locally saved public index only. Rendering a cover never refreshes the network. */
+    static synchronized java.util.Map<String, CommunityRating> badges(Activity activity) {
+        String source;
+        try { source = activity.getSharedPreferences("community-v1", 0).getString("reports", "[]"); }
+        catch (ClassCastException invalid) { source = "[]"; }
+        if (source == null) source = "[]";
         if (source.equals(badgeSource)) return badgeCache;
-        var map = new java.util.HashMap<String, String>();
+        var map = new java.util.HashMap<String, CommunityRating>();
         try {
             var reports = new JSONArray(source);
             for (int i = 0; i < reports.length(); i++) {
-                String label = reports.getJSONObject(i).optString("label");
-                var match = TITLE.matcher(label.split("\n", 2)[0]);
-                if (!match.find()) continue;
-                for (String line : label.split("\n")) {
-                    String result = switch (line.trim()) {
-                        case "Result: Playable" -> "Playable";
-                        case "Result: Gameplay has issues" -> "In-game";
-                        case "Result: Boots only" -> "Boots";
-                        case "Result: Won’t build or launch", "Result: Won't build or launch" -> "Broken";
-                        default -> "";
-                    };
-                    if (!result.isEmpty()) map.merge(match.group(), result, (a, b) -> a.equals(b) ? a : "Mixed");
-                }
+                var report = reports.optJSONObject(i);
+                if (report == null || report.optInt("number") <= 0) continue;
+                var outcome = CommunityRating.parse(report.optString("label"));
+                if (outcome != null) map.merge(outcome.title(), outcome.rating(), CommunityRating::merge);
             }
-        } catch (org.json.JSONException ignored) { /* Older cache. */ }
+        } catch (org.json.JSONException ignored) { /* Older or unreadable cache. */ }
         badgeSource = source;
-        badgeCache = java.util.Collections.unmodifiableMap(map);
+        badgeCache = java.util.Map.copyOf(map);
         return badgeCache;
     }
 
@@ -152,7 +170,6 @@ final class CommunityReports {
         } else {
             caption += "\nNo recorded fetch date. Refresh to download public reports.";
         }
-        caption += "\nUnverified reports. Issue dates are not playtest dates. Searches stay on this device.";
         status.setText(refreshMessage.isEmpty() ? caption : refreshMessage + "\n" + caption);
     }
 

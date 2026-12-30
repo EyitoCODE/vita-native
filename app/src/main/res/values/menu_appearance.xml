@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_appearance_title">Quick menu appearance</string>
+    <string name="menu_appearance_side">Sidebar placement</string>
+    <string name="menu_appearance_left">Left</string>
+    <string name="menu_appearance_right">Right</string>
+    <string name="menu_appearance_width">Sidebar width</string>
+    <string name="menu_appearance_narrow">Narrow</string>
+    <string name="menu_appearance_medium">Medium</string>
+    <string name="menu_appearance_wide">Wide</string>
+    <string name="menu_appearance_opacity">Sidebar opacity</string>
+    <string name="menu_appearance_blur">Background blur</string>
+    <string name="menu_appearance_off">Off</string>
+    <string name="menu_appearance_on">On when supported</string>
+    <string name="menu_appearance_help">Applies to the Android quick menu and hosted settings sidebar next launch. Gameplay stays visible beside the sidebar. Background blur needs Android 12 or later and device support; otherwise the menu uses a dimmed, translucent backdrop. The separate native settings screen has its own layout.</string>
+</resources>

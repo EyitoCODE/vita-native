@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picture_fit_help">Einpassen behält die Proportionen und kann Balken zeigen. Füllen schneidet das Bild zu. Strecken kann das Bild verzerren.</string>
+    <string name="picture_fit_legacy">Diese Laufzeit verwendet ihre native Bildeinstellung. Einpassen, Zoom und Position im Launcher benötigen den neu erstellten Renderer.</string>
+    <string name="picture_ratio_help">Original behält das Vita-Format 960:544. Andere Formate ändern die Projektion nur bei Spielen mit kompatibler Kamera-Anpassung; sonst kann das Bild verzerrt werden. Eigene Maße überschreiben die Voreinstellung.</string>
+    <string name="picture_ratio_legacy">Nur kompatible Spiele mit Kamera-Anpassung können das Seitenverhältnis ändern. Eigene Maße überschreiben die Voreinstellung.</string>
+    <string name="picture_custom_active">Eigenes Seitenverhältnis %1$d:%2$d. Automatisch verwendet wieder die Voreinstellung.</string>
+    <string name="picture_custom_ratio">Eigenes Seitenverhältnis</string>
+    <string name="picture_custom_enter">Eigenes Verhältnis eingeben…</string>
+    <string name="picture_ratio_width">Breite (1–9999)</string>
+    <string name="picture_ratio_height">Höhe (1–9999)</string>
+    <string name="picture_ratio_invalid">Ein Verhältnis zwischen 1,324:1 und 4,41:1 eingeben, beide Werte zwischen 1 und 9999.</string>
+    <string name="picture_zoom">Bildzoom</string>
+    <string name="picture_horizontal">Horizontale Position</string>
+    <string name="picture_vertical">Vertikale Position</string>
+    <string name="picture_adjust_help">100 % Zoom und zentrierte Positionen behalten die gewählte Anpassung bei. Zoom 50–200 %; Position innerhalb freier Ränder oder beschnittener Bereiche. Berührung folgt dem sichtbaren Bild. Render- und Ausgabeauflösung bleiben unabhängig.</string>
+</resources>

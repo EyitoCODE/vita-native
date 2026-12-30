@@ -16,6 +16,95 @@ GUEST = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GUEST)
 
 
+class ConservativeGuestOptimizationTest(unittest.TestCase):
+    def test_threshold_counts_one_function_including_the_last(self):
+        command = ["zig", "clang", "-O2", "-DRECOMP_GUEST_CODE"]
+        with tempfile.TemporaryDirectory() as tmp:
+            part = Path(tmp) / "game_part0.c"
+            for prefix in (b"", b"__attribute__((hot)) "):
+                head = prefix + b"void fn_81001234(Cpu *c) {\n"
+                for size in (249999, 250000, 250001):
+                    fn = head + b" " * (size - len(head) - 2) + b"}\n"
+                    for tail in (b"", b"void fn_81002222(Cpu *c) {\n}\n"):
+                        with self.subTest(size=size, hot=bool(prefix), last=not tail):
+                            part.write_bytes(fn + tail)
+                            self.assertEqual(GUEST.conservative_guest_flags(part, command),
+                                             ["-O1"] if size >= 250000 else [])
+                            self.assertEqual(GUEST.conservative_guest_flags(part, command + ["-flto=thin"]),
+                                             ["-O1", "-fno-lto"] if size >= 250000 else [])
+
+    def test_rejects_missing_generated_part_before_compilation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("game.c", "game.h", "rt.h", "guest_module.c", "guest_module.h",
+                         "guest_module.map", "game_part0.c", "game_part2.c"):
+                (root / name).write_bytes(b"/* fixture */")
+            with self.assertRaisesRegex(RuntimeError, "not consecutive"):
+                GUEST.generated_sources(root)
+
+    def test_content_based_limit_and_thin_lto(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            big = root / "game_part28.c"
+            module = root / "mod_libc_part1.c"
+            small = root / "game_part1.c"
+            ordinary = root / "helper.c"
+            start = b"void fn_81001234(Cpu *c) {\n"
+            hot = b"__attribute__((hot)) void fn_81001234(Cpu *c) {\n"
+            payload = b"x" * GUEST.LARGE_GUEST_FUNCTION_BYTES
+            big.write_bytes(start + payload + b"\n}\n")
+            module.write_bytes(hot + payload + b"\n}\n")
+            ordinary.write_bytes(start + payload + b"\n}\n")
+            small.write_bytes((start + b"x" * 1000 + b"\n}\n") * 300)
+            command = ["zig", "clang", "-O2", "-DRECOMP_GUEST_CODE"]
+            self.assertEqual(GUEST.conservative_guest_flags(big, command), ["-O1"])
+            self.assertEqual(GUEST.conservative_guest_flags(module, command), ["-O1"])
+            self.assertEqual(GUEST.conservative_guest_flags(big, command + ["-flto=thin"]), ["-O1", "-fno-lto"])
+            self.assertEqual(GUEST.conservative_guest_flags(small, command), [])
+            self.assertEqual(GUEST.conservative_guest_flags(ordinary, command), [])
+            self.assertEqual(GUEST.conservative_guest_flags(big, ["zig", "clang", "-O2"]), [])
+
+    def test_only_affected_old_cache_entry_is_invalidated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kit, source, cache = (root / n for n in ("kit", "src", "cache"))
+            for d in (kit, source, cache):
+                d.mkdir()
+            (kit / ".toolchain-sha256").write_bytes(b"a" * 64)
+            large, small = source / "game_part0.c", source / "game_part1.c"
+            header = b"void fn_81001234(Cpu *c) {\n"
+            large.write_bytes(header + b"x" * GUEST.LARGE_GUEST_FUNCTION_BYTES)
+            small.write_bytes(header + b"x" * 100)
+            units = [large, small]
+            command = ["zig", "clang", "-O2", "-DRECOMP_GUEST_CODE"]
+            def compile_fixture(pending, work, command, cpu_count, memory, metrics):
+                outputs = []
+                for unit in pending:
+                    path = work / (unit.stem + ".o")
+                    path.write_bytes(unit.name.encode() + b":" + " ".join(
+                        GUEST.conservative_guest_flags(unit, command)).encode())
+                    outputs.append(path)
+                metrics["compiled"] = len(outputs)
+                return outputs
+            with patch.object(GUEST, "compile_objects", side_effect=compile_fixture), patch.object(
+                    GUEST.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(8<<30, 0, 8<<30)):
+                def run_mode(name):
+                    work = root / name
+                    work.mkdir()
+                    metrics = {}
+                    objects = GUEST.incremental_with_cache(str(cache), units, work, command, 2, 4<<30, kit, source, metrics)
+                    return metrics, [o.read_bytes() for o in objects]
+                with patch.object(GUEST, "conservative_guest_flags", return_value=[]):
+                    old, _ = run_mode("old")
+                fixed, outputs = run_mode("fixed")
+                warm, repeated = run_mode("warm")
+                self.assertEqual((old["cache_hits"], old["compiled"]), (0, 2))
+                self.assertEqual((fixed["cache_hits"], fixed["compiled"]), (1, 1))
+                self.assertEqual((warm["cache_hits"], warm["compiled"]), (2, 0))
+                self.assertIn(b"game_part0.c:-O1", outputs)
+                self.assertEqual(outputs, repeated)
+
+
 class CacheCleanupLockTest(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "requires POSIX record locks")
     def test_cleanup_lock_blocks_cache_access_in_another_process(self):

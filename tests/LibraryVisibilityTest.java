@@ -24,7 +24,7 @@ public final class LibraryVisibilityTest {
         hosted(false, true, false, true, true, "retain disconnected older complete build");
         hosted(false, true, false, false, false, "do not trust an unverified disconnected directory");
         var gravityRush = java.util.List.of("PCSA00011", "PCSF00024", "PCSC00002", "PCSD00003", "PCSD00035");
-        var asian = gravityRush.stream().filter(LibraryRegion.ASIA::matches).toList();
+        var asian = gravityRush.stream().filter(LibraryRegion.ASIA::matches).collect(StreamLists.immutable());
         if (!asian.equals(java.util.List.of("PCSD00003", "PCSD00035")))
             throw new AssertionError("Two titles in one region must remain separate");
         if (gravityRush.stream().filter(LibraryRegion.EUROPE::matches).count() != 1
@@ -71,6 +71,18 @@ public final class LibraryVisibilityTest {
                 entry -> entry.localSource() || jp.equals(entry.game().titleId()), family);
         if (!mine.visibleIds().equals(java.util.List.of(na, jp)))
             throw new AssertionError("Combine display filters without deleting any catalog entry");
+
+        var favourites = java.util.Set.of(na, eu, jp);
+        var collection = LibraryCatalogView.select(scanned, pending, LibraryRegion.ALL,
+                game -> LibraryFavourites.matches(favourites, game.titleId(), true) && !jp.equals(game.titleId()),
+                true, LibraryFiles.Entry::localSource, family);
+        if (!collection.visibleIds().equals(java.util.List.of(na)))
+            throw new AssertionError("Favourites compose with build status and added-game evidence; regional siblings are distinct");
+        var favouriteRegion = LibraryCatalogView.select(scanned, pending, LibraryRegion.EUROPE,
+                game -> LibraryFavourites.matches(favourites, game.titleId(), true),
+                true, LibraryFiles.Entry::localSource, family);
+        if (!favouriteRegion.visibleIds().isEmpty())
+            throw new AssertionError("A favourite from a different region must not bypass the region/local filters");
 
         var empty = LibraryCatalogView.select(scanned, pending, LibraryRegion.ASIA, game -> true,
                 false, entry -> false, id -> { throw new AssertionError("No label work for an empty result"); });

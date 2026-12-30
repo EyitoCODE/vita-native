@@ -1,0 +1,135 @@
+--- a/runtime/debug/gfx_capture.c
++++ b/runtime/debug/gfx_capture.c
+@@ -28,6 +28,10 @@
+ #include <zlib.h>
+ #include <unistd.h>
+ #include <pthread.h>
++#include <time.h>
++#if defined(__ANDROID__)
++#include <android/log.h>
++#endif
+ #include "rt.h"
+ #include "hle.h"
+ #include "gfx.h"
+@@ -43,6 +47,24 @@
+ typedef struct { uint32_t lo, hi; uint8_t *shadow; } Range;
+ static Range ranges[65]; static int nranges;
+ static uint64_t bytes_written;
++static int io_failed;
++static char metadata_partial[256], metadata_final[256];
++/* Android's interactive capture is deliberately a bounded command-only trace.
++ * Full guest RAM/GPU readback is not safe on mobile. Host VFCP capture stays
++ * unchanged and remains the replayable format. VFCM has no MEMP records. */
++static int metadata_only(void) {
++#if defined(__ANDROID__) || defined(VITANATIVE_TEST_METADATA)
++    return requested;
++#else
++    return 0;
++#endif
++}
++static void capture_notice(const char *message) {
++#if defined(__ANDROID__)
++    __android_log_print(ANDROID_LOG_INFO, "VitaGraphicsCapture", "%s", message);
++#endif
++    fprintf(stderr, "%s\n", message);
++}
+ /* the game presents from its display-queue thread and draws from its render thread: every entry
+  * point holds this (a present closing the file under a draw being recorded crashed Unit 13) */
+ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+@@ -76,6 +98,7 @@
+ 	const char *n = getenv("RECOMP_CAPTURE_FRAMES");
+ 	nframes = n && atol(n) > 0 ? atol(n) : 3;
+ 	want = frame + 1; done = 0; requested = 1;
++	if (metadata_only()) { nframes = 3; capture_notice("Graphics state capture armed (3 frames)"); }
+ 	pthread_mutex_unlock(&lock);
+ }
+ /* Capture the current frame when a scene first renders over a requested guest address. Unlike F12,
+@@ -99,7 +122,7 @@
+ 	pthread_mutex_unlock(&lock);
+ }
+ static int capturing(void);
+-int gfxcap_active(void) { return capturing(); }   /* (gfx_gpu.c, under the renderer's lock: a GXM transfer keeps the CPU path while frames are captured, since the capture records guest memory. No capture lock: a few ints read, and the renderer's lock must not wait on this one) */
++int gfxcap_active(void) { return !metadata_only() && capturing(); }   /* (gfx_gpu.c, under the renderer's lock: a GXM transfer keeps the CPU path while frames are captured, since the capture records guest memory. No capture lock: a few ints read, and the renderer's lock must not wait on this one) */
+ static int capturing(void) {
+ 	if (want == -2 && !requested) {
+ 		const char *e = getenv("RECOMP_CAPTURE"), *n = getenv("RECOMP_CAPTURE_FRAMES");
+@@ -108,8 +131,11 @@
+ 	return want >= 0 && !done && frame >= want && frame < want + nframes;
+ }
+ static void record(const char *tag, const void *p, uint32_t len) {
+-	fwrite(tag, 1, 4, out); fwrite(&len, 4, 1, out); if (len) fwrite(p, 1, len, out);
+-	bytes_written += 8 + len;
++	if (io_failed) return;
++    if ((metadata_only() && bytes_written + 8u + len > (32ull << 20))
++        || fwrite(tag, 1, 4, out) != 4 || fwrite(&len, 4, 1, out) != 1
++        || (len && fwrite(p, 1, len, out) != len)) { io_failed = 1; return; }
++    bytes_written += 8 + len;
+ }
+ static void write_run(uint32_t addr, uint32_t len) {
+ 	uLongf clen = compressBound(len);
+@@ -147,6 +173,22 @@
+ }
+ static void begin_if_needed(void) {
+ 	if (out) return;
++    bytes_written = 0; io_failed = 0;
++    if (metadata_only()) {
++        /* Name by timestamp + frame, publish only a successful complete trace. */
++        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
++        snprintf(metadata_final, sizeof metadata_final, "capture_state_%lld%09ld_%ld.vfm",
++                 (long long)ts.tv_sec, ts.tv_nsec, want);
++        snprintf(metadata_partial, sizeof metadata_partial, "%.*s.part",
++                 (int)sizeof(metadata_partial) - 6, metadata_final);
++        out = fopen(metadata_partial, "wbx");
++        if (!out) { perror(metadata_partial); done = 1; capture_notice("Graphics state capture could not start"); return; }
++        uint32_t version = 1;
++        io_failed = fwrite("VFCM", 1, 4, out) != 4 || fwrite(&version, 4, 1, out) != 1;
++        bytes_written = 8;
++        capture_notice("Graphics state capture started");
++        return;
++    }
+ 	char path[256]; const char *e = getenv("RECOMP_CAPTURE_FILE");
+ 	if (e && !requested) snprintf(path, sizeof path, "%s", e);
+ 	else if (!access("captures", F_OK)) snprintf(path, sizeof path, "captures/frame_%ld.vfc", want);
+@@ -162,13 +204,13 @@
+ void gfxcap_scene(const GfxTarget *t) {
+ 	if (want == -1) return;   /* the common case, without the lock */
+ 	pthread_mutex_lock(&lock);
+-	if (capturing()) { begin_if_needed(); if (out) { sync_memory(); record("SCEN", t, sizeof *t); } }
++	if (capturing()) { begin_if_needed(); if (out) { if (!metadata_only()) sync_memory(); record("SCEN", t, sizeof *t); } }
+ 	pthread_mutex_unlock(&lock);
+ }
+ void gfxcap_draw(const GfxDraw *d) {
+ 	if (want == -1) return;
+ 	pthread_mutex_lock(&lock);
+-	if (capturing() && out) { sync_memory(); record("DRAW", d, sizeof *d); }
++	if (capturing() && out) { if (!metadata_only()) sync_memory(); record("DRAW", d, sizeof *d); }
+ 	pthread_mutex_unlock(&lock);
+ }
+ void gfxcap_end_scene(void) {
+@@ -182,16 +224,22 @@
+ 	if (capturing()) {
+ 		begin_if_needed();
+ 		if (out) {
+-			sync_memory();
++			if (!metadata_only()) sync_memory();
+ 			uint32_t p[5] = {base, width, height, pitch, format};
+ 			record("PRES", p, sizeof p);
+ 		}
+ 		if (out && frame + 1 < want + nframes) { frame++; pthread_mutex_unlock(&lock); return; }   /* more frames to go */
+ 		if (out) {
+ 			record("DONE", 0, 0);
+-			fclose(out); out = 0;
+-			fprintf(stderr, "capture: done, %.1f MB\n", bytes_written / 1048576.0);
+-			if (getenv("RECOMP_CAPTURE_EXIT")) _exit(0);   /* a capture-only run (vitarecomp capture) */
++            int close_failed = fclose(out) != 0; out = 0;
++            if (metadata_only()) {
++                if (!io_failed && !close_failed && rename(metadata_partial, metadata_final) == 0)
++                    capture_notice("Graphics state capture complete; export from library diagnostics");
++                else { unlink(metadata_partial); capture_notice("Graphics state capture failed (storage or size limit)"); }
++            } else {
++                fprintf(stderr, "capture: %s, %.1f MB\n", io_failed || close_failed ? "write failed" : "done", bytes_written / 1048576.0);
++                if (!io_failed && !close_failed && getenv("RECOMP_CAPTURE_EXIT")) _exit(0);
++            }   /* a capture-only run (vitarecomp capture) */
+ 			for (int i = 0; i < nranges; i++) free(ranges[i].shadow);
+ 			nranges = 0;
+ 		}

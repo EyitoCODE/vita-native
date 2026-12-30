@@ -1,0 +1,7 @@
+<resources>
+    <string name="build_waiting_worker_update">Waiting for the first worker update.</string>
+    <string name="build_last_worker_update">Last worker update: %1$s ago</string>
+    <string name="build_copy_failure_report">Copy failure report</string>
+    <string name="build_copy_failure_report_for">Copy failure report for %1$s, %2$s</string>
+    <string name="build_failure_report_copied">Failure report copied</string>
+</resources>

@@ -13,4 +13,9 @@
     <string name="build_alerts_patch_failed">Patch-Build fehlgeschlagen</string>
     <string name="build_alerts_open_ready">%1$s · Vita Native öffnen</string>
     <string name="build_alerts_open_failed">%1$s · Vita Native zur Fehlerbehebung öffnen</string>
+    <string name="build_alerts_settings_group">Benachrichtigungen</string>
+    <string name="build_alerts_update_failed">Spiel-Update fehlgeschlagen</string>
+    <string name="build_alerts_update_ready">Spiel-Update abgeschlossen</string>
+    <string name="build_alerts_engine_failed">Final-Fantasy-Engine-Build fehlgeschlagen</string>
+    <string name="build_alerts_engine_ready">Final-Fantasy-Engine bereit</string>
 </resources>

@@ -1,0 +1,98 @@
+--- a/runtime/gfx/usse.h
++++ b/runtime/gfx/usse.h
+@@ -62,6 +62,8 @@
+ 	int o_color0, o_color1, o_fog, o_psize;
+ 	int o_tex[10], ncomp_tex[10];     /* TEXCOORD0..9: O register and component count, -1 if absent */
+ 	int total_o;                       /* highest O word used + 1 (position .. last varying) */
++	/* Stripped GXP programs retain the hardware input and raw-copy masks. */
++	uint64_t stripped_inputs, stripped_raw;
+ } UsseVertexLayout;
+ 
+ /* resolved from the fragment GXP's varyings/iterator block (usse_fragment_layout) */
+--- a/runtime/gfx/usse.c
++++ b/runtime/gfx/usse.c
+@@ -1626,6 +1626,17 @@
+ 		vl->index_reg = (int)(int16_t)RD16(vb + 28); vl->instance_reg = (int)(int16_t)RD16(vb + 30);
+ 		if (!(RD32(p + H_FLAGS) & 0x20000)) vl->index_reg = -1;
+ 		if (!(RD32(p + H_FLAGS) & 0x40000)) vl->instance_reg = -1;
++		if (!cnt) {
++			/* No parameter records. Only allow live input words within the PA
++			 * allocation, excluding the registers supplied by the draw itself. */
++			int n = RD16(p + H_PRIM_REGS);
++			uint64_t inputs = RD64(vb);
++			if (n < 64) inputs &= (1ull << n) - 1;
++			if ((unsigned)vl->index_reg < 64) inputs &= ~(1ull << vl->index_reg);
++			if ((unsigned)vl->instance_reg < 64) inputs &= ~(1ull << vl->instance_reg);
++			vl->stripped_inputs = inputs;
++			vl->stripped_raw = untyped & inputs;
++		}
+ 	} else vl->total_o = 4;
+ }
+ static void parse_fragment_layout(uint32_t p, UsseFragLayout *fl) {
+--- a/runtime/gfx/gfx.h
++++ b/runtime/gfx/gfx.h
+@@ -12,6 +12,27 @@
+ #include "usse.h"
+ 
+ typedef struct { uint16_t stream, offset; uint8_t format, comps; uint16_t reg; } GfxAttr;   /* SceGxmVertexAttribute */
++/* Use the same binding for interpreted, CPU-packed and GPU-fetched vertices.
++ * The draw supplies the component count when GXP reflection was stripped.
++ * Do not let one attribute consume the next one's adjacent PA words. */
++static inline const UsseAttrSlot *gfx_vertex_slot(const UsseVertexLayout *vl, const GfxAttr *a, UsseAttrSlot *slot) {
++	if (a->stream >= 16) return 0;
++	if (!vl->stripped_inputs) return usse_find_attr(vl, a->reg);
++	if (a->reg >= 64 || !a->comps || a->comps > 4 || a->format > 10) return 0;
++	uint64_t live = vl->stripped_inputs >> a->reg;
++	if (!(live & 1)) return 0;
++	int count = 1;
++	while (count < a->comps && (live & (1ull << count))) count++;
++	int raw = (int)((vl->stripped_raw >> a->reg) & 1);
++	if (raw && count < a->comps) return 0;  /* raw copies always use the full stream width */
++	slot->reg = a->reg;
++	slot->type = 6;  /* TY_F32, after GXM stream conversion */
++	slot->comps = slot->words = (uint8_t)count;
++	slot->array_size = 1;
++	slot->untyped = raw;
++	return slot;
++}
++
+ typedef struct {   /* our layout of the game's 16-byte SceGxmTexture; u_mode/v_mode low nibble: the address
+ 	                    mode; u_mode high nibble: layout (0 linear, 1 swizzled, 2 tiled, 3 cube); v_mode high
+ 	                    nibble: mip count. format: the SceGxmTextureFormat (bits 31, 24-28, 12-14) plus, in its
+--- a/runtime/gfx/gfx_soft.c
++++ b/runtime/gfx/gfx_soft.c
+@@ -1696,9 +1696,10 @@
+ static void fetch_vertex_pa_into(const GfxDraw *d, const UsseVertexLayout *vl, uint32_t ix, UsseInst *inst) {
+ 	for (int i = 0; i < d->nattr; i++) {
+ 		const GfxAttr *a = &d->attr[i];
++		UsseAttrSlot inferred;
++		const UsseAttrSlot *slot = gfx_vertex_slot(vl, a, &inferred);
++		if (!slot) continue;
+ 		uint32_t at = d->stream[a->stream] + ix * d->stride[a->stream] + a->offset;
+-		const UsseAttrSlot *slot = usse_find_attr(vl, a->reg);
+-		if (!slot) continue;
+ 		float comps[4] = {0, 0, 0, 1};   /* GPU input-assembler convention: components the stream doesn't supply default to (0,0,0,1) */
+ 		for (int k = 0; k < a->comps && k < 4; k++) comps[k] = attr_comp(at, a->format, k);
+ 		if (slot->untyped) {
+@@ -1725,7 +1726,8 @@
+ 	pk->instance_reg = vl->instance_reg >= 0 && vl->instance_reg < npa ? vl->instance_reg : -1;
+ 	for (int i = 0; i < d->nattr && pk->n < 32; i++) {
+ 		const GfxAttr *a = &d->attr[i];
+-		const UsseAttrSlot *slot = usse_find_attr(vl, a->reg);
++		UsseAttrSlot inferred;
++		const UsseAttrSlot *slot = gfx_vertex_slot(vl, a, &inferred);
+ 		if (!slot) continue;
+ 		GfxPackAttr *p = &pk->a[pk->n];
+ 		p->base = d->stream[a->stream] + a->offset; p->stride = d->stride[a->stream]; p->fmt = a->format; p->comps = a->comps > 4 ? 4 : a->comps; p->reg = (uint16_t)slot->reg;
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -5889,7 +5889,8 @@
+ 	UsseVfLayout *vf = &p->vf; int j = 0;   /* the packer's plan, attribute by attribute, plus the stream each one reads (its j-th slotted attribute) */
+ 	for (int i = 0; i < d->nattr && j < pk.n; i++) {
+ 		const GfxAttr *a = &d->attr[i];
+-		if (!usse_find_attr(vl, a->reg)) continue;
++		UsseAttrSlot inferred;
++		if (!gfx_vertex_slot(vl, a, &inferred)) continue;
+ 		const GfxPackAttr *q = &pk.a[j];
+ 		if (a->stream >= 16 || q->base != d->stream[a->stream] + a->offset || q->stride != d->stride[a->stream]) return;   /* (never: the two walks agree) */
+ 		vf->a[j] = (UsseVfAttr){ a->stream, a->offset, d->stride[a->stream], q->reg, q->fmt, q->comps, q->kind, q->dcomps, q->rawlen };

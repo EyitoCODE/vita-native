@@ -1,0 +1,77 @@
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -100,6 +100,39 @@
+ #include <stdlib.h>
+ enum { VITA_RUNNING, VITA_DRAINING, VITA_PARKED };
+ static int vita_exit_state;
++/* An active hosted Java session owns user-initiated termination. Neither
++ * a native menu's quit button nor repeated SDL close events authorize exit.
++ * A distinct signal lets Android lifecycle teardown unblock SDL's join. */
++static int vita_host_exit_enabled, vita_host_exit_request, vita_host_teardown;
++JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaEnableHostedExitConfirmation(
++        JNIEnv *env,jobject self) {
++    (void)env; (void)self;
++    __atomic_store_n(&vita_host_exit_request,0,__ATOMIC_RELAXED);
++    __atomic_store_n(&vita_host_teardown,0,__ATOMIC_RELAXED);
++    __atomic_store_n(&vita_host_exit_enabled,1,__ATOMIC_RELEASE);
++    return JNI_TRUE;
++}
++JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaConsumeHostedExitRequest(
++        JNIEnv *env,jobject self) {
++    (void)env; (void)self;
++    return __atomic_exchange_n(&vita_host_exit_request,0,__ATOMIC_ACQ_REL) ? JNI_TRUE : JNI_FALSE;
++}
++JNIEXPORT void JNICALL Java_org_projectnativ_app_NativActivity_vitaAllowLifecycleTeardown(
++        JNIEnv *env,jobject self) {
++    (void)env; (void)self;
++    __atomic_store_n(&vita_host_teardown,1,__ATOMIC_RELEASE);
++    __atomic_store_n(&vita_host_exit_request,0,__ATOMIC_RELEASE);
++}
++static int vita_defer_hosted_exit(void) {
++    if (!__atomic_load_n(&vita_host_exit_enabled,__ATOMIC_ACQUIRE)
++            || __atomic_load_n(&vita_host_teardown,__ATOMIC_ACQUIRE)
++            || __atomic_load_n(&vita_exit_state,__ATOMIC_ACQUIRE)==VITA_PARKED) return 0;
++    __atomic_store_n(&vita_host_exit_request,1,__ATOMIC_RELEASE);
++    return 1;
++}
++static int vita_lifecycle_teardown(void) {
++    return __atomic_load_n(&vita_host_teardown,__ATOMIC_ACQUIRE);
++}
+ 
+ /* The Android activity owns activation choices. Only its explicit request
+  * toggles the upstream menu; SDL event handling remains intact for gameplay
+@@ -1966,7 +1999,19 @@
+ 			 * into SDL (audio_output, window_present) or guest code; tearing down SDL subsystems
+ 			 * out from under it raced into a SIGSEGV at a null host function pointer. The OS
+ 			 * reclaims everything on process exit; skip the unsafe graceful-shutdown step. */
+-			/* (a close request asks first: the quit card, overlay.cpp; a second one while it's up quits) */
++			/* Desktop retains its native close-card behaviour. Hosted Android
++             * routes every app-level close request through the Java prompt;
++             * repeated events coalesce, never act as confirmation. */
++#ifdef __ANDROID__
++            if ((e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
++                    && vita_defer_hosted_exit()) {
++                buttons=0; touch_down=0; gamepad_touch_release(); continue;
++            }
++            if (e.type == SDL_EVENT_QUIT && vita_lifecycle_teardown()) {
++                extern void host_summary(const char *why); extern void gfx_gpu_quit(void);
++                host_summary("Android lifecycle teardown"); gfx_gpu_quit(); _exit(0);
++            }
++#endif
+ 			if (e.type == SDL_EVENT_QUIT && (vita_window_parked() || !overlay_quit_confirm())) { extern void host_summary(const char *why); extern void gfx_gpu_quit(void); host_summary("window closed"); gfx_gpu_quit(); _exit(0); }   /* the import histogram and the stubbed-import list land in the log */
+ 			if (e.type == SDL_EVENT_QUIT) { buttons = 0; touch_down = 0; gamepad_touch_release(); continue; }
+ 			/* fullscreen however it was entered or left -- the window's own button (macOS's green one), the OS's
+@@ -2407,7 +2452,12 @@
+ 			was_open = open;
+ 		}
+ 		if (vita_park_window()) { SDL_Delay(4); continue; }
+-        if (overlay_wants_quit()) { extern void host_summary(const char *why); extern void gfx_gpu_quit(void); host_summary("window closed"); gfx_gpu_quit(); _exit(0); }
++        if (overlay_wants_quit()) {
++#ifdef __ANDROID__
++            if (!vita_defer_hosted_exit())
++#endif
++            { extern void host_summary(const char *why); extern void gfx_gpu_quit(void); host_summary("window closed"); gfx_gpu_quit(); _exit(0); }
++        }
+ 		if (overlay_wants_capture()) { extern void gfxcap_request(void); gfxcap_request(); fprintf(stderr, "capture requested (overlay)\n"); }
+ 
+ 

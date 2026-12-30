@@ -1,5 +1,6 @@
 """Integrate ZeroFG into the pinned Android capture and presentation sources."""
 from pathlib import Path
+import re
 import sys
 
 root = Path(sys.argv[1])
@@ -164,14 +165,16 @@ change('const bool runFramegen = g.framegenCtxId >= 0',
 change('int64_t prevCaptureTimestampNs = 0;', '''VitaCadence cadence;
     vitaAdaptivePaused.store(false);
     vitaActiveSlots.store(1);
+    vitaGeneratedPosted.store(0, std::memory_order_relaxed);
     int64_t prevCaptureTimestampNs = 0;''')
 slot = 'const int prevSlot = 1 - newSlot;'
 change(slot, slot + '''
-        const bool adaptiveBypass = cadence.bypass(pendingFrame.captureTimestampNs,
+        bool adaptiveBypass = cadence.bypass(pendingFrame.captureTimestampNs,
             g.vsyncPeriodNs.load(std::memory_order_relaxed),
             std::chrono::duration_cast<std::chrono::nanoseconds>(frameWorkStartedAt.time_since_epoch()).count());
         const unsigned requestedSlots = static_cast<unsigned>(g.outputs.size()) + 1;
         const unsigned outputSlots = cadence.slots(requestedSlots);
+        adaptiveBypass = adaptiveBypass || outputSlots <= 1;
         vitaActiveSlots.store(adaptiveBypass || cadence.resume || !g.framesCopied ||
                 g.framegenAutoDisabled.load(std::memory_order_relaxed) ? 1 : static_cast<int>(outputSlots),
                 std::memory_order_relaxed);
@@ -191,16 +194,23 @@ change('g.antiArtifacts.load(std::memory_order_relaxed)\n            && g.frames
 change('if (!suppressGeneratedFrames) {', 'if (g.framesCopied > 1 && !cadence.resume && !suppressGeneratedFrames) {')
 change('g.generatedFrames.fetch_add(g.outputs.size(),', 'g.generatedFrames.fetch_add(outputSlots - 1,')
 change('emaNs / (g.outputs.size() + 1)', 'emaNs / outputSlots')
+change('const ns step(std::clamp<int64_t>(interval, 4000000, 33333333));',
+       'const ns step(std::max(vitaOutputPeriodNs(), std::clamp<int64_t>(interval, 4000000, 33333333)));')
 change('for (auto &o : g.outputs) { pace(); timedBlit(o); }', '''for (unsigned phase = 1; phase < outputSlots; ++phase) {
                     // ZeroFG can synthesize only the requested phases. LSFG has a
                     // fixed context, so select the closest existing phase.
                     unsigned index = zeroBridge.engine ? phase - 1 :
                         (phase * requestedSlots + outputSlots / 2) / outputSlots - 1;
                     pace();
+                    VitaGeneratedScope generated;
                     timedBlit(g.outputs[index]);
                 }''')
-change('for (auto &o : g.outputs) timedBlit(o);',
-       'for (unsigned i = 0; i + 1 < outputSlots; ++i) timedBlit(g.outputs[i]);')
+change('for (auto &o : g.outputs) timedBlit(o);', '''for (unsigned phase = 1; phase < outputSlots; ++phase) {
+                    unsigned index = zeroBridge.engine ? phase - 1 :
+                        (phase * requestedSlots + outputSlots / 2) / outputSlots - 1;
+                    VitaGeneratedScope generated;
+                    timedBlit(g.outputs[index]);
+                }''')
 done = 'const auto tWaitIdleDone = State::Clock::now();'
 change(done, done + '''
             if (!cadence.resume) cadence.observe(
@@ -254,4 +264,12 @@ change('bool processRealFrameIntoSlot(const AhbImage &src, const AhbImage &dst) 
 for present_fn in ('timedBlit', 'blitOutputToWindow'):
     code = code.replace(present_fn + '(g.inSlot[newSlot]);',
                         present_fn + '(g.original.ahb ? g.original : g.inSlot[newSlot]);')
+# lsfg_surface.py has already removed the OUT_OF_DATE path's false post.
+# Count generated posts only at the renderer's remaining post-accounting
+# statements, never by multiplying guest FPS or counting computed phases.
+code, posts = re.subn(r'(?m)^([ \t]*)recordOverlayPost\(\);[ \t]*$',
+    r'\1{ recordOverlayPost(); if (vitaPostingGenerated) vitaGeneratedPosted.fetch_add(1, std::memory_order_relaxed); }',
+    code)
+if posts < 1:
+    raise ValueError("Review native successful-post accounting before enabling generated FPS telemetry")
 path.write_text(code)

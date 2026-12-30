@@ -1,0 +1,147 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -1681,6 +1681,11 @@
+ static SDL_GPUTexture *texpack_upload(const TexEntry *self, const char *path, int srgb, int need_alpha, uint32_t *bytes_out) {
+ 	FILE *f = fopen(path, "rb"); if (!f) return 0;
+ 	fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
++#ifdef __ANDROID__
++	/* Android managed imports also validate these bounds. Treat corrupt or
++	 * tampered files as an ordinary texture, before allocating/decompressing. */
++	if (n <= 0 || n > (64L << 20)) { fclose(f); return 0; }
++#endif
+ 	uint8_t *buf = n > 0 ? malloc((size_t)n) : 0;
+ 	if (!buf || fread(buf, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(buf); return 0; }
+ 	fclose(f);
+@@ -1690,6 +1695,12 @@
+ 		if (n < 128 || memcmp(buf, "DDS ", 4)) { free(buf); return 0; }
+ 		uint32_t h, w, mips, fcc, off = 128; memcpy(&h, buf + 12, 4); memcpy(&w, buf + 16, 4); memcpy(&mips, buf + 28, 4); memcpy(&fcc, buf + 84, 4);
+ 		if (!mips) mips = 1;
++#ifdef __ANDROID__
++		if (!w || !h || w > 4096 || h > 4096 || mips > 13) { free(buf); return 0; }
++		uint32_t max_mips = 1;
++		for (uint32_t side = w > h ? w : h; side > 1; side >>= 1) max_mips++;
++		if (mips > max_mips) { free(buf); return 0; }
++#endif
+ 		SDL_GPUTextureFormat fmt = SDL_GPU_TEXTUREFORMAT_INVALID; uint32_t blk = 0;
+ 		if (!memcmp(buf + 84, "DXT1", 4)) { fmt = srgb ? SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM_SRGB : SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM; blk = 8; }
+ 		else if (!memcmp(buf + 84, "DXT3", 4)) { fmt = srgb ? SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM_SRGB : SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM; blk = 16; }
+@@ -1736,6 +1747,12 @@
+ 		SDL_ReleaseGPUTransferBuffer(gpu(), xb);
+ 		if (bytes_out) *bytes_out = total;
+ 	} else {   /* a PNG: one level, RGBA8 */
++#ifdef __ANDROID__
++		if (n < 33 || memcmp(buf, (const uint8_t[]){137,80,78,71,13,10,26,10}, 8) || memcmp(buf + 12, "IHDR", 4)) { free(buf); return 0; }
++		uint32_t iw = (uint32_t)buf[16]<<24 | (uint32_t)buf[17]<<16 | (uint32_t)buf[18]<<8 | buf[19];
++		uint32_t ih = (uint32_t)buf[20]<<24 | (uint32_t)buf[21]<<16 | (uint32_t)buf[22]<<8 | buf[23];
++		if (!iw || !ih || iw > 4096 || ih > 4096) { free(buf); return 0; }
++#endif
+ 		SDL_IOStream *io = SDL_IOFromConstMem(buf, (size_t)n);
+ 		SDL_Surface *sf = io ? SDL_LoadPNG_IO(io, true) : 0;
+ 		SDL_Surface *rgba = sf ? SDL_ConvertSurface(sf, SDL_PIXELFORMAT_ABGR8888) : 0;
+@@ -1772,6 +1789,63 @@
+ 	free(buf);
+ 	return tex;
+ }
++#ifdef __ANDROID__
++/* Explicit one-session dumps of original sampled guest textures, using the
++ * existing Vita3K-compatible hash; never dump replacement pixels or guest
++ * memory paths. Bound total attempts, raw allocation, per-session disk and
++ * use no-overwrite publication. Synchronous PNG encode is intentionally
++ * diagnostics-only and may affect performance. */
++static void texpack_dump_original(const GfxTexture *t) {
++	static const char *dir; static int checked, nseen;
++	static uint64_t seen[512], written;
++	const uint64_t budget = 256ull << 20;
++	if (!checked) {
++		checked = 1; dir = getenv("VITANATIVE_TEXTURE_DUMP_DIR");
++		struct stat st;
++		if (!dir || !*dir || strlen(dir) > 800 || lstat(dir, &st) || !S_ISDIR(st.st_mode)) dir = NULL;
++	}
++	if (!dir || nseen >= (int)(sizeof seen / sizeof seen[0]) || !t->data ||
++			!t->width || !t->height || t->width > 2048 || t->height > 2048) return;
++	/* Ordinary colour/palette/BC textures only. Skip depth, float, YUV/data
++	 * and cube surfaces; the existing decoder supplies canonical RGBA8. */
++	uint32_t base = t->format & 0x9f000000u;
++	switch (base) {
++	case 0x02000000u: case 0x03000000u: case 0x04000000u: case 0x05000000u:
++	case 0x0c000000u: case 0x0d000000u: case 0x85000000u: case 0x86000000u:
++	case 0x87000000u: case 0x94000000u: case 0x95000000u: break;
++	default: return;
++	}
++	uint64_t bytes = 4ull * t->width * t->height;
++	if (bytes + (1ull << 20) > budget - written) return;
++	uint64_t hash = texpack_hash(t);
++	for (int i = 0; i < nseen; i++) if (seen[i] == hash) return;
++	seen[nseen++] = hash;
++	char final[1024], temp[1024];
++	int a = snprintf(final, sizeof final, "%s/%016llx.png", dir, (unsigned long long)hash);
++	int b = snprintf(temp, sizeof temp, "%s/.dump-XXXXXX", dir);
++	if (a < 0 || b < 0 || a >= (int)sizeof final || b >= (int)sizeof temp) return;
++	struct stat st; if (!lstat(final, &st) || errno != ENOENT) return;
++	GfxTexture level; gfx_texture_level(t, 0, &level);
++	if (level.width != t->width || level.height != t->height) return;
++	uint8_t *rgba = malloc((size_t)bytes);
++	if (!rgba) return;
++	gfx_decode_texture_rgba8(&level, rgba);
++	SDL_Surface *image = SDL_CreateSurfaceFrom((int)level.width, (int)level.height,
++			SDL_PIXELFORMAT_ABGR8888, rgba, (int)level.width * 4);
++	if (image) {
++		int fd = mkstemp(temp);
++		if (fd >= 0) {
++			close(fd);
++			if (SDL_SavePNG(image, temp) && !lstat(temp, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
++					(uint64_t)st.st_size <= budget - written && !link(temp, final)) written += (uint64_t)st.st_size;
++			unlink(temp); /* only this newly created private staging file */
++		}
++		SDL_DestroySurface(image);
++	}
++	free(rgba);
++}
++#endif
++
+ static void upload_texture(TexEntry *e, const GfxTexture *t) {
+ 	int cube = ((t->u_mode >> 4) & 3) == 3, levels = cube ? gfx_texture_cube_levels(t) : gfx_texture_levels(t), layers = cube ? 6 : 1;
+ 	const int old_levels = e->levels;
+@@ -1788,6 +1862,9 @@
+ 	}
+ 	if (e->tex && e->rep) { SDL_ReleaseGPUTexture(gpu(), e->tex); e->tex = 0; e->bc = 0; }   /* (a replacement: the new bytes may be another texture's, or the game's own again) */
+ 	e->rep = 0; pack_release(e);
++#ifdef __ANDROID__
++	if (!cube && !wide) texpack_dump_original(t); /* original bytes, before replacement lookup */
++#endif
+ 	if (!cube && texpack_on()) {   /* a texture pack's replacement for these bytes (texpack.c) */
+ 		const uint64_t h = texpack_hash(t); const char *path = texpack_find(h);
+ 		if (path) {
+--- a/runtime/gfx/texpack.c
++++ b/runtime/gfx/texpack.c
+@@ -123,12 +123,26 @@
+ 	struct dirent *e;
+ 	while ((e = readdir(d))) {
+ 		if (e->d_name[0] == '.') continue;
+-		char p[1200]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+-		struct stat sb; if (stat(p, &sb)) continue;
++		char p[1200]; int len = snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
++		if (len < 0 || len >= (int)sizeof p) continue;
++		struct stat sb;
++#ifdef __ANDROID__
++		if (nfiles >= 4096) break;
++		if (lstat(p, &sb)) continue; /* the managed view contains private regular hard links */
++#else
++		if (stat(p, &sb)) continue;
++#endif
+ 		if (S_ISDIR(sb.st_mode)) { if (depth < 6) scan(p, depth + 1); continue; }
++		if (!S_ISREG(sb.st_mode)) continue;
+ 		uint64_t h; int dds; if (!hexname(e->d_name, &h, &dds)) continue;
+-		if (nfiles == capfiles) { capfiles = capfiles ? 2 * capfiles : 1024; files = realloc(files, (size_t)capfiles * sizeof *files); }
+-		files[nfiles].hash = h; files[nfiles].path = strdup(p); files[nfiles].dds = dds; nfiles++;
++		if (nfiles == capfiles) {
++			int next = capfiles ? 2 * capfiles : 1024;
++			PackFile *grown = realloc(files, (size_t)next * sizeof *files);
++			if (!grown) break;
++			files = grown; capfiles = next;
++		}
++		char *copy = strdup(p); if (!copy) break;
++		files[nfiles].hash = h; files[nfiles].path = copy; files[nfiles].dds = dds; nfiles++;
+ 	}
+ 	closedir(d);
+ }

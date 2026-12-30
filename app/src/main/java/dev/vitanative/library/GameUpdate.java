@@ -112,6 +112,40 @@ final class GameUpdate {
     @FunctionalInterface
     interface RecoveryCheckpoint { void after(RecoveryStep step) throws IOException; }
 
+    /** Recompile settings against the same installed app0. The old ready
+     * modules stay playable until a complete replacement is checked, and
+     * share the existing title recovery journal/lock. */
+    static void replaceModules(Path root,Path staged) throws IOException {
+        Path modules=root.resolve("modules"),journal=root.resolve(".update");
+        if(!Files.isDirectory(modules,LOCAL)||!Files.isDirectory(staged,LOCAL))
+            throw new IOException("The reviewed compiled build is unavailable.");
+        Files.createDirectory(journal);
+        Files.createFile(journal.resolve("modules-only"));
+        try {
+            HostedBuild.move(modules,journal.resolve("modules"));
+            HostedBuild.move(staged,modules);
+            Files.createFile(journal.resolve("committed"));
+        }finally{recover(root);}
+    }
+
+    private static void recoverModulesOnly(Path root,Path journal)throws IOException {
+        Path modules=root.resolve("modules"),old=journal.resolve("modules"),discard=journal.resolve("new-modules");
+        if(Files.exists(journal.resolve("committed"),LOCAL)&&Files.isDirectory(modules,LOCAL)){
+            // Only after verified publication may the previous compiled
+            // modules be retired; the installed app0 and saves are untouched.
+            HostedBuild.remove(old);
+        }else if(Files.isDirectory(old,LOCAL)){
+            if(Files.exists(modules,LOCAL))HostedBuild.move(modules,discard);
+            HostedBuild.move(old,modules);
+        }else if(!Files.isDirectory(modules,LOCAL)){
+            throw new IOException("Finish the pending module rebuild recovery.");
+        }
+        HostedBuild.remove(discard);
+        Files.deleteIfExists(journal.resolve("committed"));
+        Files.deleteIfExists(journal.resolve("modules-only"));
+        Files.delete(journal);
+    }
+
     static void recover(Path root) throws IOException {
         recover(root, ignored -> {});
     }
@@ -119,6 +153,14 @@ final class GameUpdate {
     static void recover(Path root, RecoveryCheckpoint checkpoint) throws IOException {
         Path journal = root.resolve(".update");
         if (!Files.isDirectory(journal, LOCAL)) return;
+        if (LegacyPkgPublication.pending(root)) {
+            LegacyPkgPublication.recover(root, journal);
+            return;
+        }
+        if(Files.isRegularFile(journal.resolve("modules-only"),LOCAL)){
+            recoverModulesOnly(root,journal);
+            return;
+        }
         Path id = journal.resolve("id");
         if (!Files.exists(id)) {
             Files.deleteIfExists(journal.resolve("id.tmp"));

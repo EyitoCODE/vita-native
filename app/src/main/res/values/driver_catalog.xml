@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="driver_catalog_title">Browse Turnip drivers</string>
+    <string name="driver_catalog_source">Public GitHub source: K11MCH1/AdrenoToolsDrivers. ZIP downloads require the release SHA-256; a matching checksum is not a signature or proof of game compatibility. Downloads are never selected automatically.</string>
+    <string name="driver_catalog_refresh">Refresh release listings online</string>
+    <string name="driver_catalog_cached">View saved release listings</string>
+    <string name="driver_catalog_alerts_on">Enable driver update notices</string>
+    <string name="driver_catalog_alerts_off">Disable driver update notices</string>
+    <string name="driver_catalog_alerts_disabled">Driver update notices disabled.</string>
+    <string name="driver_catalog_alerts_explain">When the library opens, check public release metadata at most once daily while online. Show an in-app notice for a new downloadable release. No background checks, file downloads, installation or driver selection.</string>
+    <string name="driver_catalog_update">A Turnip release is available: %1$s. Review in Graphics &gt; Drivers.</string>
+    <string name="driver_catalog_mismatch">Turnip requires a known Qualcomm Adreno GPU. Compatibility is not established for this device.</string>
+    <string name="driver_catalog_empty">No saved Turnip releases. Refresh online to retrieve the listing.</string>
+    <string name="driver_catalog_show_all">Show listings without compatibility filtering</string>
+    <string name="driver_catalog_installed">Registered in driver library</string>
+    <string name="driver_catalog_no_digest">No valid publisher SHA-256 or bounded size; download blocked.</string>
+    <string name="driver_catalog_eligible">Adreno-family candidate; actual device and game support unverified.</string>
+    <string name="driver_catalog_download">Download and add verified ZIP</string>
+    <string name="driver_catalog_added">Added %1$s. Select it manually in Graphics &gt; Drivers.</string>
+    <string name="driver_catalog_rollback">Select an earlier registered driver (rollback)</string>
+</resources>

@@ -1,0 +1,602 @@
+--- a/runtime/ui/audio_pace.h
++++ b/runtime/ui/audio_pace.h
+@@ -14,4 +14,60 @@
+ 	if (m < device_bytes + buffer_bytes) m = device_bytes + buffer_bytes;
+ 	return m;
+ }
++/* Android pacing decisions use the source format (complete sample frames).
++ * These helpers are deliberately independent of SDL and the guest clock. */
++#include <stdint.h>
++#include <limits.h>
++typedef struct {
++    int needs_prime;
++    uint32_t handled_episode;
++} AudioPaceState;
++typedef struct {
++    unsigned pad_frames;
++    int prime; /* 1=start/resume, 2=one confirmed shortage recovery */
++} AudioPacePrime;
++static inline unsigned audio_pace_quantum(unsigned frames, unsigned src_rate, unsigned dst_rate) {
++    if (!frames || !src_rate || !dst_rate) return 0;
++    uint64_t q=((uint64_t)frames*src_rate+dst_rate-1)/dst_rate;
++    return q>INT_MAX ? INT_MAX : (unsigned)q;
++}
++static inline unsigned audio_pace_limit(int depth, unsigned block, unsigned quantum, unsigned reserve) {
++    uint64_t a=(uint64_t)(depth<1?1:depth>4?4:depth)*block, b=(uint64_t)quantum+block;
++    uint64_t n=(a>b?a:b)+reserve;
++    return n>INT_MAX ? INT_MAX : (unsigned)n;
++}
++static inline AudioPacePrime audio_pace_prime(AudioPaceState state, uint32_t episode,
++        unsigned queued, unsigned reserve) {
++    AudioPacePrime r={0,0};
++    if (state.needs_prime) r.prime=1;
++    else if (episode!=state.handled_episode && queued==0) r.prime=2;
++    if (r.prime && reserve>queued) r.pad_frames=reserve-queued;
++    return r;
++}
++/* Only an actual prime that accepted PCM handles an episode. A
++ * partially short SDL request may still leave queued source bytes. */
++static inline void audio_pace_commit(AudioPaceState *state,uint32_t episode,AudioPacePrime prime) {
++    if(prime.prime){state->needs_prime=0;state->handled_episode=episode;}
++}
++/* Returns 1 only on the first missing request in an episode. Two full
++ * requests must be served before another episode is eligible. A request
++ * of zero frames is not evidence of recovery. */
++static inline int audio_pace_new_episode(unsigned *shortage,unsigned *good,int missing,int total) {
++    if(total<=0)return 0;
++    if(missing>0) {
++        *good=0;
++        if(!*shortage){*shortage=1;return 1;}
++    } else if(*good<2 && ++*good==2)*shortage=0;
++    return 0;
++}
++static inline int audio_pace_wait_stalled(int queued,int ceiling,uint64_t last_progress,
++        uint64_t now,uint32_t timeout) {
++    return queued>ceiling && now>=last_progress && now-last_progress>=timeout;
++}
++static inline uint32_t audio_pace_stall_ms(unsigned quantum,unsigned rate) {
++    uint64_t t=rate ? (4000ull*quantum+rate-1)/rate : 0;
++    if(t<250)t=250;
++    if(t>2000)t=2000;
++    return (uint32_t)t;
++}
+ #endif
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -1202,6 +1202,55 @@
+ static pthread_mutex_t vita_audio_lock = PTHREAD_MUTEX_INITIALIZER;
+ static unsigned vita_audio_generation[8];
+ static int vita_paused_stream[8];
++/* The SDL get callback is observational: it runs under SDL's stream lock
++ * and never takes AUDIO_LOCK, allocates, logs, or supplies samples. A
++ * positive request is estimated stream shortage, not an Android xrun. */
++typedef struct {
++    AudioPaceState pace;
++    unsigned episodes, live_episode, missing_calls, missing_frames, good_pulls, shortage;
++    unsigned frame_bytes, start_pads, recovery_pads, pad_frames, low_water, waits_stalled, puts_failed, query_failed, dropped, resume_failed, pause_failed;
++    unsigned quantum, reserve, ceiling;
++    int stalled;
++    uint64_t last_submit_ns, max_gap_ns, wait_ns;
++} VitaAudioPace;
++static VitaAudioPace vita_pace[8];
++static void SDLCALL vita_audio_pull(void *ud, SDL_AudioStream *stream, int additional, int total) {
++    (void)stream;
++    VitaAudioPace *p=ud;
++    if(audio_pace_new_episode(&p->shortage,&p->good_pulls,additional,total)){
++        unsigned e=__atomic_add_fetch(&p->episodes,1,__ATOMIC_RELAXED);
++        __atomic_store_n(&p->live_episode,e,__ATOMIC_RELEASE);
++    } else if(!p->shortage)__atomic_store_n(&p->live_episode,0,__ATOMIC_RELEASE);
++    if(additional>0 && total>0) {
++        __atomic_add_fetch(&p->missing_calls,1,__ATOMIC_RELAXED);
++        __atomic_add_fetch(&p->missing_frames,(unsigned)additional/p->frame_bytes,__ATOMIC_RELAXED);
++    }
++}
++/* Called only before a new paused stream starts, after the former one (and
++ * its callback) is destroyed. Slot storage outlives callbacks. */
++static void vita_audio_prime_reset(int slot,SDL_AudioStream *stream,unsigned channels) {
++    VitaAudioPace *p=&vita_pace[slot];
++    memset(p,0,sizeof *p); p->pace.needs_prime=1; p->frame_bytes=2*channels;
++    p->low_water=UINT_MAX;
++    if(p->frame_bytes && !SDL_SetAudioStreamGetCallback(stream,vita_audio_pull,p))
++        SDL_Log("Vita audio stream shortage telemetry unavailable");
++}
++static void vita_audio_need_prime(int slot) {
++    vita_pace[slot].pace.needs_prime=1;
++    vita_pace[slot].stalled=0;
++    vita_pace[slot].last_submit_ns=0;
++}
++/* One deliberate leading delay, never a healthy inter-block zero fill. */
++static bool vita_audio_pad(SDL_AudioStream *stream,unsigned frames,unsigned frame_bytes,unsigned *accepted) {
++    static const uint8_t zero[8192];
++    unsigned block=(unsigned)sizeof zero/frame_bytes;
++    while(frames) {
++        unsigned n=frames<block?frames:block;
++        if(!SDL_PutAudioStreamData(stream,zero,(int)(n*frame_bytes)))return false;
++        frames-=n; *accepted+=n;
++    }
++    return true;
++}
+ static int vita_audio_focus=100; /* Android host primes before guest start */
+ static float vita_base_gain[8];
+ static SDL_AudioDeviceID vita_explicit_device[8];
+@@ -1246,12 +1295,15 @@
+     for (int i=0; i<nstreams; ++i) if (streams[i]) {
+         SDL_AudioStream *s=streams[i];
+         if (on) {
++            if (!SDL_AudioStreamDevicePaused(s)) {
++                if(SDL_PauseAudioStreamDevice(s))vita_paused_stream[i]=1;
++                else vita_pace[i].pause_failed++;
++            }
+             SDL_ClearAudioStream(s);
+-            if (!SDL_AudioStreamDevicePaused(s) && SDL_PauseAudioStreamDevice(s)) vita_paused_stream[i]=1;
+-        } else if (vita_paused_stream[i]) {
+-            SDL_ClearAudioStream(s);
+-            if (SDL_ResumeAudioStreamDevice(s)) vita_paused_stream[i]=0;
++            vita_audio_need_prime(i);
+         }
++        /* Do not resume an empty stream. First real submit queues its
++         * leading delay and PCM before resuming, including one-shot ports. */
+     }
+     AUDIO_UNLOCK();
+ }
+@@ -1294,7 +1346,7 @@
+ static void vita_audio_format(int slot,SDL_AudioStream *stream,uint32_t freq){
+     SDL_AudioSpec ds;int frames=0;adev_frames[slot]=0;
+     if(SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream),&ds,&frames)&&ds.freq>0&&frames>0)
+-        adev_frames[slot]=(int)((int64_t)frames*freq/ds.freq);
++        adev_frames[slot]=(int)audio_pace_quantum((unsigned)frames,freq,(unsigned)ds.freq);
+ }
+ /* Called with AUDIO_LOCK. Explicit devices are not necessarily migrated by
+  * SDL when physically disconnected. Check at bounded cadence and replace
+@@ -1319,12 +1371,9 @@
+     SDL_AudioStream *replacement=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&want,0,0);
+     if(!replacement){SDL_ClearAudioStream(streams[slot]);return 0;}
+     SDL_SetAudioStreamGain(replacement,vita_base_gain[slot]*vita_focus_gain());
+-    const int held=overlay_game_paused();
+-    if(!held&&!SDL_ResumeAudioStreamDevice(replacement)){
+-        SDL_DestroyAudioStream(replacement);return 0;
+-    }
+     SDL_DestroyAudioStream(streams[slot]);streams[slot]=replacement;
+-    ++vita_audio_generation[slot];vita_paused_stream[slot]=held;
++    vita_audio_prime_reset(slot,replacement,achan[slot]);
++    ++vita_audio_generation[slot];vita_paused_stream[slot]=1;
+     vita_explicit_device[slot]=0;vita_route_missing[slot]=0;
+     av_applied[slot]=-1;vita_audio_format(slot,replacement,afreq[slot]);
+     SDL_Log("Vita audio output disconnected; using default playback");
+@@ -1334,7 +1383,7 @@
+  * near the centre, crossfade two overlapping waveform segments, and add or
+  * remove at most 2% of frames. No oscillator, pitch resampling or enhancement.
+  * Only for bounded complete S16 mono/stereo buffers under explicit opt-in. */
+-static bool vita_audio_stretch(SDL_AudioStream *stream,const void *pcm,uint32_t bytes,
++static int vita_audio_stretch(SDL_AudioStream *stream,const void *pcm,uint32_t bytes,
+         uint32_t channels,int direction) {
+     if(!pcm||((uintptr_t)pcm%sizeof(int16_t))||!channels||channels>2||bytes%(2*channels)||!direction)return false;
+     int frames=(int)(bytes/(2*channels));if(frames<128||frames>4096)return false;
+@@ -1363,7 +1412,7 @@
+     int end=best+shift+fade;
+     memcpy(dst+(best+fade)*channels,src+end*channels,(size_t)(frames-end)*channels*2);
+     bool ok=SDL_PutAudioStreamData(stream,dst,out_frames*(int)channels*2);
+-    free(dst);return ok;
++    free(dst);return ok?1:-1;
+ }
+ #endif
+ #ifdef __ANDROID__
+@@ -1446,7 +1495,7 @@
+ /* Returns true if it submitted this buffer. Touch only the overlapping prefix,
+  * leave the caller's samples unchanged, preserve S16 mono/stereo and byte count.
+  * The existing SDL stream gain applies to game and chime together. */
+-static bool vita_trophy_chime_mix(int dev, SDL_AudioStream *s, const void *buf,
++static int vita_trophy_chime_mix(int dev, SDL_AudioStream *s, const void *buf,
+ 	uint32_t bytes, uint32_t rate, uint32_t channels, float volume) {
+ 	if (!__atomic_load_n(&vita_chime_pending, __ATOMIC_RELAXED)
+ 		&& !__atomic_load_n(&vita_chime_owner, __ATOMIC_RELAXED)) return false;
+@@ -1490,7 +1539,7 @@
+ 	const uint64_t step = ((uint64_t)VITA_CHIME_RATE << 32) / rate;
+ 	const uint8_t *src = buf;
+ 	const unsigned stride = channels * 2;
+-	bool injected = false;
++	bool injected = false, failed = false;
+ 	while (bytes && (vita_chime_phase >> 32) < cue_config->frames) {
+ 		if (__atomic_load_n(&vita_chime_cancel, __ATOMIC_RELAXED) != epoch) break;
+ 		int16_t mixed[512 * 2];
+@@ -1513,10 +1562,10 @@
+ 		}
+ 		const unsigned count = n * stride;
+ 		if (!SDL_PutAudioStreamData(s, mixed, (int)count)) {
+-			vita_chime_log("mix-put-failed", dev);
++			vita_chime_log("mix-put-failed", dev); failed = true;
+ 			vita_chime_phase = 0;
+ 			__atomic_store_n(&vita_chime_owner, 0, __ATOMIC_RELAXED);
+-			break; /* Fall back to original PCM for the unsubmitted part. */
++			break; /* Retain the accepted prefix; caller reports this failed block. */
+ 		}
+ 		injected = true;
+ 		src += count;
+@@ -1527,9 +1576,10 @@
+ 		__atomic_store_n(&vita_chime_owner, 0, __ATOMIC_RELAXED);
+ 	}
+ 	pthread_mutex_unlock(&vita_chime_lock);
+-	if (!injected) return false;
+-	if (bytes) SDL_PutAudioStreamData(s, src, (int)bytes);
+-	return true;
++	if (failed) return -1;
++	if (!injected) return 0;
++	if (bytes && !SDL_PutAudioStreamData(s, src, (int)bytes)) return -1;
++	return 1;
+ }
+ #endif
+ 
+@@ -1562,8 +1612,8 @@
+     vita_route_check[slot]=0;vita_route_missing[slot]=0;
+     vita_base_gain[slot]=vita_game_base_volume();
+     SDL_SetAudioStreamGain(s,vita_base_gain[slot]*vita_focus_gain());
+-    vita_paused_stream[slot] = overlay_game_paused() ? 1 : 0;
+-    if (!vita_paused_stream[slot]&&!SDL_ResumeAudioStreamDevice(s))vita_paused_stream[slot]=1;
++    vita_paused_stream[slot]=1;
++    vita_audio_prime_reset(slot,s,channels);
+ #else
+ 	SDL_ResumeAudioStreamDevice(s);
+ #endif
+@@ -1571,7 +1621,11 @@
+ 		SDL_AudioSpec ds; int frames = 0;
+ 		if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(s), &ds, &frames)) {
+ 			/* in the stream's own format: the device's frames at the device's rate, as many at the port's rate */
+-			adev_frames[slot] = ds.freq > 0 ? (int)((int64_t)frames * (int64_t)freq / ds.freq) : frames;
++			#ifdef __ANDROID__
++            adev_frames[slot] = ds.freq>0 && frames>0 ? (int)audio_pace_quantum((unsigned)frames,freq,(unsigned)ds.freq) : frames;
++#else
++            adev_frames[slot] = ds.freq > 0 ? (int)((int64_t)frames * (int64_t)freq / ds.freq) : frames;
++#endif
+ 			if (getenv("RECOMP_AUDIO_PAD_LOG")) fprintf(stderr, "    audio device for port %d: %d Hz, %d ch, %d sample frames per buffer\n", slot + 1, ds.freq, ds.channels, frames);
+ 		}
+ 	}
+@@ -1641,6 +1695,13 @@
+ 			|| __atomic_load_n(&vita_chime_owner, __ATOMIC_RELAXED))
+ 			vita_trophy_chime_cancel();
+ #endif
++#ifdef __ANDROID__
++        if(!SDL_AudioStreamDevicePaused(s)) {
++            if(SDL_PauseAudioStreamDevice(s))vita_paused_stream[dev-1]=1;
++            else vita_pace[dev-1].pause_failed++;
++        }
++        vita_audio_need_prime(dev-1);
++#endif
+ 		SDL_ClearAudioStream(s);
+         AUDIO_UNLOCK();
+ 		/* and the game's audio thread waits the pause out with the rest of the game. Returned to at once, it ran its
+@@ -1659,20 +1720,47 @@
+         if(b)sched_block_end();return;
+     }
+     s=streams[dev-1];generation=vita_audio_generation[dev-1];
+-    if (vita_paused_stream[dev-1]) {
+-        if (!SDL_ResumeAudioStreamDevice(s)) {
+-            AUDIO_UNLOCK();
+-            int b=sched_block_begin(); SDL_Delay(5); if (b) sched_block_end();
+-            return;
++    VitaAudioPace *pace=&vita_pace[dev-1];
++    unsigned frame_bytes=2*achan[dev-1], rate=afreq[dev-1];
++    if((frame_bytes!=2&&frame_bytes!=4)||!rate||!buf||!bytes||bytes%frame_bytes||bytes>INT_MAX) { AUDIO_UNLOCK();return; }
++    /* A failed resume after a successful put leaves the submitted data
++     * queued. Retry resume before accepting another block, bounding memory. */
++    if(vita_paused_stream[dev-1] && !pace->pace.needs_prime) {
++        if(!SDL_ResumeAudioStreamDevice(s)) {
++            pace->resume_failed++;pace->dropped++;AUDIO_UNLOCK();
++            uint64_t ms=(uint64_t)(bytes/frame_bytes)*1000/rate;
++            int b=sched_block_begin();SDL_Delay(ms>100?100:ms<1?1:(uint32_t)ms);if(b)sched_block_end();return;
+         }
+         vita_paused_stream[dev-1]=0;
+     }
++    int input_q=SDL_GetAudioStreamQueued(s);
++    if(input_q<0) {
++        pace->query_failed++; AUDIO_UNLOCK();
++        int b=sched_block_begin();SDL_Delay(1);if(b)sched_block_end();return;
++    }
++    unsigned qframes=(unsigned)input_q/frame_bytes;
++    static int verbose_diag=-1;
++    if(verbose_diag<0) {
++        const char *v=getenv("RECOMP_AUDIO_PACE_LOG"),*old=getenv("RECOMP_AUDIO_PAD_LOG");
++        verbose_diag=(v&&*v&&*v!='0')||(old&&*old&&*old!='0');
++    }
++    int perf_diag=metrics_perflog_on();
++    int diag=perf_diag||verbose_diag;
++    if(diag&&qframes<pace->low_water)pace->low_water=qframes;
++    uint64_t submitted_at=diag?SDL_GetTicksNS():0;
++    if(submitted_at && pace->last_submit_ns && submitted_at-pace->last_submit_ns>pace->max_gap_ns)
++        pace->max_gap_ns=submitted_at-pace->last_submit_ns;
++    pace->last_submit_ns=submitted_at;
+ #endif
+ 	/* metrics.c's audio stats: a port that already held less than one buffer's worth when this
+ 	 * one arrives was about to run (or just ran) dry -- the best this path can tell about an
+ 	 * underrun without deeper SDL hooks, counted cumulatively across the run */
+ 	static uint32_t underruns;
++#ifdef __ANDROID__
++    if(input_q<(int)bytes)underruns++; /* Legacy CSV: producer low water. */
++#else
+ 	if (SDL_GetAudioStreamQueued(s) < (int)bytes) underruns++;
++#endif
+ 	/* the master volume (settings "volume" 0..1, the menu's slider; RECOMP_VOLUME wins): the port's
+ 	 * gain, set when it changes */
+ 	static float applied[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+@@ -1705,7 +1793,13 @@
+         if(depth<1)depth=1;if(depth>4)depth=4;
+     }
+ 	/* and at least one device buffer (its real size) plus one of these ahead: audio_pace.h */
++#ifdef __ANDROID__
++    unsigned measured_quantum=adev_frames[dev-1]>0?(unsigned)adev_frames[dev-1]:(unsigned)vita_audio_frames();
++    unsigned margin_frames=audio_pace_limit(depth,bytes/frame_bytes,measured_quantum,0);
++    int margin=(int)(margin_frames>(unsigned)INT_MAX/frame_bytes ? INT_MAX/frame_bytes*frame_bytes : margin_frames*frame_bytes);
++#else
+ 	int margin = audio_pace_margin(depth, (int)bytes, adev_frames[dev - 1] * (int)achan[dev - 1] * 2);
++#endif
+ 	/* the audio delay: av_auto_delay's measured A/V sync (plus settings.ini's "audio_sync_trim_ms" fine-tune),
+ 	 * that much audio held in the port's queue beyond the pacing depth, so everything the game hands over
+ 	 * reaches the speakers that much later while the game's own timing (the buffers it has handed over)
+@@ -1715,11 +1809,25 @@
+ 	 * lips it was set to hide was NGS reporting a stereo voice's samples at half the hardware's count --
+ 	 * ngs.c h_voice_state -- and a fixed number went stale with every fix.) */
+ 	int extra = 0;
+-	{	int frame = (int)achan[dev - 1] * 2, q = SDL_GetAudioStreamQueued(s);
++	{	int frame = (int)achan[dev - 1] * 2;
++#ifdef __ANDROID__
++        int q=input_q;
++#else
++        int q=SDL_GetAudioStreamQueued(s);
++#endif
+ 		static int dev_frames = -1; if (dev_frames < 0) dev_frames = getenv("RECOMP_AUDIO_FRAMES") ? atoi(getenv("RECOMP_AUDIO_FRAMES")) : 256;
+ 		{	/* this port's own latency for the new buffer, our delay excluded (av_auto_delay) */
+ 			float bpms = (float)afreq[dev - 1] / 1000.0f * (float)frame, held = av_applied[dev - 1] > 0 ? (float)av_applied[dev - 1] * bpms : 0;
+-			float lat = ((float)q - held) / bpms; if (lat < 0) lat = 0;
++			#ifdef __ANDROID__
++            /* A target delay is not proof it was achieved. Healthy PCM is no
++             * longer padded up to that target on every submit. Estimate the
++             * extra actually queued beyond the usual pre-submit margin. */
++            float natural=(float)(margin>(int)bytes?margin-(int)bytes:0);
++            float present=(float)q-natural;
++            if(present<0)present=0;
++            if(held>present)held=present;
++#endif
++            float lat = ((float)q - held) / bpms; if (lat < 0) lat = 0;
+ 			#ifdef __ANDROID__
+             int measured=adev_frames[dev-1]>0?adev_frames[dev-1]:vita_audio_frames();
+             lat+=(float)measured*1000.0f/(float)afreq[dev-1];
+@@ -1731,6 +1839,7 @@
+ 		}
+ 		int dms = av_auto_delay(dev - 1);
+ 		extra = (int)((uint64_t)dms * afreq[dev - 1] / 1000) * frame;
++#ifndef __ANDROID__
+ 		if (extra && q < extra) {
+ 			static uint8_t zero[8192];
+ 			int padded = (extra - q) / frame * frame;
+@@ -1749,9 +1858,42 @@
+ 				(void)buffers;
+ 			}
+ 		}
++#endif
+ 	}
+     #ifdef __ANDROID__
+-    if (!vita_trophy_chime_mix(dev,s,buf,bytes,afreq[dev-1],achan[dev-1],vol)) {
++    /* Only prime on the first stream submission or once per observed
++     * shortage episode after the input queue runs fully dry. A growing
++     * A/V delay changes the queue ceiling, not the PCM waveform. */
++    unsigned reserve_frames=(unsigned)extra/frame_bytes;
++    unsigned limit_frames=audio_pace_limit(depth,bytes/frame_bytes,measured_quantum,reserve_frames);
++    int ceiling=(int)(limit_frames>(unsigned)INT_MAX/frame_bytes ? INT_MAX/frame_bytes*frame_bytes : limit_frames*frame_bytes);
++    pace->quantum=measured_quantum;pace->reserve=reserve_frames;pace->ceiling=limit_frames;
++    if(pace->stalled && input_q>ceiling) {
++        pace->dropped++;AUDIO_UNLOCK();
++        uint64_t ms=(uint64_t)(bytes/frame_bytes)*1000/rate;
++        int b=sched_block_begin();SDL_Delay(ms>100?100:ms<1?1:(uint32_t)ms);if(b)sched_block_end();return;
++    }
++    pace->stalled=0;
++    uint32_t live=__atomic_load_n(&pace->live_episode,__ATOMIC_ACQUIRE);
++    uint32_t episode=pace->pace.needs_prime?__atomic_load_n(&pace->episodes,__ATOMIC_RELAXED):
++        (live?live:pace->pace.handled_episode);
++    AudioPacePrime prime=audio_pace_prime(pace->pace,episode,qframes,reserve_frames);
++    bool put_ok=true;
++    if(prime.pad_frames) {
++        unsigned accepted=0;
++        put_ok=vita_audio_pad(s,prime.pad_frames,frame_bytes,&accepted);
++        if(accepted) {
++            pace->pad_frames+=accepted;
++            if(prime.prime==1)pace->start_pads++;else pace->recovery_pads++;
++        }
++    }
++    /* A newly opened/held stream is paused, so its queue cannot drain.
++     * A positive delta after a failed Put proves a partial real prefix was
++     * accepted: don't replay it or keep a one-shot prefix paused forever. */
++    int before_real=put_ok&&vita_paused_stream[dev-1]?SDL_GetAudioStreamQueued(s):-1;
++    int mixed=put_ok?vita_trophy_chime_mix(dev,s,buf,bytes,afreq[dev-1],achan[dev-1],vol):0;
++    if(mixed<0)put_ok=false;
++    if(put_ok && !mixed) {
+         const char *stretch=getenv("VITANATIVE_AUDIO_STRETCH");
+         int queued=SDL_GetAudioStreamQueued(s),direction=0;
+         /* Correction only around the existing delay target; leave guest
+@@ -1764,23 +1906,81 @@
+             if(queued>expected+deadband)direction=-1;
+             else if(queued<expected-deadband)direction=1;
+         }
+-        if(!vita_audio_stretch(s,buf,bytes,achan[dev-1],direction))
+-            SDL_PutAudioStreamData(s,buf,(int)bytes);
++        int stretched=vita_audio_stretch(s,buf,bytes,achan[dev-1],direction);
++        if(stretched<0)put_ok=false; /* SDL can have accepted a partial chunk. */
++        else if(!stretched)put_ok=SDL_PutAudioStreamData(s,buf,(int)bytes);
++    }
++    if(!put_ok) {
++        pace->puts_failed++;
++        if(before_real>=0 && SDL_GetAudioStreamQueued(s)>before_real) {
++            /* Only a proven accepted real prefix consumes the prime. */
++            audio_pace_commit(&pace->pace,episode,prime);
++            if(SDL_ResumeAudioStreamDevice(s))vita_paused_stream[dev-1]=0;
++            else pace->resume_failed++;
++        }
++        AUDIO_UNLOCK();
++        uint64_t ms=(uint64_t)(bytes/frame_bytes)*1000/rate;
++        int b=sched_block_begin();SDL_Delay(ms>100?100:ms<1?1:(uint32_t)ms);if(b)sched_block_end();return;
++    }
++    audio_pace_commit(&pace->pace,episode,prime);
++    if(vita_paused_stream[dev-1]) {
++        if(!SDL_ResumeAudioStreamDevice(s)) {
++            pace->resume_failed++;AUDIO_UNLOCK();
++            int b=sched_block_begin();SDL_Delay(5);if(b)sched_block_end();return;
++        }
++        vita_paused_stream[dev-1]=0;
++    }
++    /* Sample details no more often than once per two seconds. Feed the
++     * existing opt-in performance CSV as # comments; all 73 columns and
++     * the historical aggregate low-water count remain unchanged. */
++    if(diag) {
++        static uint64_t last_report;
++        if(submitted_at-last_report>=2000000000ull) {
++            last_report=submitted_at;
++            MetricsAudioPort detail[8]={0};
++            for(int k=0;k<nstreams;k++) if(streams[k]) {
++                VitaAudioPace *p=&vita_pace[k];MetricsAudioPort *d=&detail[k];
++                int q=SDL_GetAudioStreamQueued(streams[k]);
++                d->active=1;d->generation=vita_audio_generation[k];d->rate=afreq[k];d->channels=achan[k];
++                d->queued=q<0||!p->frame_bytes?-1:q/(int)p->frame_bytes;
++                d->min_queued=p->low_water==UINT_MAX?-1:(int)p->low_water;
++                d->quantum=p->quantum;d->reserve=p->reserve;d->ceiling=p->ceiling;
++                d->shortfall_requests=__atomic_load_n(&p->missing_calls,__ATOMIC_RELAXED);
++                d->shortfall_frames=__atomic_load_n(&p->missing_frames,__ATOMIC_RELAXED);
++                d->episodes=__atomic_load_n(&p->episodes,__ATOMIC_RELAXED);
++                d->start_pads=p->start_pads;d->recovery_pads=p->recovery_pads;d->pad_frames=p->pad_frames;
++                d->max_gap_us=p->max_gap_ns/1000;d->pacing_wait_us=p->wait_ns/1000;
++                d->stalls=p->waits_stalled;d->put_errors=p->puts_failed;d->query_errors=p->query_failed;
++                d->resume_errors=p->resume_failed;d->pause_errors=p->pause_failed;d->dropped=p->dropped;
++                d->paused=vita_paused_stream[k];d->focus=__atomic_load_n(&vita_audio_focus,__ATOMIC_RELAXED);
++                if(verbose_diag)fprintf(stderr,"    audio pace: port %d q %d (min %d) frames, estimated stream misses %u requests/%u frames, episodes %u, start/recovery pads %u/%u (%u frames), submit gap max %.1fms, wait %.1fms, stalls %u, put/query/resume/pause errors %u/%u/%u/%u, failed-route drops %u; hardware xruns unavailable\n",
++                    k+1,d->queued,d->min_queued,d->shortfall_requests,d->shortfall_frames,d->episodes,d->start_pads,d->recovery_pads,d->pad_frames,d->max_gap_us/1e3,d->pacing_wait_us/1e3,d->stalls,d->put_errors,d->query_errors,d->resume_errors,d->pause_errors,d->dropped);
++                p->low_water=UINT_MAX;p->max_gap_ns=0;p->wait_ns=0;
++            }
++            if(perf_diag)metrics_set_audio_detail(detail,8);
++        }
+     }
+ #else
+     SDL_PutAudioStreamData(s,buf,(int)bytes);
+ #endif
+ 	{	uint32_t ms = 0;
+-		for (int i = 0; i < nstreams; i++) { if (!streams[i]) continue; int q = SDL_GetAudioStreamQueued(streams[i]);   /* (a released port's slot: no stream) */ uint32_t bps = achan[i] * 2 * (afreq[i] / 1000); if (bps) ms += (uint32_t)q / bps; }
++		for (int i = 0; i < nstreams; i++) { if (!streams[i]) continue; int q = SDL_GetAudioStreamQueued(streams[i]);   /* (a released port's slot: no stream) */ uint32_t bps = achan[i] * 2 * (afreq[i] / 1000); if (q>=0 && bps) ms += (uint32_t)q / bps; }
+ 		metrics_set_audio(ms, (uint32_t)nstreams, underruns);
+ 	}
+ #ifdef __ANDROID__
+     int queued = SDL_GetAudioStreamQueued(s);
+     AUDIO_UNLOCK();
+-    if (queued > margin + extra || overlay_game_paused()) {
++    if (queued > ceiling || overlay_game_paused()) {
+         int b = sched_block_begin();
++        int last_q=queued;
++        uint64_t progress=SDL_GetTicks();
++        uint32_t stall_ms=audio_pace_stall_ms(measured_quantum,rate);
++        uint64_t wait0=diag?SDL_GetTicksNS():0;
+         for (;;) {
+-            while (overlay_game_paused()) SDL_Delay(5);
++            if(overlay_game_paused()) {
++                while (overlay_game_paused()) SDL_Delay(5);
++                progress=SDL_GetTicks();
++            }
+             AUDIO_LOCK();
+             int same = streams[dev-1] == s && vita_audio_generation[dev-1] == generation;
+             if(same&&vita_explicit_device[dev-1]){
+@@ -1788,9 +1988,21 @@
+                 same=ready&&streams[dev-1]==s&&vita_audio_generation[dev-1]==generation;
+             }
+             queued = same ? SDL_GetAudioStreamQueued(s) : 0;
++            uint64_t now=SDL_GetTicks();
++            if(queued<last_q)progress=now;
++            last_q=queued;
++            int stalled=same && audio_pace_wait_stalled(queued,ceiling,progress,now,stall_ms);
++            if(stalled){vita_pace[dev-1].waits_stalled++;vita_pace[dev-1].stalled=1;}
++            if(same&&queued<0)vita_pace[dev-1].query_failed++;
+             AUDIO_UNLOCK();
+-            if (!same || queued <= margin + extra) break;
++            if (!same || queued <= ceiling || stalled) break;
+             SDL_Delay(1);
++        }
++        if(wait0){
++            AUDIO_LOCK();
++            if(streams[dev-1]==s&&vita_audio_generation[dev-1]==generation)
++                vita_pace[dev-1].wait_ns+=SDL_GetTicksNS()-wait0;
++            AUDIO_UNLOCK();
+         }
+         if (b) sched_block_end();
+     }
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -173,6 +173,18 @@
+ void metrics_set_audio(uint32_t queued_ms, uint32_t ports, uint32_t underruns) {
+ 	pthread_mutex_lock(&mx); audio_ms = queued_ms; audio_ports = ports; audio_underruns = underruns; pthread_mutex_unlock(&mx);
+ }
++#ifdef __ANDROID__
++static MetricsAudioPort audio_detail[8];
++static uint64_t audio_detail_serial,audio_detail_at,audio_detail_written;
++void metrics_set_audio_detail(const MetricsAudioPort *ports,unsigned count) {
++    if(count>8)count=8;
++    pthread_mutex_lock(&mx);
++    memset(audio_detail,0,sizeof audio_detail);
++    memcpy(audio_detail,ports,count*sizeof *ports);
++    audio_detail_serial++;audio_detail_at=now_us();
++    pthread_mutex_unlock(&mx);
++}
++#endif
+ 
+ /* the overlay menu's Performance page ("show fps"): the same number the title bar and the F1
+  * overlay already show, as a plain double instead of a drawn line */
+@@ -526,6 +538,21 @@
+ 	if (plog_dead) return;
+ 	if (!plog) { plog_open(now); if (!plog) return; }
+ 	if (plog_bytes > PERFLOG_CAP) { fprintf(plog, "# size cap reached, log stopped\n"); fclose(plog); plog = 0; plog_dead = 1; return; }
++#ifdef __ANDROID__
++    /* Comment metadata is ignored by existing CSV readers. Under mx only;
++     * do not call into the audio/SDL lock from the writer. All values below
++     * are numeric; shortfall is SDL input shortage, not platform xrun. */
++    if(audio_detail_serial!=audio_detail_written && audio_detail_at>=plog_t0) {
++        audio_detail_written=audio_detail_serial;
++        for(unsigned i=0;i<8;i++)if(audio_detail[i].active){
++            const MetricsAudioPort *d=&audio_detail[i];
++            int c=fprintf(plog,"# audio-port-v1 t_s=%.1f slot=%u gen=%u rate=%u channels=%u queue_frames=%d min_frames=%d quantum=%u reserve=%u ceiling=%u stream_miss_requests=%u stream_miss_frames=%u episodes=%u start_pads=%u recovery_pads=%u inserted_frames=%u max_submit_gap_us=%llu pacing_wait_us=%llu stall_count=%u put_errors=%u query_errors=%u resume_errors=%u pause_errors=%u dropped_blocks=%u paused=%u focus_pct=%d hardware_xruns=-1\n",
++                (audio_detail_at-plog_t0)/1e6,i+1,d->generation,d->rate,d->channels,d->queued,d->min_queued,d->quantum,d->reserve,d->ceiling,d->shortfall_requests,d->shortfall_frames,d->episodes,d->start_pads,d->recovery_pads,d->pad_frames,
++                (unsigned long long)d->max_gap_us,(unsigned long long)d->pacing_wait_us,d->stalls,d->put_errors,d->query_errors,d->resume_errors,d->pause_errors,d->dropped,d->paused,d->focus);
++            if(c>0)plog_bytes+=(unsigned long)c;
++        }
++    }
++#endif
+ 	const MetricsSnapshot *p = &snap; const int m = p->machine;
+ 	int n = fprintf(plog, "%.1f,%.1f,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.2f,%.2f,%u,%u,%u,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.0f,%u,%u,%s,%dx%d",   /* (no newline: the renderer breakdown follows) */
+ 	            (now - plog_t0) / 1e6, p->fps, p->frame_ms_avg, p->frame_ms_max, low1_ms, m ? p->low1_fps : -1.0f, p->speed, p->window_fps, p->render_ms, p->present_ms,
+@@ -568,7 +595,11 @@
+ 	snprintf(line_full[3], sizeof line_full[3], "RENDER %.1fMS PRESENT %.1fMS", render_ms, present_ms);
+ 	if (threads > 0) snprintf(line_full[4], sizeof line_full[4], "CPU %.0f%% THREADS %d MEM %uMB", cpu, threads, mem_mb);
+ 	else snprintf(line_full[4], sizeof line_full[4], "CPU %.0f%% MEM %uMB", cpu, mem_mb);   /* (no cheap count: Windows) */
+-	snprintf(line_full[5], sizeof line_full[5], "AUDIO %uMS Q %u UNDERRUN", am, au);
++	#ifdef __ANDROID__
++    snprintf(line_full[5], sizeof line_full[5], "AUDIO %uMS Q %u LOW WATER", am, au);
++#else
++    snprintf(line_full[5], sizeof line_full[5], "AUDIO %uMS Q %u UNDERRUN", am, au);
++#endif
+ 	n_full = 6;
+ 
+ 	snap.fps = (float)fps; snap.frame_ms_avg = (float)avg_ms; snap.frame_ms_max = (float)max_ms;
+--- a/runtime/core/metrics.h
++++ b/runtime/core/metrics.h
+@@ -42,6 +42,20 @@
+  * a best-effort cumulative underrun count (a port whose stream already held less than one
+  * buffer's worth when the next buffer arrived) */
+ void metrics_set_audio(uint32_t queued_ms, uint32_t ports, uint32_t underruns);
++#ifdef __ANDROID__
++/* Optional 2-second source-frame snapshot; no PCM or identifiers. The old
++ * audio_underruns CSV field remains the producer low-water estimate. */
++typedef struct {
++    unsigned active, generation, rate, channels;
++    int queued,min_queued;
++    unsigned quantum,reserve,ceiling,shortfall_requests,shortfall_frames,episodes;
++    unsigned start_pads,recovery_pads,pad_frames;
++    uint64_t max_gap_us,pacing_wait_us;
++    unsigned stalls,put_errors,query_errors,resume_errors,pause_errors,dropped,paused;
++    int focus;
++} MetricsAudioPort;
++void metrics_set_audio_detail(const MetricsAudioPort *ports,unsigned count);
++#endif
+ 
+ /* the on-screen overlay: F1's level (0 off, 1 basic FPS+frame time, 2 full) and its cycle;
+  * RECOMP_OSD sets the start-up value. metrics_osd_composite alpha-blends the current overlay

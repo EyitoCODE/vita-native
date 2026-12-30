@@ -48,14 +48,92 @@ public final class VitaNativeStorage {
         }
     }
 
+    private android.content.SharedPreferences destinations() {
+        return context.getSharedPreferences("game-storage-overrides", Context.MODE_PRIVATE);
+    }
+
+    boolean hasOverride(String title) { return destinations().contains(title); }
+
+    Uri gameLocation(String title) {
+        String override = destinations().getString(title, null);
+        return override == null ? location() : override.isEmpty() ? null : Uri.parse(override);
+    }
+
+    Path gameRoot(String title) throws IOException {
+        Uri folder = gameLocation(title);
+        Path direct = GameDataStorage.directRoot(context, folder);
+        if (direct == null && folder != null && hasOverride(title))
+            throw new IOException("Reconnect this game's drive and restore direct file access.");
+        return direct;
+    }
+
+    // The title lock also prevents moves during a running game. Never change the
+    // global folder when moving a single title. Only publish a choice after copying.
+    void changeGameLocation(String title, Uri tree, boolean inherit) throws Exception {
+        if (!HostedBuild.validTitle(title)) throw new IOException("Invalid game ID.");
+        if (AndroidBuildService.building(title) || AndroidBuildService.queued(title))
+            throw new IOException("Finish or cancel this game's build before moving it.");
+        Uri folder = inherit ? location() : null;
+        if (!inherit && tree != null) {
+            if (!LibraryFiles.isTreeSelection(tree)) throw new IOException("Choose a device folder.");
+            folder = LibraryFiles.treeDocument(tree);
+            if (new LibraryFiles(context).overlapsVita3k(folder))
+                throw new IOException("Choose a folder separate from Vita3K.");
+            if (GameDataStorage.directRoot(context, folder) == null)
+                throw new IOException("Select a device folder and enable direct file access.");
+            resolver.takePersistableUriPermission(tree, STORAGE_ACCESS);
+        }
+        Path direct = GameDataStorage.directRoot(context, folder);
+        HostedBuild build = new HostedBuild(context, title);
+        if (Files.isSymbolicLink(build.root) || !Files.isDirectory(build.fs, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Install the game first.");
+        try (var lock = new HostedSaves(context.getFilesDir(), title).openSession()) {
+            GameDataStorage.relocateLocked(build, direct);
+            var changes = destinations().edit();
+            if (inherit) changes.remove(title);
+            else changes.putString(title, folder == null ? "" : folder.toString());
+            if (!changes.commit()) throw new IOException("Storage moved. Recheck the game location before continuing.");
+            syncBuildLocked(build);
+        }
+    }
+
+    /** The caller holds the title lock and has already committed the active slot. */
+    void syncPreparedSelectionLocked(String title) {
+        try { syncBuildLocked(new HostedBuild(context, title)); }
+        catch (RuntimeException unavailable) { markSyncError(); }
+    }
+
+    void placePreparedBuild(PreparedBuildRequest request) {
+        String title = request.title();
+        HostedBuild build = new HostedBuild(context, title);
+        try (var session = new HostedSaves(context.getFilesDir(), title).openSession()) {
+            if (!request.current(context)) throw new IOException("The reviewed storage location changed.");
+            if (request.internal()) {
+                if (!destinations().edit().putString(title, "").commit())
+                    throw new IOException("Could not save the internal location.");
+                return; // A fresh installation was already published on internal storage.
+            }
+            GameDataStorage.relocateLocked(build, gameRoot(title));
+            syncBuildLocked(build);
+        } catch (IOException | RuntimeException error) {
+            // Publication has already succeeded. Do not report a compilation failure
+            // or remove the last working copy if the selected volume disappears.
+            markSyncError();
+        }
+    }
+
+    private void markSyncError() {
+        try { Files.write(internal.resolve(ERROR), new byte[]{1}); }
+        catch (IOException ignored) { /* Internal storage may also be full. */ }
+    }
+
     boolean hasSyncError() { return Files.isRegularFile(internal.resolve(ERROR)); }
 
     void configure(Uri tree, boolean reuse) throws Exception {
         if (!LibraryFiles.isTreeSelection(tree)) throw new IOException("Choose a folder for Vita Native.");
         Uri parent = LibraryFiles.treeDocument(tree);
-        var source = new LibraryFiles(context).vita3kSource();
-        Uri linkedRoot = source == null ? null : LibraryFiles.treeDocument(source.root());
-        if (linkedRoot != null && LibraryFiles.contains(resolver, linkedRoot, parent)) {
+        var library=new LibraryFiles(context);
+        if (library.insideLinkedVita3k(parent)) {
             throw new IOException("Choose a separate folder outside your linked Vita3K storage.");
         }
         Uri existing = location();
@@ -74,7 +152,7 @@ public final class VitaNativeStorage {
         }
         // The picker grants temporary access while we validate and copy. Persist it only for a usable destination.
         Uri folder = reuse ? parent : create(parent, DIRECTORY_MIME, "Vita Native");
-        if (linkedRoot != null && LibraryFiles.overlaps(resolver, linkedRoot, folder)) {
+        if (library.overlapsVita3k(folder)) {
             throw new IOException("Choose a separate folder outside your linked Vita3K storage.");
         }
         boolean configured = false;
@@ -176,6 +254,7 @@ public final class VitaNativeStorage {
             for (Path directory : directories) {
                 String title = directory.getFileName().toString();
                 if (!HostedBuild.validTitle(title) || Files.isSymbolicLink(directory) || !Files.isDirectory(directory.resolve("fs"))) continue;
+                if (hasOverride(title)) continue;
                 HostedBuild build = new HostedBuild(context, title);
                 try (var session = new HostedSaves(context.getFilesDir(), title).openSession()) {
                     GameDataStorage.relocateLocked(build, direct);
@@ -196,12 +275,19 @@ public final class VitaNativeStorage {
                 String title = path.getFileName().toString();
                 if (!HostedBuild.validTitle(title)) continue;
                 HostedBuild build = new HostedBuild(context, title);
-                HostedSaves saves = new HostedSaves(context.getFilesDir(), title);
-                try (var session = saves.openSession()) {
-                    copyBuild(folder, build);
-                    copySaves(folder, title, saves);
-                    copySaveBackups(folder, title, saves);
-                    copyAddons(folder, build);
+                for (var profile : new UserProfiles(context).all()) {
+                    HostedSaves saves = new HostedSaves(context.getFilesDir(), title, profile.id());
+                    try (var session = saves.openSession()) {
+                        if ("default".equals(profile.id())) {
+                            Uri target = hasOverride(title) ? gameLocation(title) : folder;
+                            if (target != null) {
+                                copyBuild(target, build);
+                                copyAddons(target, build);
+                            }
+                        }
+                        copySaveBackups(folder,title,saves);
+                        saves.mirrorExistingAutomatic((name,previous)->mirrorAutomatic(folder,title,saves,name,previous));
+                    }
                 }
             }
         }
@@ -211,61 +297,126 @@ public final class VitaNativeStorage {
     private interface Sync { void run(Uri folder) throws Exception; }
 
     private void automatic(Sync work) {
-        Uri folder = location();
+        automatic(location(), work);
+    }
+
+    private void automatic(Uri folder, Sync work) {
         if (folder == null) return;
         try {
             work.run(folder);
         } catch (Exception failure) {
             android.util.Log.w("VitaNativeStorage", "Could not sync the selected folder", failure);
-            try { Files.write(internal.resolve(ERROR), new byte[]{1}); }
-            catch (IOException ignored) { /* The private working files are still present. */ }
+            markSyncError();
         }
     }
 
-    void syncBuildLocked(HostedBuild build) { automatic(folder -> copyBuild(folder, build)); }
+    void syncBuildLocked(HostedBuild build) { automatic(gameLocation(build.titleId), folder -> copyBuild(folder, build)); }
 
-    void syncAddonsLocked(HostedBuild build) { automatic(folder -> copyAddons(folder, build)); }
+    void syncAddonsLocked(HostedBuild build) { automatic(gameLocation(build.titleId), folder -> copyAddons(folder, build)); }
 
     void syncFirmware(Path firmware) {
         automatic(folder -> copyFile(folder, "firmware-3.74.zip", firmware));
     }
 
     void syncSaveBackup(String title, HostedSaves saves, String name) {
-        automatic(folder -> copyFile(titleFolder(folder, "Saves", title), name, saves.backupFile(name)));
+        automatic(folder -> copyBackup(saveFolder(folder, title, saves), name, saves.backupFile(name)));
     }
 
     static void syncSaves(Context context, String title, long waitForExitMillis) {
+        syncSaves(context, title, waitForExitMillis, new UserProfiles(context).active().id());
+    }
+
+    static void syncSaves(Context context, String title, long waitForExitMillis, String profile) {
         if (!HostedBuild.validTitle(title)) return;
         VitaNativeStorage storage = new VitaNativeStorage(context);
-        if (storage.location() == null) return;
-        SAVE_SYNC.execute(() -> storage.automatic(folder -> {
-            HostedSaves saves = new HostedSaves(storage.context.getFilesDir(), title);
-            try (var session = saves.openSession(waitForExitMillis)) {
-                storage.copySaves(folder, title, saves);
+        SAVE_SYNC.execute(()->{
+            HostedSaves saves=new HostedSaves(storage.context.getFilesDir(),title,profile);
+            try{
+                var prefs=storage.context.getSharedPreferences("automatic-backups",Context.MODE_PRIVATE);
+                if(prefs.getBoolean(title+"."+profile,prefs.getBoolean(title,false)))saves.requestAutomaticBackup();
+                storage.finishAutomaticBackup(title,saves,waitForExitMillis);
+                Uri folder=storage.location();
+                if(folder!=null)try(var session=saves.openSession(waitForExitMillis)){
+                    storage.copySaveBackups(folder,title,saves);
+                }
+            }catch(Exception unavailable){
+                android.util.Log.w("VitaNativeStorage","Save backup deferred",unavailable);
+                storage.markSyncError();
             }
-        }));
+        });
     }
 
     private void copyBuild(Uri folder, HostedBuild build) throws Exception {
-        if (!build.ready() || !build.completeModule(build.modules)) return;
+        if (!build.ready()) return;
+        if (PreparedPlay.ownsSlot(build.root)) {
+            // Prepared modules have a different identity and layout from legacy archives.
+            // Keep their private executable copy and mirror the verified payload separately.
+            Path slot = build.modules.getParent();
+            replace(titleFolder(folder, "Builds", build.titleId), build.titleId + "-prepared.zip", output -> {
+                try (var zip = new ZipOutputStream(output); var files = Files.list(build.modules)) {
+                    for (Path file : files.toArray(Path[]::new))
+                        writePreparedFile(zip, file, "modules/" + file.getFileName());
+                    writePreparedFile(zip, slot.resolve("edition"), "edition");
+                    if (Files.exists(slot.resolve("requires-app0"), LinkOption.NOFOLLOW_LINKS))
+                        writePreparedFile(zip, slot.resolve("requires-app0"), "requires-app0");
+                }
+            });
+            return;
+        }
+        if (!build.completeModule(build.modules)) return;
         replace(titleFolder(folder, "Builds", build.titleId), build.titleId + "-vita-native-build.zip",
                 output -> new HostedBuildStorage(context, build).writeArchive(output));
     }
 
-    private void copySaves(Uri folder, String title, HostedSaves saves) throws Exception {
-        var entries = saves.snapshotEntries();
-        if (entries.isEmpty()) return; // Keep the last good backup even after deleting a local save.
-        replace(titleFolder(folder, "Saves", title), title + "-latest-save.zip",
-                output -> saves.writeSnapshot(output, entries));
+    private static void writePreparedFile(ZipOutputStream zip, Path file, String name) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Unexpected prepared build file.");
+        zip.putNextEntry(new ZipEntry(name));
+        Files.copy(file, zip);
+        zip.closeEntry();
+    }
+
+    private Uri saveFolder(Uri folder, String title, HostedSaves saves) throws IOException {
+        Uri parent = "default".equals(saves.profileId()) ? folder
+                : directory(directory(folder, "Profiles"), saves.profileId());
+        return titleFolder(parent, "Saves", title);
+    }
+
+    void finishAutomaticBackup(String title,HostedSaves saves,long waitMillis) throws IOException{
+        saves.finishAutomaticBackup(java.time.Instant.now(),waitMillis,
+                (name,previous)->{
+                    Uri folder=location();
+                    if(folder!=null)mirrorAutomatic(folder,title,saves,name,previous);
+                });
+    }
+
+    private void mirrorAutomatic(Uri folder,String title,HostedSaves saves,String name,
+                                 java.util.List<String> previous) throws IOException{
+        try{
+            Uri destination=saveFolder(folder,title,saves);
+            var paths=new java.util.ArrayList<Path>();
+            for(String item:previous)paths.add(saves.backupFile(item));
+            synchronized(WRITES){
+                try(var channel=storageLock();var lock=channel.lock()){
+                    StorageCopy.replaceAutomatic(destination(destination),title+"-automatic-v2.zip",
+                            saves.backupFile(name),paths);
+                }
+            }
+        }catch(IOException failed){markSyncError();throw failed;}
+        catch(Exception failed){markSyncError();throw new IOException("Selected save backup folder unavailable.",failed);}
     }
 
     private void copyAddons(Uri folder, HostedBuild build) throws Exception {
         Path direct = GameDataStorage.directRoot(context, folder);
-        if (GameDataStorage.onSelectedDrive(build, "addcont0", direct)) return;
-        Path installed = build.fs.resolve("addcont0");
-        for (String name : new VitaAddons(context, build).installed()) {
-            Path addon = installed.resolve(name);
-            replace(titleFolder(folder, "DLC", build.titleId), name + ".zip", output -> {
+        for (AddonState.Slot slot : new VitaAddons(context, build).inventory()) {
+            if (!slot.usable()) continue; // Never guess between conflicting copies.
+            String mount = slot.state() == AddonState.State.ENABLED
+                    ? GameDataStorage.ENABLED_ADDONS : GameDataStorage.DISABLED_ADDONS;
+            if (GameDataStorage.onSelectedDrive(build, mount, direct)) continue;
+            Path addon = slot.directory();
+            // Exported copies are independent backups, not runtime state. Never
+            // delete an existing export simply because an add-on was disabled.
+            replace(titleFolder(folder, "DLC", build.titleId), slot.id() + ".zip", output -> {
                 try (var zip = new ZipOutputStream(output); var paths = Files.walk(addon)) {
                     var files = paths.iterator();
                     while (files.hasNext()) {
@@ -283,9 +434,9 @@ public final class VitaNativeStorage {
     private void copySaveBackups(Uri folder, String title, HostedSaves saves) throws Exception {
         var backups = saves.backups();
         if (backups.isEmpty()) return;
-        Uri destination = titleFolder(folder, "Saves", title);
+        Uri destination = saveFolder(folder, title, saves);
         for (String name : backups) {
-            if (find(destination, name, false) == null) copyFile(destination, name, saves.backupFile(name));
+            if(!saves.markedAutomatic(name))copyBackup(destination,name,saves.backupFile(name));
         }
     }
 
@@ -313,13 +464,15 @@ public final class VitaNativeStorage {
         try (var rows = resolver.query(children, new String[]{Document.COLUMN_DOCUMENT_ID,
                 Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE}, null, null, null)) {
             if (rows == null) throw new IOException("The Vita Native folder is unavailable.");
+            Uri match = null;
             while (rows.moveToNext()) {
                 if (name.equals(rows.getString(1)) && directory == DIRECTORY_MIME.equals(rows.getString(2))) {
-                    return DocumentsContract.buildDocumentUriUsingTree(parent, rows.getString(0));
+                    if (match != null) throw new IOException("Ambiguous storage name: " + name);
+                    match = DocumentsContract.buildDocumentUriUsingTree(parent, rows.getString(0));
                 }
             }
+            return match;
         }
-        return null;
     }
 
     private void copyFile(Uri folder, String name, Path file) throws Exception {
@@ -329,7 +482,7 @@ public final class VitaNativeStorage {
     private void replace(Uri folder, String name, StorageCopy.Writer writer) throws Exception {
         synchronized (WRITES) {
             try (var channel = storageLock(); var lock = channel.lock()) {
-                replaceLocked(folder, name, writer);
+                StorageCopy.replace(destination(folder), name, writer);
             }
         }
     }
@@ -339,8 +492,16 @@ public final class VitaNativeStorage {
                 StandardOpenOption.WRITE);
     }
 
-    private void replaceLocked(Uri folder, String name, StorageCopy.Writer writer) throws Exception {
-        StorageCopy.replace(new StorageCopy.Destination<Uri>() {
+    private void copyBackup(Uri folder, String name, Path file) throws Exception {
+        synchronized (WRITES) {
+            try (var channel = storageLock(); var lock = channel.lock()) {
+                StorageCopy.copyBackup(destination(folder), name, file);
+            }
+        }
+    }
+
+    private StorageCopy.Destination<Uri> destination(Uri folder) {
+        return new StorageCopy.Destination<Uri>() {
             public Uri create(String label) throws IOException {
                 return VitaNativeStorage.this.create(folder, "application/octet-stream", label);
             }
@@ -349,7 +510,7 @@ public final class VitaNativeStorage {
             public Uri find(String label) throws IOException { return VitaNativeStorage.this.find(folder, label, false); }
             public Uri rename(Uri file, String label) throws IOException { return VitaNativeStorage.this.rename(file, label); }
             public void discard(Uri file) { VitaNativeStorage.this.discard(file); }
-        }, name, writer);
+        };
     }
 
     private Uri rename(Uri file, String name) throws IOException {

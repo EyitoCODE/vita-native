@@ -62,8 +62,7 @@ final class Vita3kTrophyMerge {
             if ((output[flag] & 1 << (id % 8)) != 0) {
                 duplicates++;
                 long previous = ticks.getLong(offset);
-                if (imported != 0 && previous >= RTC_EPOCH + MIN_SECONDS * 1000000 &&
-                        previous <= RTC_EPOCH + now * 1000000 + 999999 && imported + 999999 < previous) {
+                if (imported != 0 && (!validTicks(previous,now)||imported + 999999 < previous)) {
                     // The source only stores seconds. Do not replace a native value from the same second.
                     earlierDates++;
                     ticks.putLong(offset, imported);
@@ -76,6 +75,35 @@ final class Vita3kTrophyMerge {
             }
         }
         return new Merge(output, added, duplicates, withoutDates, earlierDates);
+    }
+
+    private static boolean validTicks(long ticks,long now){
+        return ticks>=RTC_EPOCH+MIN_SECONDS*1_000_000L&&ticks<=RTC_EPOCH+now*1_000_000L+999999;
+    }
+    static Merge previewNative(byte[] source,byte[] nativeData,Map<Integer,Definition> definitions,long now) throws IOException{
+        if(!validNative(source)||definitions.isEmpty()||nativeData!=null&&!validNative(nativeData))throw invalid();
+        var earned=BitSet.valueOf(Arrays.copyOfRange(source,4,20));
+        for(int id=earned.nextSetBit(0);id>=0;id=earned.nextSetBit(id+1))if(!definitions.containsKey(id))throw invalid();
+        byte[] output=nativeData==null?new byte[NATIVE_BYTES]:nativeData.clone();
+        output[0]='N';output[1]='T';output[2]='R';output[3]='1';
+        var in=ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN);
+        var out=ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN);
+        int added=0,duplicates=0,unknown=0,earlier=0;
+        for(int id=earned.nextSetBit(0);id>=0;id=earned.nextSetBit(id+1)){
+            int flag=4+id/8,offset=20+id*8;
+            long imported=in.getLong(offset);if(!validTicks(imported,now))imported=0;
+            if((output[flag]&(1<<(id%8)))!=0){
+                duplicates++;long previous=out.getLong(offset);
+                if(imported!=0&&(!validTicks(previous,now)||imported<previous)){out.putLong(offset,imported);earlier++;}
+            }else{
+                added++;if(imported==0)unknown++;
+                output[flag]|=(byte)(1<<(id%8));out.putLong(offset,imported);
+            }
+        }
+        return new Merge(output,added,duplicates,unknown,earlier);
+    }
+    private static boolean validNative(byte[] data){
+        return data!=null&&data.length==NATIVE_BYTES&&data[0]=='N'&&data[1]=='T'&&data[2]=='R'&&data[3]=='1';
     }
 
     private static IOException invalid() {

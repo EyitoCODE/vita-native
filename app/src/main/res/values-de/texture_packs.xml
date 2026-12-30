@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="texture_pack_title">HD-Texturpakete</string>
+    <string name="texture_enable">Ersetzungen aktivieren</string>
+    <string name="texture_disable">Ersetzungen deaktivieren</string>
+    <string name="texture_import_zip">Texturpaket-ZIP importieren</string>
+    <string name="texture_import_single">Eigene PNG-/DDS-Ersetzung importieren</string>
+    <string name="texture_memory">Ersetzungsspeicher: %1$d MiB</string>
+    <string name="texture_size">Texturgrößenlimit: %1$d px</string>
+    <string name="texture_memory_title">Speicherlimit für Ersetzungen</string>
+    <string name="texture_size_title">Maximale Texturseite</string>
+    <string name="texture_pack_enabled">Aktiv: %1$s · %2$d Texturen · %3$s</string>
+    <string name="texture_pack_disabled">Inaktiv: %1$s · %2$d Texturen · %3$s</string>
+    <string name="texture_pack_info">So funktionieren Pakete</string>
+    <string name="texture_pack_help">Importe sind privat für Profil, Titel und Version; neue Pakete sind deaktiviert. Paket und Hauptschalter aktivieren. Neuere aktive Pakete gewinnen bei gleichem Hash; PNG wird innerhalb eines Pakets bevorzugt. Vita3K-Hashes mit 16 Hex-Ziffern, PNG oder BC1/2/3/7 DDS verwenden. Treffer und GPU-Unterstützung variieren; nicht unterstützte Ersetzungen nutzen Originaltexturen. Das Speicherlimit hängt vom RAM ab. Spieldateien bleiben unverändert.</string>
+    <string name="texture_pack_compatibility">Zugeordnet zu Titel %1$s, Version %2$s. Passende Hashes und GPU-Formate sind erforderlich; keine Garantie für Spielkompatibilität.</string>
+    <string name="texture_hash_help">Genau 16 hexadezimale Ziffern des ursprünglichen Textur-Hashes eingeben, etwa aus einem Export. Danach PNG oder DDS wählen.</string>
+    <string name="texture_hash_invalid">Genau 16 hexadezimale Ziffern eingeben.</string>
+    <string name="texture_pack_imported">%1$d Texturdateien importiert (%2$s). Das Paket ist zunächst deaktiviert.</string>
+    <string name="texture_pack_saved">Textureinstellungen für den nächsten Start gespeichert.</string>
+    <string name="texture_pack_launch_fallback">Texturpakete nicht verfügbar; Originaltexturen werden verwendet.</string>
+    <string name="texture_dump_arm">Originaltexturen beim nächsten Start speichern</string>
+    <string name="texture_dump_disarm">Texturaufnahme für nächsten Start abbrechen</string>
+    <string name="texture_dump_unavailable">Texturaufnahme (nativer Neubau erforderlich)</string>
+    <string name="texture_dump_requires">Hash-basierte Texturaufnahme benötigt die neu erstellte und geprüfte native Laufzeit. Ersetzungsimporte nutzen den bestehenden nativen Pfad.</string>
+    <string name="texture_dump_manage">Texturaufnahmen verwalten</string>
+    <string name="texture_dump_export">Aufnahme als ZIP exportieren</string>
+    <string name="texture_dump_exported">Texturaufnahme mit Titel-/Versionsmanifest exportiert.</string>
+    <string name="texture_dump_empty">Keine Texturaufnahmen verfügbar.</string>
+    <string name="texture_dump_full">Speicherlimit für Texturaufnahmen erreicht. Zuerst ältere Aufnahme exportieren und entfernen.</string>
+    <string name="texture_remove_copy">Importierte/erstellte Kopie entfernen</string>
+    <string name="texture_remove_help">Nur diese private Kopie entfernen. Zum Wiederherstellen Originalpaket oder exportiertes ZIP erneut importieren. Spieldateien und Quelldokumente bleiben erhalten.</string>
+    <string name="texture_copy_removed">Private Texturkopie entfernt.</string>
+    <string name="texture_cache_clear">Dekodierten Texturcache leeren</string>
+    <string name="texture_cache_clear_help">Nur das regenerierbare dekodierte Texturarchiv dieses Titels leeren. Importierte Pakete, Aufnahmen, Shader und Spielstände bleiben erhalten. Zuerst Spiel beenden.</string>
+    <string name="texture_cache_cleared">Dekodierter Texturcache geleert.</string>
+</resources>

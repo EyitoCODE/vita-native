@@ -6,8 +6,8 @@ import java.nio.file.Path;
 public final class CpuTemperatureTest {
     private static void zone(Path root, int n, String label, String value) throws Exception {
         Path zone = Files.createDirectory(root.resolve("thermal_zone" + n));
-        Files.writeString(zone.resolve("type"), label);
-        Files.writeString(zone.resolve("temp"), value);
+        FixtureFiles.write(zone.resolve("type"), label);
+        FixtureFiles.write(zone.resolve("temp"), value);
     }
 
     public static void main(String[] args) throws Exception {
@@ -25,7 +25,7 @@ public final class CpuTemperatureTest {
             if (!Float.isNaN(CpuTemperature.read(dir))) throw new AssertionError("Unavailable data was relabeled");
         } finally {
             try (var paths = Files.walk(dir)) {
-                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).collect(StreamLists.immutable())) Files.delete(path);
             }
         }
     }

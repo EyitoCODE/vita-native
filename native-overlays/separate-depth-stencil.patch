@@ -1,0 +1,887 @@
+--- a/runtime/gfx/view_swz.h
++++ b/runtime/gfx/view_swz.h
+@@ -23,7 +23,7 @@
+ 	for (int k = 0; k < 4; k++) if (swz[k] < 4) swz[k] = e[swz[k]];
+ 	return 1;
+ }
+-/* Float depth is a distinct view of an actual standalone D32 surface, never
++/* Float depth is a distinct view of an actual D32 plane, never
+  * a reinterpretation of a D16 or packed S8D24 integer word. The same address
+  * is required; ordinary F32 textures elsewhere keep the regular decoder. */
+ enum { VIEW_DEPTH_F32 = 2, VIEW_DEPTH_F32M = 3 };
+@@ -38,12 +38,41 @@
+ static inline int view_float_depth_mode(uint32_t ds_fmt, uint32_t tex_fmt,
+                                         uint32_t ds_addr, uint32_t tex_addr) {
+     if (!ds_addr || ds_addr != tex_addr ||
+-            (ds_fmt != 0x00044000u && ds_fmt != 0x000cc000u)) return -1;
++            (ds_fmt != 0x00044000u && ds_fmt != 0x000cc000u && ds_fmt != 0x00066000u)) return -1;
+     switch (tex_fmt & 0xff000000u) {
+         case 0x12000000u: return VIEW_DEPTH_F32;
+         case 0x13000000u: return VIEW_DEPTH_F32M;
+         default: return -1;
+     }
++}
++
++/* DF32_S8 uses two independent addresses. A linear row pitch counts samples
++ * on both planes. Do not infer a stencil aspect from the format bits of
++ * packed S8D24, or from a spare stencil pointer on a depth-only surface. */
++enum { VIEW_DF32_S8 = 0x00066000u, VIEW_STENCIL_U8 = 5 };
++static inline int ds_overlap(uint32_t a, uint64_t n, uint32_t b, uint64_t m) {
++    return n && m && (uint64_t)a < b + m && (uint64_t)b < a + n;
++}
++static inline int ds_pair_ok(uint32_t fmt, uint32_t z, uint32_t st,
++                             uint32_t w, uint32_t h, uint32_t pitch,
++                             int type, int multisample) {
++    uint64_t n = (uint64_t)pitch * h;
++    return fmt == VIEW_DF32_S8 && z && !(z & 3) && st && w && h &&
++           !type && !multisample && w <= pitch && n <= (1ull<<30) &&
++           z + 4*n <= (1ull<<32) && st + n <= (1ull<<32) &&
++           !ds_overlap(z, 4*n, st, n);
++}
++/* Require the complete active rectangle. A total byte-span check alone
++ * would accept a row extending into unrendered padding. */
++static inline int ds_plane_mode(uint32_t z, uint32_t st, uint32_t w, uint32_t h,
++                                uint32_t pitch, uint32_t addr, uint32_t fmt,
++                                uint32_t tw, uint32_t th, int layout, int levels) {
++    uint32_t row = (fmt & 4095u) ? fmt & 4095u : (tw + 7u) & ~7u;
++    if (!z || !st || z == st || layout || levels != 1 || tw != w || th != h ||
++        row != pitch || tw > pitch) return -1;
++    if (addr == st && (fmt & 0xff000000u) == 0) return VIEW_STENCIL_U8;
++    if (!view_float_depth_views_enabled()) return -1;
++    return view_float_depth_mode(VIEW_DF32_S8, fmt, z, addr);
+ }
+ 
+ /* SceGxmTextureSwizzle1Mode: select the value, zero or one in each lane. */
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -52,6 +52,7 @@
+ #ifdef RECOMP_MTL_ARCHIVE
+ #include "mtl_archive.h"   /* this machine's archive of Metal's compiles (macOS) */
+ #endif
++#include "vk_stencil_bit.h"
+ #include "vk_shaders.h"   /* the built-in shaders' SPIR-V twins (runtime/gfx/shaders/build.sh), for Vulkan */
+ /* RECOMP_GPU_STATS=1 timing: microseconds per frame in each stage of gfx_gpu_draw */
+ #include <time.h>
+@@ -664,6 +665,11 @@
+ 		    ? SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+ 	}
+ 	return f;
++}
++/* Keep the attachment format in the existing pipeline and replay key.
++ * 0 = absent, 1 = default, 2 = combined float depth and stencil. */
++static SDL_GPUTextureFormat depth_attachment(int mode) {
++	return mode == 2 ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : depth_format();
+ }
+ static uint32_t index_at(const GfxDraw *d, uint32_t i) { return d->index_format ? RD32(d->indices + 4 * i) : RD16(d->indices + 2 * i); }
+ 
+@@ -3104,7 +3110,7 @@
+ 	}
+ 	SDL_GPUColorTargetDescription ctd = { .format = kind_format(ckind), .blend_state = bs };
+ 	SDL_GPUDepthStencilState dss = {0};
+-	has_depth = has_depth && !dbg_nodepth;
++	if (dbg_nodepth) has_depth = 0;
+ 	int dtest = has_depth && depth_ok;
+ 	dss.enable_depth_test = dtest; dss.enable_depth_write = dtest && d->depth_write; dss.compare_op = conv_cmp(d->depth_func);
+ 	/* ALWAYS with keep/keep/keep is a no-op; ALWAYS with a write op (Unit 13 draws its clip masks
+@@ -3154,14 +3160,14 @@
+ 	ci.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+ 	ci.depth_stencil_state = dss;
+ 	ci.target_info.num_color_targets = 1;   /* (the colour target: the job's copy of ctd, pipeline_build) */
+-	ci.target_info.has_depth_stencil_target = has_depth; ci.target_info.depth_stencil_format = depth_format();
++	ci.target_info.has_depth_stencil_target = has_depth != 0; ci.target_info.depth_stencil_format = depth_attachment(has_depth);
+ 	*ci_out = ci; *ctd_out = ctd;
+ }
+ static uint32_t n_pipes_made;   /* get_pipeline's new entries (a recipe's prebuild counts its own) */
+ static uint64_t pipe_warm_key(uint64_t vkey, uint64_t fkey, const int32_t v[NPV]) {   /* a pipeline's key in warm.txt: its shaders' and pipe_state's record */
+ 	uint64_t w[NPV + 4]; w[0] = vkey; w[1] = fkey;
+ 	for (int k = 0; k < NPV; k++) w[2 + k] = (uint32_t)v[k];
+-	w[NPV + 2] = (uint64_t)depth_format(); w[NPV + 3] = (uint64_t)(v[6] && null_fs_on());
++	w[NPV + 2] = (uint64_t)depth_attachment(v[2]); w[NPV + 3] = (uint64_t)(v[6] && null_fs_on());
+ 	return hash_bytes(w, sizeof w);
+ }
+ /* null_fs: -1 decided here (a draw), else its recipe's; low: a shader recipe's prebuild (bq_head[2]) */
+@@ -3218,9 +3224,94 @@
+  * scene that stored it left behind, on the GPU, without a round trip through guest memory. When
+  * the newest content IS in guest memory (nothing GPU-side has written this surface yet: a capture's
+  * recorded buffer, a CPU-rendered scene), the preload passes below write it into the texture. */
+-typedef struct { uint32_t key, w, h, ds_stride, fmt; uint8_t type, sx, sy, msx, msy; SDL_GPUTexture *tex, *pre_z, *pre_s; int gpu_newer; uint64_t used, gen, zgen; } DepthEntry;   /* ds_stride: the surface's row stride in guest memory (GfxTarget.ds_stride; the texture is w = the colour stride wide); msx, msy: the surface's samples a texel of the texture across and down (depth_samples); gen: write_clock at its last change of any kind, zgen: at its last change of the depth plane (an X8U24 view reads only that); fmt, type: the surface's SceGxmDepthStencilFormat and layout (GfxTarget.ds_format/ds_type), what a view of it decodes */
++typedef struct {
++	uint32_t key, w, h, ds_stride, fmt;
++	uint8_t type, sx, sy, msx, msy;
++	SDL_GPUTexture *tex, *pre_z, *pre_s;
++	int gpu_newer;
++	uint64_t used, gen, zgen;
++	/* A separate linear DF32_S8 producer. w is the GPU width before scale,
++	 * active is the visible guest width. Only stored planes are published. */
++	uint32_t stencil, active;
++	uint8_t store, valid, dirty, published;
++	uint32_t watch[2];
++	uint64_t fingerprint[2], checked[2];
++	uint64_t sgen, extracted;
++	SDL_GPUTexture *bits;
++} DepthEntry;
++enum { PLANE_Z = 1, PLANE_S = 2, PLANE_BOTH = 3 };
++static int ds_download(DepthEntry *de, int plane);
++static uint64_t ds_bytes(const DepthEntry *d, int plane) {
++	return (uint64_t)d->ds_stride * d->h * (plane == PLANE_Z ? 4 : 1);
++}
++static int ds_intersect(const DepthEntry *d, uint32_t addr, uint64_t len) {
++	if (!d->stencil || !d->store) return 0;
++	return (ds_overlap(d->key, ds_bytes(d, PLANE_Z), addr, len) ? PLANE_Z : 0) |
++	       (ds_overlap(d->stencil, ds_bytes(d, PLANE_S), addr, len) ? PLANE_S : 0);
++}
++static void ds_invalidate(DepthEntry *d, int planes) {
++	d->valid &= ~planes;
++	d->dirty &= ~planes;
++}
++static void ds_updated(DepthEntry *d, int planes, int from_guest) {
++	if (!planes) return;
++	d->gen = ++write_clock;
++	if (planes & PLANE_Z) d->zgen = d->gen;
++	if (planes & PLANE_S) d->sgen = d->gen;
++	d->valid |= planes;
++	if (!from_guest && d->store) d->dirty |= planes;
++}
++/* A force-store is visible to uninstrumented CPU loads at scene end.
++ * Detect direct CPU writes with the existing guest page stamps. If those
++ * are unavailable, hash once per consuming scene, never per bind. */
++static uint64_t ds_scene = 1;
++static void ds_track(DepthEntry *d, int planes) {
++	if (!d->store) return;
++	for (int k = 0; k < 2; k++) if (planes & (1 << k)) {
++		uint32_t a = k ? d->stencil : d->key, n = (uint32_t)ds_bytes(d, 1 << k);
++		d->watch[k] = gwatch_on() ? gwatch_protect(a, n) : 0;
++		if (!d->watch[k]) d->fingerprint[k] = hash_bytes(G(a), n);
++		d->checked[k] = ds_scene;
++	}
++}
++static void ds_check(DepthEntry *d, int planes) {
++	if (!d->store) return;
++	for (int k = 0; k < 2; k++) if (planes & d->valid & ~d->dirty & (1 << k)) {
++		uint32_t a = k ? d->stencil : d->key, n = (uint32_t)ds_bytes(d, 1 << k);
++		if (d->watch[k]) {
++			if (!gwatch_on() || !gwatch_unchanged(a, n, &d->watch[k])) ds_invalidate(d, 1 << k);
++		} else if (d->checked[k] != ds_scene) {
++			d->checked[k] = ds_scene;
++			if (hash_bytes(G(a), n) != d->fingerprint[k]) ds_invalidate(d, 1 << k);
++		}
++	}
++}
++static int ds_sync(DepthEntry *d, int planes) {
++	int todo = d->dirty & planes;
++	for (int p = PLANE_Z; p <= PLANE_S; p <<= 1) if (todo & p) {
++		if (!ds_download(d, p)) return 0;
++		d->dirty &= ~p;
++		ds_track(d, p);
++	}
++	return 1;
++}
+ #define MAXDEPTHG 32
+ static DepthEntry depthsg[MAXDEPTHG]; static uint64_t depthg_clock;
++/* Materialize a stored plane only on a guest access, eviction or change
++ * of pairing. Reusing the same pair and sampling it stay entirely on GPU. */
++static int ds_guest_sync(uint32_t addr, uint64_t len) {
++	for (int i = 0; i < MAXDEPTHG; i++) {
++		DepthEntry *d = &depthsg[i];
++		if (d->dirty && !ds_sync(d, ds_intersect(d, addr, len))) return 0;
++	}
++	return 1;
++}
++static void ds_guest_changed(uint32_t addr, uint64_t len) {
++	for (int i = 0; i < MAXDEPTHG; i++) {
++		DepthEntry *d = &depthsg[i];
++		if (d->valid) ds_invalidate(d, ds_intersect(d, addr, len) & ~d->dirty);
++	}
++}
+ /* the depth surface's samples per pixel of the scene's depth texture: an MSAA_DOWNSCALE scene draws single-sampled at its colour
+  * surface's size, while its depth surface keeps every sample (a 4X target's: 2x2 a pixel, its stride twice the width); a 1X target
+  * downscaled into a surface half its size, the same. Killzone reads its 4X 384x192 pass's depth back at sample size, 768x384 */
+@@ -3231,17 +3322,29 @@
+ static DepthEntry *depth_entry_for(const GfxTarget *t, int sx, int sy, int *fresh) {   /* sx, sy: the scene's target's scale */
+ 	uint32_t key = t->ds_data ? t->ds_data : t->data;
+ 	uint8_t mx, my; depth_samples(t, &mx, &my);
++	uint32_t pitch = t->ds_stride ? t->ds_stride : t->stride;
++	int separate = ds_pair_ok(t->ds_format, t->ds_data, t->ds_stencil_data, t->width,
++		t->height, pitch, t->ds_type, mx > 1 || my > 1 || t->ms_x > 1 || t->ms_y > 1 || t->scale_mode)
++		&& t->width <= t->stride && t->stride <= pitch;
++	if (t->ds_format == VIEW_DF32_S8 && !separate) return 0;
++	if (separate && !SDL_GPUTextureSupportsFormat(gpu(), depth_attachment(2), SDL_GPU_TEXTURETYPE_2D,
++		SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) return 0;
+ 	DepthEntry *slot = 0, *oldest = &depthsg[0];
+ 	for (int i = 0; i < MAXDEPTHG; i++) {
+ 		DepthEntry *d = &depthsg[i];
+-		if (d->key == key && d->w == t->stride && d->h == t->height && d->sx == sx && d->sy == sy) { d->used = ++depthg_clock; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; if (fresh) *fresh = 0; return d; }
++		if (d->key == key && d->w == t->stride && d->h == t->height && d->sx == sx && d->sy == sy &&
++		    (separate ? (d->stencil == t->ds_stencil_data && d->active == t->width && d->ds_stride == pitch &&
++		                 d->store == !!t->ds_force_store) : !d->stencil)) { d->used = ++depthg_clock; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; if (fresh) *fresh = 0; return d; }
+ 		if (!d->key && !slot) slot = d;
+ 		if (d->used < oldest->used) oldest = d;
+ 	}
+ 	DepthEntry *d = slot ? slot : oldest;
++	if (!ds_sync(d, PLANE_BOTH)) return 0;
++	if (d->bits) SDL_ReleaseGPUTexture(gpu(), d->bits);
+ 	if (d->tex) SDL_ReleaseGPUTexture(gpu(), d->tex); if (d->pre_z) SDL_ReleaseGPUTexture(gpu(), d->pre_z); if (d->pre_s) SDL_ReleaseGPUTexture(gpu(), d->pre_s);
+ 	memset(d, 0, sizeof *d); d->key = key; d->w = t->stride; d->h = t->height; d->sx = (uint8_t)sx; d->sy = (uint8_t)sy; d->ds_stride = t->ds_stride ? t->ds_stride : t->stride; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; d->used = ++depthg_clock; d->gen = d->zgen = ++write_clock;
+-	SDL_GPUTextureCreateInfo dci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = depth_format(), .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,   /* SAMPLER: a depth buffer read back as an X8U24 texture is a view of this (target_view) */
++	if (separate) { d->stencil = t->ds_stencil_data; d->active = t->width; d->store = !!t->ds_force_store; }
++	SDL_GPUTextureCreateInfo dci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = depth_attachment(separate ? 2 : 1), .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,   /* SAMPLER: a depth buffer read back as an X8U24 texture is a view of this (target_view) */
+ 		.width = TSX(d, d->w), .height = TSY(d, d->h), .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+ 	d->tex = SDL_CreateGPUTexture(gpu(), &dci);
+ 	if (fresh) *fresh = 1;
+@@ -3303,8 +3406,8 @@
+ 	usse_spirv_free(&m);
+ 	return sh;
+ }
+-static SDL_GPUGraphicsPipeline *preload_pipeline(int bit) {   /* -1: the depth pass; 0..7: the stencil-bit pass */
+-	static SDL_GPUGraphicsPipeline *pipes[9]; static SDL_GPUShader *vs, *fs_d, *fs_s; static int tried;
++static SDL_GPUGraphicsPipeline *preload_pipeline(int bit, int separate) {   /* -1: the depth pass; 0..7: the stencil-bit pass */
++	static SDL_GPUGraphicsPipeline *cache[2][9]; SDL_GPUGraphicsPipeline **pipes = cache[separate]; static SDL_GPUShader *vs, *fs_d, *fs_s; static int tried;
+ 	if (pipes[bit + 1]) return pipes[bit + 1];
+ 	if (!tried) { tried = 1; vs = preload_shader("main0", 0, 0); fs_d = preload_shader("main0_depth", 1, 0); fs_s = preload_shader("main0_stencil", 1, 1); }
+ 	if (!vs || !fs_d || !fs_s) return 0;
+@@ -3322,16 +3425,19 @@
+ 		dss.front_stencil_state = dss.back_stencil_state = sos; dss.compare_mask = 0xff; dss.write_mask = (Uint8)(1u << bit);
+ 	}
+ 	ci.depth_stencil_state = dss;
+-	ci.target_info.num_color_targets = 0; ci.target_info.has_depth_stencil_target = true; ci.target_info.depth_stencil_format = depth_format();
++	ci.target_info.num_color_targets = 0; ci.target_info.has_depth_stencil_target = true; ci.target_info.depth_stencil_format = depth_attachment(separate ? 2 : 1);
+ 	pipes[bit + 1] = gfx_pipeline_create(gpu(), &ci);
+ 	if (!pipes[bit + 1]) fprintf(stderr, "    gpu: preload pipeline %d: %s\n", bit, SDL_GetError());
+ 	return pipes[bit + 1];
+ }
+-static void depth_preload_from_guest(DepthEntry *de, const GfxTarget *t) {
++static int depth_preload_from_guest(DepthEntry *de, const GfxTarget *t, int planes) {
++	int separate = de->stencil != 0;
++	int want_z = planes & PLANE_Z, want_s = planes & PLANE_S;
+ 	uint32_t n = de->w * de->h;
+ 	float *z = malloc(sizeof(float) * n); uint8_t *st = malloc(n);
++	if (!z || !st) { free(z); free(st); return 0; }
+ 	gfx_decode_depth_stencil(t, de->w, de->h, z, st);
+-	int stbits = 0; for (uint32_t i = 0; i < n; i++) stbits |= st[i];
++	int stbits = 0; if (want_s) for (uint32_t i = 0; i < n; i++) stbits |= st[i];
+ 	if (trace_sync()) fprintf(stderr, "gpu trace: depth preload %#x %ux%u (stencil bits %#x)\n", t->ds_data, de->w, de->h, stbits);
+ 	uint32_t W = TSX(de, de->w), H = TSY(de, de->h);
+ 	if (TSCALED(de)) {   /* render scale: each sample replicated over its block */
+@@ -3344,7 +3450,8 @@
+ 		de->pre_z = SDL_CreateGPUTexture(gpu(), &zi);
+ 		SDL_GPUTextureCreateInfo si = zi; si.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM; de->pre_s = SDL_CreateGPUTexture(gpu(), &si);   /* (UNORM: SDL_GPU won't sample an integer format -- its debug mode stops there -- and the shaders scale it back) */
+ 	}
+-	if (!de->pre_z || !de->pre_s || !preload_pipeline(-1)) { free(z); free(st); return; }
++	if (!de->pre_z || !de->pre_s || (want_z && !preload_pipeline(-1, separate))) { free(z); free(st); return 0; }
++	for (int b = 0; b < 8; b++) if ((stbits & (1 << b)) && !preload_pipeline(b, separate)) { free(z); free(st); return 0; }
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+ 	SDL_GPUTransferBufferCreateInfo xzi = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = 4u * n }, xsi = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = n };
+ 	SDL_GPUTransferBuffer *xz = SDL_CreateGPUTransferBuffer(gpu(), &xzi), *xs = SDL_CreateGPUTransferBuffer(gpu(), &xsi);
+@@ -3356,29 +3463,129 @@
+ 	SDL_UploadToGPUTexture(cp, &srcz, &dz, false); SDL_UploadToGPUTexture(cp, &srcs, &ds, false);
+ 	SDL_EndGPUCopyPass(cp);
+ 	SDL_GPUViewport vp = { 0, 0, (float)W, (float)H, 0, 1 }; SDL_Rect sc = { 0, 0, (int)W, (int)H };
+-	/* pass 1: depth from the texture (the pass clears depth and stencil first: every pixel is rewritten) */
+-	SDL_GPUDepthStencilTargetInfo dti = { .texture = de->tex, .clear_depth = t->ds_background_depth, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE,
+-		.stencil_load_op = SDL_GPU_LOADOP_CLEAR, .stencil_store_op = SDL_GPU_STOREOP_STORE, .clear_stencil = 0 };
++	/* Keep the other plane when only one has been changed by the CPU. */
++	SDL_GPUDepthStencilTargetInfo dti = { .texture = de->tex, .clear_depth = t->ds_background_depth, .load_op = want_z ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE,
++		.stencil_load_op = want_s ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, .stencil_store_op = SDL_GPU_STOREOP_STORE, .clear_stencil = 0 };
+ 	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, 0, 0, &dti);
+-	SDL_BindGPUGraphicsPipeline(rp, preload_pipeline(-1)); SDL_SetGPUViewport(rp, &vp); SDL_SetGPUScissor(rp, &sc);
+-	SDL_GPUTextureSamplerBinding tb = { de->pre_z, nearest_sampler() }; SDL_BindGPUFragmentSamplers(rp, 0, &tb, 1);
+-	SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0); SDL_EndGPURenderPass(rp);
++	if (want_z) {
++		SDL_BindGPUGraphicsPipeline(rp, preload_pipeline(-1, separate)); SDL_SetGPUViewport(rp, &vp); SDL_SetGPUScissor(rp, &sc);
++		SDL_GPUTextureSamplerBinding tb = { de->pre_z, nearest_sampler() }; SDL_BindGPUFragmentSamplers(rp, 0, &tb, 1);
++		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
++	}
++	SDL_EndGPURenderPass(rp);
+ 	/* passes 2..: each stencil bit any pixel has */
+ 	for (int b = 0; b < 8; b++) {
+-		if (!(stbits & (1 << b)) || !preload_pipeline(b)) continue;
++		if (!(stbits & (1 << b))) continue;
+ 		SDL_GPUDepthStencilTargetInfo sti = { .texture = de->tex, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE, .stencil_load_op = SDL_GPU_LOADOP_LOAD, .stencil_store_op = SDL_GPU_STOREOP_STORE };
+ 		rp = SDL_BeginGPURenderPass(cmd, 0, 0, &sti);
+-		SDL_BindGPUGraphicsPipeline(rp, preload_pipeline(b)); SDL_SetGPUViewport(rp, &vp); SDL_SetGPUScissor(rp, &sc);
++		SDL_BindGPUGraphicsPipeline(rp, preload_pipeline(b, separate)); SDL_SetGPUViewport(rp, &vp); SDL_SetGPUScissor(rp, &sc);
+ 		SDL_SetGPUStencilReference(rp, (Uint8)(1u << b));
+ 		SDL_GPUTextureSamplerBinding sb = { de->pre_s, nearest_sampler() }; SDL_BindGPUFragmentSamplers(rp, 0, &sb, 1);
+ 		uint32_t bit = 1u << b; SDL_PushGPUFragmentUniformData(cmd, 0, &bit, sizeof bit);
+ 		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0); SDL_EndGPURenderPass(rp);
+ 	}
+-	SDL_SubmitGPUCommandBuffer(cmd);
++	int ok = SDL_SubmitGPUCommandBuffer(cmd);
+ 	SDL_ReleaseGPUTransferBuffer(gpu(), xz); SDL_ReleaseGPUTransferBuffer(gpu(), xs);
+ 	free(z); free(st);
++	if (ok) { ds_updated(de, planes, 1); ds_track(de, planes); }
++	return ok;
++}
++
++/* SDL exposes the depth aspect to shaders. Recover the stencil bytes via the
++ * fixed-function stencil test, preserving both aspects in one render pass. */
++static SDL_GPUGraphicsPipeline *stencil_bit_pipeline(int bit) {
++	static SDL_GPUGraphicsPipeline *pipes[8];
++	static SDL_GPUShader *vs, *fs;
++	static const char *msl = "#include <metal_stdlib>\nusing namespace metal;\n"
++		"fragment float4 main0_bit(constant float &weight [[buffer(0)]]) { return float4(weight,0,0,0); }\n";
++	if (pipes[bit]) return pipes[bit];
++	if (!vs) vs = preload_shader("main0", 0, 0);
++	if (!fs) fs = builtin_shader(msl, "main0_bit", vk_stencil_bit, sizeof vk_stencil_bit, SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
++	if (!vs || !fs) return 0;
++	SDL_GPUColorTargetDescription ct = { .format = SDL_GPU_TEXTUREFORMAT_R8_UNORM, .blend_state = {
++		.enable_blend = true, .color_blend_op = SDL_GPU_BLENDOP_ADD, .alpha_blend_op = SDL_GPU_BLENDOP_ADD,
++		.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE, .dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
++		.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE, .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO } };
++	SDL_GPUStencilOpState keep = { SDL_GPU_STENCILOP_KEEP, SDL_GPU_STENCILOP_KEEP, SDL_GPU_STENCILOP_KEEP, SDL_GPU_COMPAREOP_EQUAL };
++	SDL_GPUGraphicsPipelineCreateInfo ci = {
++		.vertex_shader = vs, .fragment_shader = fs, .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
++		.rasterizer_state = { .fill_mode = SDL_GPU_FILLMODE_FILL, .cull_mode = SDL_GPU_CULLMODE_NONE,
++			.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE },
++		.multisample_state = { .sample_count = SDL_GPU_SAMPLECOUNT_1 },
++		.depth_stencil_state = { .enable_stencil_test = true, .compare_mask = (Uint8)(1u << bit),
++			.write_mask = 0, .front_stencil_state = keep, .back_stencil_state = keep },
++		.target_info = { .has_depth_stencil_target = true, .depth_stencil_format = depth_attachment(2),
++			.num_color_targets = 1, .color_target_descriptions = &ct } };
++	return pipes[bit] = gfx_pipeline_create(gpu(), &ci);
++}
++static int stencil_ready(void) {
++	static int ready;
++	if (ready) return ready > 0;
++	ready = -1;
++	if (!SDL_GPUTextureSupportsFormat(gpu(), SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTURETYPE_2D,
++	    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) ||
++	    !SDL_GPUTextureSupportsFormat(gpu(), SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
++	    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) return 0;
++	for (int b = 0; b < 8; b++) if (!stencil_bit_pipeline(b)) return 0;
++	ready = 1;
++	return 1;
++}
++/* Caller has submitted pending draws and any users of the previous bytes. */
++static SDL_GPUTexture *stencil_extract(DepthEntry *de) {
++	if (!(de->valid & PLANE_S) || !de->stencil || !de->store) return 0;
++	if (de->bits && de->extracted == de->sgen) return de->bits;
++	if (!de->bits) {
++		SDL_GPUTextureCreateInfo ci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = SDL_GPU_TEXTUREFORMAT_R8_UNORM,
++			.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
++			.width = TSX(de, de->w), .height = TSY(de, de->h), .layer_count_or_depth = 1,
++			.num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
++		de->bits = SDL_CreateGPUTexture(gpu(), &ci);
++		if (!de->bits) return 0;
++	}
++	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
++	if (!cmd) return 0;
++	SDL_GPUColorTargetInfo color = { .texture = de->bits, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
++	SDL_GPUDepthStencilTargetInfo ds = { .texture = de->tex, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE,
++		.stencil_load_op = SDL_GPU_LOADOP_LOAD, .stencil_store_op = SDL_GPU_STOREOP_STORE };
++	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &color, 1, &ds);
++	if (!rp) { SDL_CancelGPUCommandBuffer(cmd); return 0; }
++	for (int b = 0; b < 8; b++) {
++		float weight = (1u << b) / 255.f;
++		SDL_BindGPUGraphicsPipeline(rp, stencil_bit_pipeline(b));
++		SDL_SetGPUStencilReference(rp, (Uint8)(1u << b));
++		SDL_PushGPUFragmentUniformData(cmd, 0, &weight, sizeof weight);
++		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
++	}
++	SDL_EndGPURenderPass(rp);
++	if (!SDL_SubmitGPUCommandBuffer(cmd)) return 0;
++	de->extracted = de->sgen;
++	return de->bits;
++}
++/* Changing just one address may import the other plane from a previous
++ * attachment. Resolve it before decoding the new pair. A non-storing pass
++ * has its own transient attachment and never publishes its writes. */
++static int ds_reload(DepthEntry *d, const GfxTarget *t) {
++	ds_check(d, PLANE_BOTH);
++	int missing = PLANE_BOTH & ~d->valid;
++	if (!d->store) missing = PLANE_BOTH;
++	if (!missing) return 1;
++	if ((missing & PLANE_Z) && !ds_guest_sync(d->key, ds_bytes(d, PLANE_Z))) return 0;
++	if ((missing & PLANE_S) && !ds_guest_sync(d->stencil, ds_bytes(d, PLANE_S))) return 0;
++	return depth_preload_from_guest(d, t, missing);
++}
++static void ds_publish(DepthEntry *d, int planes) {
++	if (!d->store) return;
++	for (int i = 0; i < MAXDEPTHG; i++) {
++		DepthEntry *old = &depthsg[i];
++		if (old == d || !old->valid) continue;
++		if (planes & PLANE_Z) ds_invalidate(old, ds_intersect(old, d->key, ds_bytes(d, PLANE_Z)));
++		if (planes & PLANE_S) ds_invalidate(old, ds_intersect(old, d->stencil, ds_bytes(d, PLANE_S)));
++	}
+ }
+ static DepthEntry *scene_depth_entry;
++static int scene_depth_mode(void) {
++	return scene_depth_entry && scene_depth_entry->stencil ? 2 : scene_target.depth != 0;
++}
+ static void apply_render_scale(int n);   /* below, with present */
+ /* a depth-only scene (no colour surface: Unit 13's cascaded shadow atlas, ~150 draws into a 1024x1024
+  * D16 surface every frame) renders here like any other, into its depth texture, with this scratch
+@@ -3425,6 +3632,33 @@
+  * RECOMP_GPU_NO_ALIAS_SYNC=1: none of it; RECOMP_GPU_ALIAS_LOG=1: each hand-over logged. */
+ static uint32_t target_bytes(const TargetEntry *e) { GfxTarget t = target_entry_as_gfx(e); return (uint32_t)gfx_target_bpp(&t) * e->width * e->height; }
+ static int target_bpp_entry(const TargetEntry *e) { GfxTarget t = target_entry_as_gfx(e); return gfx_target_bpp(&t); }
++static void readbacks_complete(uint32_t lo, uint32_t hi);
++static void ds_cpu_access(uint32_t addr, uint64_t len);
++/* A color alias must be materialized before importing any portion of
++ * its memory as depth or stencil. Mark it CPU-newer after a plane store. */
++static void ds_color_alias(uint32_t a, uint32_t n, int stored) {
++	for (int i = 0; i < ntargets; i++) {
++		TargetEntry *e = &targets[i];
++		if (!e->color || !ds_overlap(e->addr, target_bytes(e), a, n)) continue;
++		if (!stored) {
++			readbacks_complete(e->addr, e->addr + target_bytes(e));
++			if (e->gpu_dirty) target_download_to_guest(e);
++		} else {
++			e->cpu_dirty = 1; e->gpu_dirty = 0; e->gen = 0;
++		}
++	}
++}
++static void ds_aliases(const GfxTarget *t, int planes, int stored) {
++	uint64_t n = (uint64_t)(t->ds_stride ? t->ds_stride : t->stride) * t->height;
++	if (!n || n > UINT32_MAX/4) return;
++	for (int k = 0; k < 2; k++) if (planes & (1 << k)) {
++		uint32_t a = k ? t->ds_stencil_data : t->ds_data, len = (uint32_t)n * (k ? 1 : 4);
++		if (!a) continue;
++		if (!stored) ds_cpu_access(a, len);
++		ds_color_alias(a, len, stored);
++		if (stored) ds_guest_changed(a, len);
++	}
++}
+ static void target_alias_sync(TargetEntry *e) {
+ 	static int off = -1, log = -1; if (off < 0) { off = getenv("RECOMP_GPU_NO_ALIAS_SYNC") != 0; log = getenv("RECOMP_GPU_ALIAS_LOG") != 0; }
+ 	if (off || !e || !e->addr) return;
+@@ -3808,7 +4042,7 @@
+ 	    ci.rasterizer_state.enable_depth_bias = true; ci.rasterizer_state.depth_bias_constant_factor += toward; } }
+ 	ci.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+ 	ci.target_info.color_target_descriptions = &ctd; ci.target_info.num_color_targets = 1;
+-	ci.target_info.has_depth_stencil_target = true; ci.target_info.depth_stencil_format = depth_format();
++	ci.target_info.has_depth_stencil_target = true; ci.target_info.depth_stencil_format = depth_attachment(pe->has_depth);
+ 	pe->mv_pipe = gfx_pipeline_create(gpu(), &ci);
+ 	if (pe->mv_pipe) n_mv_pipes++; else { static int said; if (!said++) fprintf(stderr, "    gpu mv: motion pipeline: %s\n", SDL_GetError()); }
+ 	return pe->mv_pipe;
+@@ -4118,10 +4352,12 @@
+ 	scene_hud = hud_scene(t->data); scene_disp_draws = 0;
+ 	static int no_depth_only = -1; if (no_depth_only < 0) no_depth_only = getenv("RECOMP_GPU_NO_DEPTH_ONLY") != 0;   /* RECOMP_GPU_NO_DEPTH_ONLY=1: depth-only scenes on the software path, as before */
+ 	scene_entry = t->data ? get_target(t) : t->depth && t->ds_data && t->width && !no_depth_only ? scratch_target(t) : 0;
+-	scene_first_draw = 1;
++	scene_first_draw = 1; ++ds_scene;
+ 	scene_soft = !scene_entry;
+ 	scene_depth_entry = 0;
+ 	scene_sx = scene_entry ? scene_entry->sx : rscale_x; scene_sy = scene_entry ? scene_entry->sy : rscale;   /* (the target's own scale: target_scale) */
++	if (t->depth && t->ds_format == VIEW_DF32_S8) ds_aliases(t, PLANE_BOTH, 0);
++	if (scene_entry && scene_entry != &scratch_entry) ds_cpu_access(scene_entry->addr, target_bytes(scene_entry));
+ 	if (scene_soft) { gfx_soft_begin_scene(t); return; }   /* gfx_gpu_draw hands every draw of this scene to the software path */
+ 	scene_entry->alias_in = 0;
+ 	if (scene_entry != &scratch_entry) target_alias_sync(scene_entry);
+@@ -4134,12 +4370,21 @@
+ 	scene_entry->depth = scene_entry->own_depth;   /* (never a texture a previous scene borrowed from the depth table: it may be gone) */
+ 	if (t->depth) {   /* the depth/stencil buffer by its own address, shared between the scenes that use it */
+ 		int fresh = 0; DepthEntry *de = depth_entry_for(t, scene_entry->sx, scene_entry->sy, &fresh);
++		if (t->ds_format == VIEW_DF32_S8 && (!de || !de->tex || (de->stencil && !stencil_ready()))) {
++			static int warned;
++			if (!warned++) fprintf(stderr, "    gpu: D32/S8 view unavailable, using software scene\n");
++			if (scene_entry->gpu_dirty) target_download_to_guest(scene_entry);
++			scene_entry->cpu_dirty = 1;
++			scene_entry = 0; scene_soft = 1; gfx_soft_begin_scene(t); return;
++		}
+ 		if (de && de->tex) {
+-			scene_depth_entry = de; scene_entry->depth = de->tex;
++			scene_depth_entry = de; scene_entry->depth = de->tex; de->published = 0;
+ 			if (t->ds_data && t->ds_force_load) {
+ 				static int no_preload = -1; if (no_preload < 0) no_preload = getenv("RECOMP_GPU_NO_DEPTH_PRELOAD") != 0;
+ 				/* force-load: the surface as it stands -- on the GPU if a GPU scene wrote it last, else from guest memory */
+-				if ((fresh || !de->gpu_newer) && !no_preload) { depth_preload_from_guest(de, t); de->gen = de->zgen = ++write_clock; }
++				if (de->stencil) {
++					if (!ds_reload(de, t)) { scene_depth_entry = 0; scene_entry = 0; scene_soft = 1; gfx_soft_begin_scene(t); return; }
++				} else if ((fresh || !de->gpu_newer) && !no_preload) depth_preload_from_guest(de, t, PLANE_BOTH);
+ 			}
+ 			/* (no force-load: the first draw's render pass clears it to the background values, as before) */
+ 		}
+@@ -4352,18 +4597,27 @@
+ 	if (!r->fence) { SDL_ReleaseGPUTransferBuffer(gpu(), xb); nreadbacks--; return; }
+ 	n_readbacks++;
+ }
++static void ds_cpu_access(uint32_t addr, uint64_t len) {
++	for (int i = 0; i < MAXDEPTHG; i++) {
++		DepthEntry *d = &depthsg[i];
++		if (d->dirty && (d->dirty & ds_intersect(d, addr, len))) {
++			batch_flush("separate depth/stencil CPU access");
++			if (!ds_guest_sync(addr, len)) fprintf(stderr, "    gpu: stored plane still pending after CPU access\n");
++			break;
++		}
++	}
++}
+ void gfx_gpu_guest_writing(uint32_t addr, uint32_t len) {
+ 	/* BEFORE the bytes land: a target the GPU has drawn into since its last download goes to guest
+ 	 * memory first, so the write replaces only the bytes it covers -- a capture's per-draw restore
+ 	 * of a 2.7 KB texture window at the top of Unit 13's bloom pyramid marked the whole 512 KB
+ 	 * target for re-upload, and the re-upload brought back whatever stale bytes the rest of guest
+ 	 * memory held (every bloom level came out a flat red) */
++	if (gpu()) ds_cpu_access(addr, len);
+ 	gwatch_write_begin(addr, len);   /* the pages open once for the whole copy, not a fault each (texture change detection: get_texture) */
+ 	if (!gpu()) return;
+ 	readbacks_complete(addr, addr + len);   /* a pending readback lands first: the write replaces it */
+-	/* the pending draws (see "the draw batch") read nothing from guest memory -- their vertices, LDST
+-	 * windows and textures were taken when recorded -- and their depth never comes down to it: only a
+-	 * download of the scene's target below has to wait for them (target_download_floats flushes) */
++	/* Stored separate depth/stencil has already been merged above. */
+ 	for (int i = 0; i < ntargets; i++) {
+ 		TargetEntry *e = &targets[i]; if (!e->color || !e->gpu_dirty) continue;
+ 		GfxTarget t = target_entry_as_gfx(e); uint32_t hi = e->addr + (uint32_t)gfx_target_bpp(&t) * e->width * e->height;
+@@ -4372,6 +4626,7 @@
+ }
+ void gfx_gpu_guest_reading(uint32_t addr, uint32_t len) {   /* gfx_gpu_guest_writing's download without the write: a transfer's source stays the GPU's (marked written, the target re-uploaded before every next GPU use -- Killzone's streak strip each frame) */
+ 	if (!gpu()) return;
++	ds_cpu_access(addr, len);
+ 	readbacks_complete(addr, addr + len);
+ 	for (int i = 0; i < ntargets; i++) {
+ 		TargetEntry *e = &targets[i]; if (!e->color || !e->gpu_dirty) continue;
+@@ -4389,12 +4644,13 @@
+ 	}
+ 	for (int i = 0; i < MAXDEPTHG; i++) {
+ 		DepthEntry *de = &depthsg[i]; if (!de->tex) continue;
++		if (de->stencil) { ds_invalidate(de, ds_intersect(de, addr, len) & ~de->dirty); continue; }
+ 		uint32_t hi = de->key + 4u * de->w * de->h;   /* generous: every depth/stencil format is at most 4 bytes a sample */
+ 		if (addr < hi && addr + len > de->key) de->gpu_newer = 0;
+ 	}
+ }
+ /* every GPU target -> guest memory (gfxreplay's RECOMP_REPLAY_DRAWS dump: the state mid-frame) */
+-void gfx_gpu_sync_all(void) { if (!gpu()) return; batch_flush("sync to guest"); readbacks_complete(0, ~0u); for (int i = 0; i < ntargets; i++) if (targets[i].gpu_dirty) target_download_to_guest(&targets[i]); }
++void gfx_gpu_sync_all(void) { if (!gpu()) return; batch_flush("sync to guest"); if (!ds_guest_sync(0, 1ull<<32)) fprintf(stderr, "    gpu: separate plane sync incomplete\n"); readbacks_complete(0, ~0u); for (int i = 0; i < ntargets; i++) if (targets[i].gpu_dirty) target_download_to_guest(&targets[i]); }
+ static int target_switch_kind(TargetEntry *e, int kind) {
+ 	if (!e || e->kind == kind) return 1;
+ 	if (e != scene_entry || scene_snap || !SDL_GPUTextureSupportsFormat(gpu(), kind_format(kind), SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) return 0;
+@@ -4439,9 +4695,21 @@
+ 		for (int i = 0; i < mv_scene_nd && n < (int)sizeof out - 16; ) { int j = i; while (j < mv_scene_nd && mv_scene_draws[j] == mv_scene_draws[i]) j++; n += snprintf(out + n, sizeof out - (size_t)n, "%d%c ", j - i, mv_scene_draws[i]); i = j; }
+ 		fprintf(stderr, "    mv scenes: frame %llu scene %d: draws %s\n", (unsigned long long)mv_qframe, mv_scene_no - 1, out); mv_scene_nd = 0;
+ 	}
+-	if (scene_soft) { gfx_soft_end_scene(); scene_soft = 0; }
++	if (scene_soft) {
++		gfx_soft_end_scene(); scene_soft = 0;
++		if (scene_target.ds_format == VIEW_DF32_S8 && scene_target.ds_force_store) ds_aliases(&scene_target, PLANE_BOTH, 1);
++	}
+ 	if (gpu()) {
+ 		batch_flush("end of scene");
++		/* Direct guest loads bypass the transfer callbacks. Publish each
++		 * modified plane once per storing scene, never once per sampler. */
++		DepthEntry *d = scene_depth_entry;
++		if (d && d->dirty) {
++			int dirty = d->dirty;
++			if (!ds_sync(d, dirty)) fprintf(stderr, "    gpu: deferred separate plane store\n");
++			if (dirty & PLANE_Z) ds_color_alias(d->key, (uint32_t)ds_bytes(d, PLANE_Z), 1);
++			if (dirty & PLANE_S) ds_color_alias(d->stencil, (uint32_t)ds_bytes(d, PLANE_S), 1);
++		}
+ 		const SsaoCamera *cam = ao_scene && ao_draws >= 30 && scene_entry && scene_depth_entry && scene_depth_entry->tex ? ao_camera() : 0;
+ 		if (cam && ssao_apply(gpu(), scene_entry->color, kind_format(scene_entry->kind), scene_depth_entry->tex, TSX(scene_entry, scene_entry->width), TSY(scene_entry, scene_entry->height), cam)) n_ao++;   /* before anything reads the scene */
+ 		ao_scene = 0;
+@@ -4537,7 +4805,7 @@
+  * cache was full during a flush: Killzone's store cards in rainbow noise after a while in play, every time on Vulkan,
+  * which has only the general pipelines (2026-10-17) */
+ static const SDL_GPUTextureFormat view_fmts[] = { SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT,
+-                                                  SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB };
++                                                  SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, SDL_GPU_TEXTUREFORMAT_R32_FLOAT };
+ #define NVIEWFMT ((int)(sizeof view_fmts / sizeof *view_fmts))
+ static int view_fmt_index(SDL_GPUTextureFormat f) { for (int i = 0; i < NVIEWFMT; i++) if (view_fmts[i] == f) return i; return -1; }
+ /* the view's own texture format: RGBA32F unless VIEW_FAST, a linear-filtered view (filtering a narrow
+@@ -4804,6 +5072,69 @@
+ 	return -1;
+ }
+ /* the texture's addressing of the target's memory as a source-pixel mapping (ViewU), or 0 when the layouts don't line up */
++/* Explicit CPU visibility only. Sample the depth aspect through the same
++ * float shader as a texture view, or copy the extracted R8 bytes. Never copy
++ * a combined depth/stencil image directly. Skip guest row padding. */
++static int ds_download(DepthEntry *de, int plane) {
++	int z = plane == PLANE_Z, ok = 0;
++	uint32_t addr = z ? de->key : de->stencil;
++	uint32_t w = TSX(de, de->w), h = TSY(de, de->h);
++	uint64_t size = (uint64_t)w * h * (z ? 4 : 1);
++	if (!size || size > UINT32_MAX) return 0;
++	SDL_GPUTextureFormat fmt = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
++	SDL_GPUGraphicsPipeline *pipe = z ? view_pipeline_general(1, fmt) : 0;
++	SDL_GPUTextureCreateInfo ci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = fmt,
++		.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
++		.width = w, .height = h, .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
++	SDL_GPUTexture *src = z ? SDL_CreateGPUTexture(gpu(), &ci) : stencil_extract(de);
++	SDL_GPUTransferBufferCreateInfo ti = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = (Uint32)size };
++	SDL_GPUTransferBuffer *buf = SDL_CreateGPUTransferBuffer(gpu(), &ti);
++	if (!buf || !src || (z && !pipe)) goto done;
++	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
++	if (!cmd) goto done;
++	if (z) {
++		SDL_GPUColorTargetInfo ct = { .texture = src, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE };
++		SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, 0);
++		if (!rp) { SDL_CancelGPUCommandBuffer(cmd); goto done; }
++		SDL_BindGPUGraphicsPipeline(rp, pipe);
++		SDL_GPUTextureSamplerBinding tb = { de->tex, nearest_sampler() };
++		SDL_BindGPUFragmentSamplers(rp, 0, &tb, 1);
++		ViewU u = { .tex_stride = w, .tgt_stride = w, .tex_bpp = 4, .tgt_bpp = 4,
++			.mode = VIEW_DEPTH_F32, .tgt_w = w, .tgt_h = h, .scale = 1, .scale_y = 1 };
++		SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
++		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
++		SDL_EndGPURenderPass(rp);
++	}
++	SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
++	if (!cp) { SDL_CancelGPUCommandBuffer(cmd); goto done; }
++	SDL_GPUTextureRegion region = { .texture = src, .w = w, .h = h, .d = 1 };
++	SDL_GPUTextureTransferInfo dst = { .transfer_buffer = buf, .pixels_per_row = w, .rows_per_layer = h };
++	SDL_DownloadFromGPUTexture(cp, &region, &dst);
++	SDL_EndGPUCopyPass(cp);
++	SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
++	if (!f) goto done;
++	int waited = SDL_WaitForGPUFences(gpu(), true, &f, 1);
++	SDL_ReleaseGPUFence(gpu(), f);
++	if (!waited) goto done;
++	const uint8_t *map = SDL_MapGPUTransferBuffer(gpu(), buf, false);
++	if (!map) goto done;
++	uint32_t span = (uint32_t)ds_bytes(de, plane);
++	gwatch_write_begin(addr, span);
++	for (uint32_t y = 0; y < de->h; y++) for (uint32_t x = 0; x < de->active; x++) {
++		size_t i = (size_t)y * de->sy * w + x * de->sx;
++		uint32_t j = y * de->ds_stride + x;
++		if (z) memcpy(G(addr + 4*j), map + 4*i, 4);
++		else *G(addr + j) = map[i];
++	}
++	gwatch_write_end(addr, span);
++	SDL_UnmapGPUTransferBuffer(gpu(), buf);
++	ok = 1;
++done:
++	if (buf) SDL_ReleaseGPUTransferBuffer(gpu(), buf);
++	if (z && src) SDL_ReleaseGPUTexture(gpu(), src);
++	if (!ok) fprintf(stderr, "    gpu: separate plane download failed: %s\n", SDL_GetError());
++	return ok;
++}
+ static int view_mapping(uint32_t tgt_addr, uint32_t tgt_stride, uint32_t tgt_w, uint32_t tgt_h, int tgt_type, uint32_t tgt_bpp, const GfxTexture *tex, uint32_t tex_bpp, int sx, int sy, ViewU *u) {   /* sx, sy: the source's scale */
+ 	int layout = (tex->u_mode >> 4) & 3;
+ 	if (gfx_texture_levels(tex) != 1) return 0;   /* a mip chain past the view's own level isn't the target's */
+@@ -4987,6 +5318,26 @@
+ /* the texture's binding when it reads a render target's memory: a view (returned), the target's
+  * own colour texture (*exact set, 0 returned: the exact U8U8U8U8 case), or 0 with every overlapping
+  * target synced to guest memory for the ordinary decode (no view known for the pair, or disabled) */
++/* Arbitrate by the sampled plane's age. A newer incompatible view
++ * still owns the bytes and must go through the guest decoder. */
++static int ds_select(DepthEntry *d, const GfxTexture *t, uint64_t span, int *protect, uint64_t *latest, int *mode) {
++	int hit = ds_intersect(d, t->data, span);
++	if (!hit || !d->tex) return 0;
++	*protect = 1;
++	ds_check(d, hit);
++	int plane = (hit & PLANE_Z) ? PLANE_Z : PLANE_S;
++	if (!(d->valid & plane)) return 0;
++	uint64_t gen = plane == PLANE_S ? d->sgen : d->zgen;
++	if (gen <= *latest) return 0;
++	*latest = gen;
++	*mode = ds_plane_mode(d->key, d->stencil, d->active, d->h, d->ds_stride,
++		t->data, t->format, t->width, t->height, (t->u_mode >> 4) & 3, gfx_texture_levels(t));
++	return 1;
++}
++static int ds_view_current(const TexEntry *v, const DepthEntry *d, int stencil) {
++	return v->tex && v->view_src == d && v->view_gen == (stencil ? d->sgen : d->zgen)
++		&& v->view_depth == (stencil ? 2 : 1);
++}
+ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact, int *protected_target) {
+ 	*exact = 0; *protected_target = 0;
+ 	int snap = 0;   /* the scene's own pixels under the draw: as the scene began (same_region_read) */
+@@ -5008,21 +5359,30 @@
+ 		if (!best || te2->gen > best->gen) best = te2;
+ 		te2->sampled = 1;
+ 	}
++	uint64_t dgen = 0;
++	int separate_mode = -1;
+ 	const int x8u24 = (tex->format & 0xff000000u) == 0x15000000u;
+ 	for (int i = 0; i < MAXDEPTHG; i++) {   /* the newest depth surface starting at the texture (an X8U24 one: or in its first two sample rows, the next sample of an MSAA surface's pixel -- Killzone reads its 4X pass's depth at +0 and +4) */
+ 		DepthEntry *de = &depthsg[i];
++		if (de->fmt == VIEW_DF32_S8) {
++			if (ds_select(de, tex, (uint32_t)(xhi - tex->data), protected_target, &dgen, &separate_mode)) dbest = de;
++			continue;
++		}
+ 		if (de->tex && de->key && (uint64_t)tex->data < (uint64_t)de->key + 4ull * de->ds_stride * de->h &&
+ 		    (uint64_t)xhi > de->key) *protected_target = 1;
+ 		if (!de->tex || (de->key != tex->data && !(x8u24 && tex->data > de->key && tex->data - de->key < 8u * de->ds_stride))) continue;
+ 		*protected_target = 1;
+-		if (!dbest || de->gen > dbest->gen) dbest = de;
++		if (de->gen > dgen) { dbest = de; dgen = de->gen; separate_mode = -1; }
+ 	}
+ 	int d16 = dbest && dbest->fmt == 0x02444000u;   /* a D16 surface, read back as a U16 texture (Unit 13's shadow atlas) */
+-	/* Real standalone float depth: Gravity Rush samples its shadow/fog
+-	 * surface as F32M. Keep the old X8U24/D16 rules unchanged. */
++	/* Separate depth and stencil are identified before legacy packed formats.
++	 * Unsupported views of the newest plane must use its actual guest bytes. */
++	if (dbest && dbest->stencil && best && best->gen > dgen) dbest = 0;
++	if (dbest && dbest->stencil && (separate_mode < 0 || no_views())) goto guest;
++	int stencil = dbest && dbest->stencil && separate_mode == VIEW_STENCIL_U8;
+ 	int float_mode = dbest ? view_float_depth_mode(dbest->fmt, tex->format, dbest->key, tex->data) : -1;
+ 	if (float_mode >= 0 && !view_float_depth_views_enabled()) float_mode = -1;
+-	if (dbest && float_mode < 0 && (tex->format & 0xff000000u) != (d16 ? 0x09000000u : 0x15000000u)) dbest = 0;
++	if (dbest && !stencil && float_mode < 0 && (tex->format & 0xff000000u) != (d16 ? 0x09000000u : 0x15000000u)) dbest = 0;
+ 	if (!best && !dbest) return 0;   /* (after the filter: a depth surface it ruled out, with no colour target here, went on to read best->kind of a null best -- Uncharted, right after an F2 had dropped every target) */
+ 	int ex = best && best->addr == tex->data && (best->kind == TK_U8 || best->kind == TK_U8S) && (best->format & 0xF1800000u) == 0 && ((best->format >> 20) & 3) == 0
+ 	         && (tex->format & ~0x30000u) == 0x0c000000u && ((tex->u_mode >> 4) & 3) == 0 && tex->width == best->width && tex->height == best->height;   /* (the texture's gamma bits aside: the shader's sRGB masks handle them) */
+@@ -5047,22 +5407,37 @@
+         if (padded) return padded;
+     }
+     if (best && !dbest && gfx_texture_levels(tex) > 1 && !no_views()) { TexEntry *mv = mip_view(tex, best, snap2 ? best->snap : 0, snap2 ? best->snap_gen : 0); if (mv) return mv; }   /* every level a GPU target (the transfer chain's) */
+-	if (ex && scene_read != SCENE_READ_LIVE && !snap2 && (!dbest || best->gen > dbest->gen) && !getenv("RECOMP_GPU_DEBUG_NO_RTT")) {
++	if (ex && scene_read != SCENE_READ_LIVE && !snap2 && (!dbest || best->gen > dgen) && !getenv("RECOMP_GPU_DEBUG_NO_RTT")) {
+ 		if (best == scene_entry) batch_flush("scene target sampled");   /* sampled while it is the attachment (undefined either way): at least after the draws before it */
+ 		*exact = best; return 0;
+ 	}
+ 	if (!no_views()) {
+ 		ViewU u; TexEntry *v = 0;
+-		if (dbest && (!best || dbest->gen > best->gen)) {   /* the depth surface's content is the newest over this memory */
++		if (dbest && (!best || dgen > best->gen)) {   /* the depth surface's content is the newest over this memory */
++			if (stencil) {
++				view_swz_single(tex->format, u.swz);
++				if (!view_mapping(dbest->stencil, dbest->ds_stride, dbest->w, dbest->h, dbest->type,
++				                  1, tex, 1, dbest->sx, dbest->sy, &u)) goto guest;
++				u.mode = VIEW_STENCIL_U8;
++				SDL_GPUTextureFormat fmt = view_format(0, u.mode, TK_U8, tex->min_filter || tex->mag_filter);
++				u.vfmt = (uint32_t)fmt;
++				v = view_entry(tex, fmt, dbest->sx, dbest->sy); v->vlinear = 0;
++				if (ds_view_current(v, dbest, 1)) return v;
++				if (dbest->extracted != dgen) batch_flush("separate stencil producer and readers");
++				SDL_GPUTexture *bits = stencil_extract(dbest);
++				if (!bits || !view_render(v, bits, 0, &u)) goto guest;
++				v->view_src = dbest; v->view_gen = dgen; v->view_depth = 2;
++				return v;
++			}
+ 			if (float_mode >= 0) view_swz_single(tex->format, u.swz);
+ 			else for (int k = 0; k < 4; k++) u.swz[k] = (uint32_t)k;
+ 			const uint32_t msx = dbest->msx ? dbest->msx : 1u, msy = dbest->msy ? dbest->msy : 1u;
+-			if (dbest->gpu_newer && view_mapping(dbest->key, dbest->ds_stride, dbest->w * msx, dbest->h * msy, dbest->type, d16 ? 2 : 4, tex, d16 ? 2 : 4, dbest->sx, dbest->sy, &u)) {   /* (the surface's memory: its samples) */
++			if ((dbest->stencil || dbest->gpu_newer) && view_mapping(dbest->key, dbest->ds_stride, dbest->w * msx, dbest->h * msy, dbest->type, d16 ? 2 : 4, tex, d16 ? 2 : 4, dbest->sx, dbest->sy, &u)) {   /* (the surface's memory: its samples) */
+ 				u.mode = float_mode >= 0 ? (uint32_t)float_mode : d16 ? 1u : 0u;   /* float, 16- or 24-bit depth view */
+ 				if (msx > 1 || msy > 1) { u.tgt_w = dbest->w; u.tgt_h = dbest->h; u.ms_x = msx; u.ms_y = msy; }   /* a sample -> the texture's pixel holding it (drawn single-sampled) */
+ 				SDL_GPUTextureFormat vfmt = view_format(1, (int)u.mode, 0, tex->min_filter || tex->mag_filter); u.vfmt = (uint32_t)vfmt;
+ 				v = view_entry(tex, vfmt, dbest->sx, dbest->sy); v->vlinear = 0;
+-				if (v->view_src != dbest || v->view_gen != dbest->zgen || !v->view_depth) {
++				if (!ds_view_current(v, dbest, 0)) {
+ 					if (trace_sync()) fprintf(stderr, "gpu trace: view of depth %#x %ux%u for texture %#x fmt %#x %ux%u u%#x (rebuilt)\n", dbest->key, dbest->w, dbest->h, tex->data, tex->format, tex->width, tex->height, tex->u_mode);
+ 					if (view_render(v, dbest->tex, 1, &u)) { v->view_src = dbest; v->view_gen = dbest->zgen; v->view_depth = 1; } else v = 0;
+ 				}
+@@ -5102,6 +5477,7 @@
+ 	 * ghost copies over the top half of the screen on every frame but the first (Linux, before Vulkan
+ 	 * had views) */
+ guest:;
++	ds_cpu_access(tex->data, (uint32_t)(xhi - tex->data));
+ 	TargetEntry *list[MAXTARGET]; int n = 0;
+ 	for (int ti = 0; ti < ntargets; ti++) {
+ 		TargetEntry *te2 = &targets[ti]; if (!te2->color || !te2->gpu_dirty || (snap && te2 == scene_entry)) continue;   /* (snap: memory holds its starting pixels) */
+@@ -5419,6 +5795,7 @@
+ 	SDL_GPUGraphicsPipeline *p = view_pipeline_general(0, kind_format(d->kind));
+ 	if (!p) DECLINE("no view pipeline");
+ 	batch_flush("transfer");   /* the pending draws (which may write the source, or sample the destination as it was) first */
++	ds_cpu_access(dst, (uint64_t)dstride * dh);
+ 	target_sync_for_gpu(s);
+ 	ViewU u = {0}; u.off_bytes = src - s->addr; u.tgt_stride = u.tgt_w = s->width; u.tgt_h = s->height; u.mode = s->kind == TK_U8S ? 8u : 7u;
+ 	u.scale = s->sx; u.scale_y = s->sy; u.vfmt = (uint32_t)kind_format(d->kind);
+@@ -5433,6 +5810,7 @@
+ 	SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+ 	SDL_EndGPURenderPass(rp);
+ 	SDL_SubmitGPUCommandBuffer(cmd);
++	ds_guest_changed(dst, (uint64_t)dstride * dh);
+ 	d->cpu_dirty = 0; d->gpu_dirty = 1; d->gen = ++write_clock; d->prev_drawn_frame = d->drawn_frame; d->drawn_frame = gpu_frame_no; d->used = ++target_clock;
+ 	readback_enqueue(d);
+ 	return 1;
+@@ -5853,9 +6231,21 @@
+ 	if (skip) return;
+ 	target_sync_for_cpu(scene_entry);
+ 	sync_draw_reads(d, 1, 0);
+-	gfx_soft_begin_scene(&scene_target);
++	GfxTarget soft = scene_target;
++	int separate = scene_depth_entry && scene_depth_entry->store;
++	if (separate) {
++		batch_flush("separate software fallback");
++		if (!ds_sync(scene_depth_entry, PLANE_BOTH)) return;
++		if (!scene_first_draw) soft.ds_force_load = 1;
++	}
++	gfx_soft_begin_scene(&soft);
+ 	gfx_soft_draw(d);
+ 	gfx_soft_end_scene();
++	if (separate) {
++		ds_aliases(&soft, PLANE_BOTH, 1);
++		ds_reload(scene_depth_entry, &soft);
++	}
++	if (scene_entry != &scratch_entry) ds_guest_changed(scene_entry->addr, target_bytes(scene_entry));
+ 	target_upload_from_guest(scene_entry);   /* keep the GPU texture consistent for any later GPU draw this scene, or present */
+ 	scene_first_draw = 0;
+ }
+@@ -6016,7 +6406,7 @@
+ 	SDL_GPUStencilOpState bsos = { SDL_GPU_STENCILOP_KEEP, SDL_GPU_STENCILOP_KEEP, SDL_GPU_STENCILOP_KEEP, conv_cmp(bsf) };
+ 	ci.depth_stencil_state.front_stencil_state = fsos; ci.depth_stencil_state.back_stencil_state = bsos;
+ 	ci.depth_stencil_state.compare_mask = d->stencil_cmask; ci.depth_stencil_state.write_mask = 0;
+-	ci.target_info.color_target_descriptions = &ctd; ci.target_info.num_color_targets = 1; ci.target_info.has_depth_stencil_target = has_depth; ci.target_info.depth_stencil_format = depth_format();
++	ci.target_info.color_target_descriptions = &ctd; ci.target_info.num_color_targets = 1; ci.target_info.has_depth_stencil_target = has_depth != 0; ci.target_info.depth_stencil_format = depth_attachment(has_depth);
+ 	/* built like every other pipeline (gpu_async: on a worker): a first-ever one is tens of ms, and a level's flares need
+ 	 * dozens at once -- built here, Killzone's first frames with flares took 2-3 s each */
+ 	BuildJob bj = { .is_pipe = 1, .pj = { &q->e, ci, ctd, d->vprog, d->fprog, us_now(), 0, (ShaderEntry *)vs } };   /* vse: a vertex shader still compiling (gpu_async) is waited for -- the pipeline was built without one, failed, and its tests went uncounted for good (Killzone: ~67 occlusion tests a frame, 2026-10-21) */
+@@ -6959,7 +7349,7 @@
+ 	int cull_sdl = g_points_draw ? SDL_GPU_CULLMODE_NONE : d->cull == 1 ? (swap ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_FRONT)
+ 	             : d->cull == 2 ? (swap ? SDL_GPU_CULLMODE_FRONT : SDL_GPU_CULLMODE_BACK) : SDL_GPU_CULLMODE_NONE;
+ 	uint64_t tp0 = us_now();
+-	PipeEntry *pipe = get_pipeline(d, vs, fs, scene_target.depth != 0, scene_entry->kind, ds_depth_ok, ds_stencil_ok, cull_sdl, -1, 0);
++	PipeEntry *pipe = get_pipeline(d, vs, fs, scene_depth_mode(), scene_entry->kind, ds_depth_ok, ds_stencil_ok, cull_sdl, -1, 0);
+ 	t_pipe += us_now() - tp0;
+ 	if (pipeline_pending(pipe)) {
+ 		if (skip_lossless()) { async_skip(d, "its pipeline is being built"); return; }
+@@ -7350,7 +7740,7 @@
+ 		g_fzero_draw = 0;
+ 		if (fs2 && (shader_pending(fs2) || fs2->ok)) {
+ 			if (shader_pending(fs2) && !gpu_overlap()) build_wait(&fs2->pending);
+-			PipeEntry *p2 = get_pipeline(&d2, vs, fs2, scene_target.depth != 0, scene_entry->kind, ds_depth_ok, ds_stencil_ok, cull_sdl, -1, 0);
++			PipeEntry *p2 = get_pipeline(&d2, vs, fs2, scene_depth_mode(), scene_entry->kind, ds_depth_ok, ds_stencil_ok, cull_sdl, -1, 0);
+ 			if (p2 && pipeline_pending(p2) && !gpu_overlap()) build_wait(&p2->pending);
+ 			if (p2 && (pipeline_pending(p2) || p2->pipe)) {
+ 				int bi = (int)(b - batch.d); BatchDraw *b2 = batch_add(); b = &batch.d[bi];
+@@ -7358,13 +7748,14 @@
+ 			}
+ 		}
+ 	}
+-	if (d->vis_addr) vis_query_add(d, vs, scene_target.depth != 0, scene_entry->kind, ds_depth_ok, ds_stencil_ok, cull_sdl);
++	if (d->vis_addr) vis_query_add(d, vs, scene_depth_mode(), scene_entry->kind, ds_depth_ok, ds_stencil_ok, cull_sdl);
+ 	/* what the draw writes, as views and the guest-memory syncs see it: the colour target always;
+ 	 * the depth/stencil surface only when the pipeline can change it (a depth or stencil write, or
+ 	 * the scene's first batch clearing it), and its depth plane (what its X8U24 view reads) only on
+ 	 * a depth write or clear -- a bump per draw made Unit 13's lighting pass, which samples its own
+ 	 * depth while each light's stencil volume writes stencil with depth writes off, rebuild that view,
+ 	 * and so flush the batch, before every draw */
++	if (scene_first_draw && scene_entry != &scratch_entry) ds_guest_changed(scene_entry->addr, target_bytes(scene_entry));
+ 	scene_entry->gpu_dirty = 1; scene_entry->gen = ++write_clock; scene_first_draw = 0;
+ 	if (scene_depth_entry && scene_target.depth) {
+ 		int fst = d->stencil_func != 7 || d->stencil_fail || d->depth_fail || d->depth_pass;
+@@ -7372,10 +7763,14 @@
+ 		int st_writes = (fst && (d->stencil_fail || d->depth_fail || d->depth_pass))
+ 		             || (bst && (d->back_stencil_fail || d->back_depth_fail || d->back_depth_pass));
+ 		int zwrites = ds_clear || (ds_depth_ok && d->depth_write);
+-		int writes = zwrites || (ds_stencil_ok && d->stencil_wmask && st_writes);
++		int swrites = ds_clear || (ds_stencil_ok && d->stencil_wmask && st_writes);
++		int planes = (zwrites ? PLANE_Z : 0) | (swrites ? PLANE_S : 0);
+ 		scene_depth_entry->gpu_newer = 1;
+-		if (writes) scene_depth_entry->gen = ++write_clock;
+-		if (zwrites) scene_depth_entry->zgen = scene_depth_entry->gen;
++		ds_updated(scene_depth_entry, planes, 0);
++		if (scene_depth_entry->store && (planes & ~scene_depth_entry->published)) {
++			ds_publish(scene_depth_entry, planes & ~scene_depth_entry->published);
++			scene_depth_entry->published |= planes;
++		}
+ 	}
+ 	t_pass += us_now() - trc0;
+ 	if (check_pre) batch_flush("RECOMP_GFX_CHECK");   /* the check reads this draw's own result */
+@@ -7464,11 +7859,13 @@
+  * the GPU never wrote: one frame's depth may be wrong) */
+ static void apply_render_scale(int n) {
+ 	batch_flush("render scale change"); readbacks_complete(0, ~0u);
++	if (!ds_guest_sync(0, 1ull<<32)) return;
+ 	for (int i = 0; i < ntargets; i++) { TargetEntry *e = &targets[i]; if (e->gpu_dirty) { sync_why = "(render scale change)"; target_download_to_guest(e); } target_release(e); }
+ 	ntargets = 0;
+ 	target_release(&scratch_entry); memset(&scratch_entry, 0, sizeof scratch_entry);
+ 	for (int i = 0; i < MAXDEPTHG; i++) {
+ 		DepthEntry *d = &depthsg[i];
++		if (d->bits) SDL_ReleaseGPUTexture(gpu(), d->bits);
+ 		if (d->tex) SDL_ReleaseGPUTexture(gpu(), d->tex); if (d->pre_z) SDL_ReleaseGPUTexture(gpu(), d->pre_z); if (d->pre_s) SDL_ReleaseGPUTexture(gpu(), d->pre_s);
+ 		memset(d, 0, sizeof *d);
+ 	}
+--- a/runtime/gfx/gfx_soft.c
++++ b/runtime/gfx/gfx_soft.c
+@@ -2581,7 +2581,7 @@
+ 	scene_depth = depth;
+ 	if (depth) {
+ 		if (t->ds_data && t->ds_force_load) {
+-			if (fresh) depth_load_from_guest(depth, t);   /* else: keep this scene's accumulated contents -- the point of force-load */
++			if (fresh || t->ds_format == 0x00066000u) depth_load_from_guest(depth, t);   /* separate planes can change independently */
+ 		} else {
+ 			float bg = t->ds_data ? t->ds_background_depth : 1.0f;    /* old captures: always far, as before */
+ 			uint8_t bgs = t->ds_data ? t->ds_background_stencil : 0;

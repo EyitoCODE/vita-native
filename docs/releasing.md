@@ -1,6 +1,6 @@
 # Releasing Vita Native
 
-> **Version scope** — The commands, upgrade gate and firmware-only profile below describe the v0.15.0 preview (code 25) in this public tree. Do not use them to package v0.15.29 (code 122). The public download remains [v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) (code 19).
+> **Version scope** — The checked-in app, portable tests and tools now reflect v0.15.29 (code 122). The historical v0.15.0 preview (code 25) commands, upgrade gate and firmware-only profile below are retained for reference; do not use them to package v0.15.29. A complete production packaging recipe is not yet available from this checkout alone. The public download remains [v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) (code 19).
 >
 > The candidate remains unpublished. Confirm its exact source, relink materials, component terms and notices before any distribution decision. Publication requires separate approval. See [test coverage](../TESTING.md) and the [player guides](guides/README.md).
 

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_appearance_title">Schnellmenü-Darstellung</string>
+    <string name="menu_appearance_side">Position der Seitenleiste</string>
+    <string name="menu_appearance_left">Links</string>
+    <string name="menu_appearance_right">Rechts</string>
+    <string name="menu_appearance_width">Breite der Seitenleiste</string>
+    <string name="menu_appearance_narrow">Schmal</string>
+    <string name="menu_appearance_medium">Mittel</string>
+    <string name="menu_appearance_wide">Breit</string>
+    <string name="menu_appearance_opacity">Deckkraft der Seitenleiste</string>
+    <string name="menu_appearance_blur">Hintergrundunschärfe</string>
+    <string name="menu_appearance_off">Aus</string>
+    <string name="menu_appearance_on">An, falls unterstützt</string>
+    <string name="menu_appearance_help">Gilt ab dem nächsten Start für das Android-Schnellmenü und die gehostete Einstellungsleiste. Das Spiel bleibt neben der Leiste sichtbar. Hintergrundunschärfe benötigt Android 12 oder höher und Geräteunterstützung; andernfalls bleibt der Hintergrund abgedunkelt und durchscheinend. Die separate native Einstellungsseite hat ein eigenes Layout.</string>
+</resources>

@@ -1,0 +1,200 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -6233,6 +6233,115 @@
+ 		n_hud_draws++;
+ 	}
+ }
++/* Baseline-only oracle for the isolated scene-segments candidate. No split,
++ * additional GPU command, pipeline creation, fence query/wait, or guest state change.
++ * Collect only when the existing performance logger is on. Cumulative values
++ * survive coalesced 60-frame snapshots; view and ring risk are NOT preflight proof. */
++enum SceneEligibilityReason {
++    SE_OK, SE_NO_CMD, SE_NOT_VULKAN, SE_NOT_END, SE_VIS, SE_MOTION, SE_DEBUG, SE_FENCE_STATS,
++    SE_DRAW_CAP_UNKNOWN, SE_PIPE, SE_SMALL, SE_EVENT_COUNT, SE_ORDER, SE_FEW_CUTS, SE_REASON_COUNT
++};
++static enum SceneEligibilityReason scene_eligibility_plan(const BatchEvent *ev, int ne, int nd,
++        int *distinct, int cut2[2], int cut3[2], unsigned *views) {
++    *distinct=0; *views=0; cut2[0]=cut2[1]=cut3[0]=cut3[1]=-1;
++    if(nd<128) return SE_SMALL;
++    if(ne<1 || ne>4096 || !ev) return SE_EVENT_COUNT;
++    int n=0,prev=0;
++    for(int i=0;i<ne;i++) {
++        int pos=ev[i].pos;
++        if(pos<prev || pos>nd) return SE_ORDER;
++        if(pos>prev && pos<nd) n++;
++        if(ev[i].view) (*views)++;
++        prev=pos;
++    }
++    *distinct=n;
++    if(n<8) return SE_FEW_CUTS;
++    int rank=0; prev=0;
++    for(int i=0;i<ne;i++) {
++        int pos=ev[i].pos;
++        if(pos>prev && pos<nd) {
++            rank++;
++            if(rank==n/2) cut2[0]=i;
++            if(n>=16) {
++                if(rank==n/3) cut3[0]=i;
++                if(rank==n*2/3) cut3[1]=i;
++            }
++        }
++        prev=pos;
++    }
++    if(n<16) cut3[0]=cut2[0];
++    return SE_OK;
++}
++static struct {
++    uint64_t frames,batches,eligible2,eligible3,distinct,views,draws,events,
++        ring_risk2,ring_risk3,ring_max,base_fenced,base_no_fence,vbytes,ibytes,wbytes,probe_us;
++    uint64_t reason[SE_REASON_COUNT];
++} scene_eligibility;
++static int scene_eligibility_observe(const char *why, int have_cmd) {
++    if(!metrics_perflog_on()) return 0;
++    uint64_t begin=us_now();
++    enum SceneEligibilityReason r=SE_OK;
++    int distinct=0,cut2[2],cut3[2]; unsigned views=0;
++    if(!have_cmd) r=SE_NO_CMD;
++    else if(!gpu_vulkan()) r=SE_NOT_VULKAN;
++    else if(strcmp(why,"end of scene")) r=SE_NOT_END;
++    else if(batch.nq) r=SE_VIS;
++    else if(batch.mv) r=SE_MOTION;
++    else if(batch.debug_clear) r=SE_DEBUG;
++    else if(fence_stats_on()) r=SE_FENCE_STATS;
++    /* The isolated candidate checks all draw pipelines. Bound purely
++     * diagnostic work even in a huge batch; report unknown rather than reject. */
++    else if(batch.n>65536) r=SE_DRAW_CAP_UNKNOWN;
++    else {
++        for(int i=0;i<batch.n;i++) if(!batch.d[i].pipe || !batch.d[i].pipe->pipe) {r=SE_PIPE;break;}
++        if(r==SE_OK) r=scene_eligibility_plan(batch.ev,batch.nev,batch.n,&distinct,cut2,cut3,&views);
++    }
++    scene_eligibility.batches++;
++    scene_eligibility.reason[r]++;
++    if(r==SE_OK) {
++        scene_eligibility.eligible2++;
++        if(cut3[1]>=0) scene_eligibility.eligible3++;
++        scene_eligibility.distinct+=(unsigned)distinct;
++        scene_eligibility.views+=views!=0;
++        scene_eligibility.draws+=(unsigned)batch.n;
++        scene_eligibility.events+=(unsigned)batch.nev;
++        /* Existing occupancy before baseline ring_fence_add prunes completed
++         * fences: conservative risk, not actual split-induced waits. */
++        unsigned rings=(unsigned)n_ring_fences;
++        if(rings>scene_eligibility.ring_max) scene_eligibility.ring_max=rings;
++        if(rings+2>RING_FENCES) scene_eligibility.ring_risk2++;
++        if(cut3[1]>=0 && rings+3>RING_FENCES) scene_eligibility.ring_risk3++;
++    }
++    uint64_t end=us_now(); if(begin && end>=begin) scene_eligibility.probe_us+=end-begin;
++    return r==SE_OK;
++}
++static void scene_eligibility_fenced(int eligible, int have_fence, uint32_t vlo,uint32_t vhi,
++        uint32_t ilo,uint32_t ihi,uint32_t wlo,uint32_t whi) {
++    if(!eligible) return;
++    if(have_fence) scene_eligibility.base_fenced++;
++    else scene_eligibility.base_no_fence++;
++    if(vhi>vlo) scene_eligibility.vbytes+=(uint64_t)vhi-vlo;
++    if(ihi>ilo) scene_eligibility.ibytes+=(uint64_t)ihi-ilo;
++    if(whi>wlo) scene_eligibility.wbytes+=4ull*((uint64_t)whi-wlo);
++}
++static void scene_eligibility_present(void) {
++    if(!metrics_perflog_on()) {if(scene_eligibility.batches||scene_eligibility.frames) memset(&scene_eligibility,0,sizeof scene_eligibility);return;}
++    uint64_t frames=++scene_eligibility.frames;
++    if(frames!=1 && frames%60) return;
++    char line[1536];
++#define SEV(field) (unsigned long long)scene_eligibility.field
++#define SER(key) (unsigned long long)scene_eligibility.reason[key]
++    int n=snprintf(line,sizeof line,
++        "mode=0 frames=%llu batches=%llu eligible2=%llu eligible3=%llu actual_cuts=0 distinct=%llu view_preflight_unknown=%llu candidate_draws=%llu candidate_events=%llu ring_risk2=%llu ring_risk3=%llu ring_max=%llu base_fenced=%llu base_no_fence=%llu vbytes=%llu ibytes=%llu wbytes=%llu probe_us=%llu reject_cmd=%llu reject_backend=%llu reject_not_end=%llu reject_vis=%llu reject_motion=%llu reject_debug=%llu reject_fence_stats=%llu unknown_drawcap=%llu reject_pipe=%llu reject_small=%llu reject_event_count=%llu reject_order=%llu reject_few_cuts=%llu",
++        SEV(frames),SEV(batches),SEV(eligible2),SEV(eligible3),SEV(distinct),SEV(views),SEV(draws),SEV(events),
++        SEV(ring_risk2),SEV(ring_risk3),SEV(ring_max),SEV(base_fenced),SEV(base_no_fence),SEV(vbytes),SEV(ibytes),SEV(wbytes),SEV(probe_us),
++        SER(SE_NO_CMD),SER(SE_NOT_VULKAN),SER(SE_NOT_END),SER(SE_VIS),SER(SE_MOTION),SER(SE_DEBUG),SER(SE_FENCE_STATS),
++        SER(SE_DRAW_CAP_UNKNOWN),SER(SE_PIPE),SER(SE_SMALL),SER(SE_EVENT_COUNT),SER(SE_ORDER),SER(SE_FEW_CUTS));
++#undef SER
++#undef SEV
++    if(n>0 && (size_t)n<sizeof line) metrics_set_gpu_scene_eligibility(line);
++}
++
+ static void batch_flush_body(const char *why);
+ static void batch_flush(const char *why) {
+ 	if (batch_flushing) { static int said; if (!said++) fprintf(stderr, "    gpu: batch_flush (%s) called from inside batch_flush: ignored (a bug: report it)\n", why); return; }
+@@ -6254,6 +6363,7 @@
+ 	const char *pc_inside = 0;   /* what ended the scene's render pass inside this command buffer */
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+ 	t_acq += us_now() - t0;
++    int scene_eligible=scene_eligibility_observe(why,cmd!=0);
+ 	uint64_t tc0 = us_now();
+ 	uint32_t vlo = ~0u, vhi = 0, ilo = ~0u, ihi = 0;   /* bytes; the fence below remembers them (ring_fence_add) */
+ 	if (batch.n) {   /* the rings: the batch's draws took consecutive regions (a wrap flushes first), so one upload each covers them all -- alignment gaps between records included, harmless */
+@@ -6379,6 +6489,7 @@
+ 	}
+ 	t_pass += us_now() - tp0;
+ 	{ uint64_t ts0 = us_now(); SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd); t_submit += us_now() - ts0; ring_fence_add(f, vlo / 4, vhi / 4, ilo == ~0u ? 0 : ilo / 4, ilo == ~0u ? 0 : ihi / 4, bwr_lo == ~0u ? 0 : bwr_lo, bwr_hi);
++        scene_eligibility_fenced(scene_eligible,f!=0,vlo,vhi,ilo,ihi,bwr_lo,bwr_hi);
+         if (f && ds_probe_on() && !strcmp(why,"end of scene") && scene_depth_entry && scene_depth_entry->dirty) {
+             ds_probe.prefix=f;ds_probe.serial=ds_ring_serial;ds_probe.vis=(unsigned)batch.nq;
+         }
+@@ -8419,6 +8530,7 @@
+ 	} else memset(&pass_count, 0, sizeof pass_count); /* no stale interval on later logging enable */
+     fbs_present();
+     ds_probe_present();
++    scene_eligibility_present();
+ 	if (stats) {
+ 		fprintf(stderr, "    gpu stats: frame %llu: %u draws on the GPU (%llu indices), %u on the software path this frame, %u skipped (building), %u readbacks, tables %d shaders %d pipelines", (unsigned long long)gpu_frame_no, n_gpu_draws, (unsigned long long)n_gpu_indices, n_fallback, n_async_skips, n_readbacks, nshaders, npipelines); n_readbacks = 0; n_gpu_indices = 0; if (!hitch_log()) n_async_skips = 0;
+ 		for (int i = 0; i < n_fallback_why; i++) fprintf(stderr, "%s %u %s", i ? "," : ":", fallback_why[i].n, fallback_why[i].why);
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -202,6 +202,22 @@
+ void metrics_set_gpu_ds_detail(const char *line){
+     pthread_mutex_lock(&mx);snprintf(gpu_ds_detail,sizeof gpu_ds_detail,"%s",line);
+     gpu_ds_serial++;gpu_ds_at=now_us();pthread_mutex_unlock(&mx);
++}
++/* Numeric bounded baseline eligibility metadata, no renderer call under mx. */
++static char gpu_scene_eligibility[1536];
++static uint64_t gpu_scene_serial,gpu_scene_written,gpu_scene_at;
++void metrics_set_gpu_scene_eligibility(const char *line){
++    if(!line)return;
++    size_t n=strnlen(line,sizeof gpu_scene_eligibility);
++    if(!n||n>=sizeof gpu_scene_eligibility)return;
++    for(size_t i=0;i<n;i++){
++        unsigned char c=(unsigned char)line[i];
++        if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||c=='_'||c=='='||c==' '))return;
++    }
++    pthread_mutex_lock(&mx);
++    memcpy(gpu_scene_eligibility,line,n+1);
++    gpu_scene_serial++;gpu_scene_at=now_us();
++    pthread_mutex_unlock(&mx);
+ }
+ static char gpu_fetch_detail[1536];
+ static uint64_t gpu_fetch_serial,gpu_fetch_written,gpu_fetch_at;
+@@ -558,6 +574,14 @@
+ 	fputs("t_s,fps,frame_avg_ms,frame_max_ms,frame_low1_ms,low1pct_fps_10s,speed,window_fps,render_ms,present_ms,scenes,draws,gpu_draws,fallback_draws,shader_builds,build_ms,tex_uploads,wait_ms,skipped_draws,cpu_game_pct,cpu_total_pct,threads,ram_game_mb,ram_used_mb,gpu_pct,gpu_clock_mhz,gpu_temp_c,gpu_power_w,vram_used_mb,audio_queued_ms,audio_underruns,renderer,res,", plog); fputs(pl_names, plog); fputc('\n', plog);
+ 	plog_bytes = (unsigned long)ftell(plog); fflush(plog);
+ }
++/* Called only under the metrics writer mutex; never calls renderer/SDL. */
++static void plog_scene_eligibility(void){
++    if(gpu_scene_serial!=gpu_scene_written&&gpu_scene_at>=plog_t0){
++        gpu_scene_written=gpu_scene_serial;
++        int c=fprintf(plog,"# scene-eligibility-v1 t_s=%.1f %s\n",(gpu_scene_at-plog_t0)/1e6,gpu_scene_eligibility);
++        if(c>0)plog_bytes+=(unsigned long)c;
++    }
++}
+ static void plog_line(uint64_t now, double low1_ms, unsigned gd, unsigned fd, double cpu_proc) {
+ 	if (plog_dead) return;
+ 	if (!plog) { plog_open(now); if (!plog) return; }
+@@ -586,6 +610,7 @@
+         gpu_fetch_written=gpu_fetch_serial;int c=fprintf(plog,"# fb-snapshot-v1 t_s=%.1f %s\n",(gpu_fetch_at-plog_t0)/1e6,gpu_fetch_detail);
+         if(c>0)plog_bytes+=(unsigned long)c;
+     }
++    plog_scene_eligibility();
+     if(gpu_ds_serial!=gpu_ds_written&&gpu_ds_at>=plog_t0){
+         gpu_ds_written=gpu_ds_serial;int c=fprintf(plog,"# ds-fence-split-v1 t_s=%.1f %s\n",(gpu_ds_at-plog_t0)/1e6,gpu_ds_detail);
+         if(c>0)plog_bytes+=(unsigned long)c;
+--- a/runtime/core/metrics.h
++++ b/runtime/core/metrics.h
+@@ -113,6 +113,7 @@
+ void metrics_set_gpu_pass_detail(const char *line);
+ void metrics_set_gpu_fetch_detail(const char *line);
+ void metrics_set_gpu_ds_detail(const char *line);
++void metrics_set_gpu_scene_eligibility(const char *line);
+ void metrics_perflog_set(int on);   /* the menu's toggle (the caller saves the setting "perf_log") */
+ int metrics_perflog_path(char *buf, int n);   /* "perflog/<file>" of the current file once it exists (0: none yet) */
+ int metrics_costs_wanted(void);   /* the renderer should collect its per-frame costs: the full overlay or the log */

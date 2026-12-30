@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="perf_help">Standardmäßig aus. Beim nächsten Start lokale Leistungsdaten aufzeichnen, auch ohne FPS-Anzeige. Berichte enthalten vollständige Gast-Frameintervalle, FPS-Statistiken und Gerätewerte; native Shader-/Pipeline-Build- und Wartezeiten, sofern verfügbar. Export über Aufnahme &amp; Diagnose oder gespeicherte Berichte. Bis zu 12 Sitzungen pro Profil/Spiel; keine automatische Löschung.</string>
+    <string name="perf_external">Lokale Leistungsaufzeichnung nur für gehostete Vita-Native-Sitzungen verfügbar.</string>
+    <string name="perf_saved_reports">Gespeicherte Leistungsberichte</string>
+    <string name="perf_no_reports">Keine gespeicherten Leistungsberichte für dieses Profil und Spiel.</string>
+    <string name="perf_unavailable">Leistungsaufzeichnung oder Export nicht verfügbar. Berichtsspeicher prüfen.</string>
+    <string name="perf_limit">Speicherlimit der Leistungsaufzeichnung erreicht oder Schreibfehler. Bisherige Daten bleiben erhalten.</string>
+    <string name="perf_enable_first">Leistungsprotokoll unter Grafik &gt; Erweitert aktivieren und das Spiel neu starten.</string>
+    <string name="perf_exported">Leistungsbericht exportiert.</string>
+    <string name="perf_export_failed">Leistungsbericht konnte nicht exportiert werden.</string>
+    <string name="perf_trace_insufficient">Mit aktivierter Aufzeichnung mindestens 100 zusammenhängende Gast-Frameintervalle erfassen.</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="texture_filter_help">Default preserves game sampling. Overrides affect eligible colour textures; UI, data, render targets and CPU fallback remain unchanged. Anisotropy is capped to reported Vulkan support.</string>
+    <string name="texture_filter_legacy">The legacy engine has anisotropy controls only. Nearest, bilinear, trilinear, device-limit checks and LOD bias require the rebuilt texture renderer.</string>
+    <string name="texture_lod_help">Additional mip bias for eligible mipmapped fragment textures. Negative values sharpen distant details but may shimmer; positive values blur. Zero preserves the original LOD.</string>
+</resources>

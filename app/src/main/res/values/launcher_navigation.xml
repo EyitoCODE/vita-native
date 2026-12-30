@@ -4,4 +4,8 @@
     <string name="library_build_queue">Build Queue</string>
     <string name="library_github_guides">Guides on GitHub</string>
     <string name="library_continue">Continue</string>
+    <string name="launcher_move_up">Move up</string>
+    <string name="launcher_move_down">Move down</string>
+    <string name="launcher_move_left">Move left</string>
+    <string name="launcher_move_right">Move right</string>
 </resources>

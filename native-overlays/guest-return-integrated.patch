@@ -1,0 +1,74 @@
+--- a/source/runtime/core/main.c
++++ b/source/runtime/core/main.c
+@@ -31,6 +31,9 @@
+ #include "gfx_coverage.h"
+ #include "settings.h"
+ #include <SDL3/SDL_filesystem.h>
++#ifdef __ANDROID__
++#include <SDL3/SDL_log.h>
++#endif
+ void window_run(void *(*fn)(void *), void *arg);
+ 
+ uint8_t *recomp_mem;
+@@ -833,7 +836,14 @@
+ 	guest_lookup(game_entry & ~1u)(&c);
+ 	fprintf(stderr, "module_start returned %#x\n", c.r[0]);
+ 	summary("module_start returned");
++#ifdef __ANDROID__
++	/* Return through the Android SDL main thread, not through process-wide exit(). */
++	SDL_Log("Vita Native guest module_start returned: %#x", (unsigned int)c.r[0]);
++	gaps_report();   /* Android Java owns final process shutdown; atexit may not run. */
++	return NULL;
++#else
+ 	exit(0);
++#endif
+ }
+ 
+ /* a crash in the native program (recompiled code or the host): the host stack and every guest
+--- a/source/runtime/ui/window.c
++++ b/source/runtime/ui/window.c
+@@ -2247,8 +2247,22 @@
+ #endif   /* (on whatever button each is bound -- PAD-MAP) */
+ }
+ 
+-typedef struct { void *(*fn)(void *); void *arg; } Game;
+-static void *game_main(void *p) { Game *g = p; g->fn(g->arg); return 0; }
++typedef struct {
++	void *(*fn)(void *);
++	void *arg;
++#ifdef __ANDROID__
++	int finished;
++#endif
++} Game;
++
++static void *game_main(void *p) {
++	Game *g = p;
++	g->fn(g->arg);
++#ifdef __ANDROID__
++	__atomic_store_n(&g->finished, 1, __ATOMIC_RELEASE);
++#endif
++	return 0;
++}
+ 
+ /* (re)create the GPU-side texture + transfer buffer that the CPU frame is uploaded into, when its
+  * size changes; returns 0 if the GPU texture isn't ready (e.g. device/window not yet claimed) */
+@@ -2545,11 +2559,18 @@
+ 		} while (SDL_GetTicks() < until);
+ 	}
+ #endif
+-	Game g = {fn, arg};
++	Game g = {.fn = fn, .arg = arg};  /* Android completion flag starts at zero. */
+ 	pthread_t t;
+ 	pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 64u << 20);
+ 	pthread_create(&t, &at, game_main, &g);
+ 	for (;;) {
++#ifdef __ANDROID__
++		if (__atomic_load_n(&g.finished, __ATOMIC_ACQUIRE)) {
++			/* Let the worker finish before SDL main returns to the activity. */
++			pthread_join(t, NULL);
++			return;
++		}
++#endif
+ 		SDL_Event e;
+ #ifdef __ANDROID__
+         int menu_request=1;

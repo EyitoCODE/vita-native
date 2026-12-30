@@ -5,6 +5,10 @@ record BuildAttempt(String token, int pid, long started, int step, Outcome outco
                     BuildFeedback.Cause cause, int exitCode) {
     enum Outcome { RUNNING, SUCCESS, CANCELLED, FAILED, INTERRUPTED }
 
+    static boolean validToken(String token) {
+        return token != null && token.matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}");
+    }
+
     BuildAttempt stage(int next) {
         return new BuildAttempt(token, pid, started, next, outcome, cause, exitCode);
     }
@@ -14,6 +18,16 @@ record BuildAttempt(String token, int pid, long started, int step, Outcome outco
     }
 
     boolean failed() { return outcome == Outcome.FAILED || outcome == Outcome.INTERRUPTED; }
+
+    BuildAttempt recordedCompletion(String title, java.util.List<BuildQueueHistory.Entry> results) {
+        if (!validToken(token)) return null;
+        for (var result : results) {
+            if (title.equals(result.id()) && token.equals(result.attemptToken())) {
+                return stage(result.step()).finish(Outcome.valueOf(result.status().name()), result.cause(), result.exit());
+            }
+        }
+        return null;
+    }
 
     boolean matchesExit(int exitPid, long timestamp, long now, byte[] marker) {
         return outcome == Outcome.RUNNING && pid == exitPid && timestamp >= started && timestamp <= now

@@ -23,13 +23,13 @@ public final class BuildArchiveTest {
         try {
             Path modules = Files.createDirectory(temp.resolve("modules"));
             Path stage = Files.createDirectory(temp.resolve("stage"));
-            Files.writeString(modules.resolve("game.img"), "test image");
-            Files.writeString(modules.resolve("libguest.so"), "test native module");
+            FixtureFiles.write(modules.resolve("game.img"), "test image");
+            FixtureFiles.write(modules.resolve("libguest.so"), "test native module");
             var output = new ByteArrayOutputStream();
             HostedBuildArchive.write(output, modules, GAME, mac(12));
             byte[] zip = output.toByteArray();
             HostedBuildArchive.read(new ByteArrayInputStream(zip), stage, GAME, mac(12));
-            if (Files.mismatch(modules.resolve("libguest.so"), stage.resolve("libguest.so")) != -1) {
+            if (!FixtureFiles.same(modules.resolve("libguest.so"), stage.resolve("libguest.so"))) {
                 throw new AssertionError("Restored module differs");
             }
             rejected(() -> HostedBuildArchive.read(new ByteArrayInputStream(zip), null, GAME, mac(44)), "another");
@@ -46,14 +46,14 @@ public final class BuildArchiveTest {
             rejected(() -> FirmwareArchive.readZip(singleEntry("PSVUPDAT.PUP", pup)), "leaves it encrypted");
             rejected(() -> FirmwareArchive.readZip(singleEntry("vs0/libc.suprx.elf", new byte[0])), "directly");
             for (String valid : args) {
-                try (var input = Files.newInputStream(Path.of(valid))) {
+                try (var input = Files.newInputStream(java.nio.file.Paths.get(valid))) {
                     FirmwareArchive.readZip(input);
                 }
             }
             System.out.println("Build archive and firmware picker checks passed");
         } finally {
             try (var paths = Files.walk(temp)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+                for (Path path : paths.sorted(Comparator.reverseOrder()).collect(StreamLists.immutable())) Files.delete(path);
             }
         }
     }
@@ -68,7 +68,7 @@ public final class BuildArchiveTest {
         Files.write(raw, elf(1));
         Files.write(sidecar, elf(2));
         Files.write(sfo, sfo(1));
-        Files.writeString(runtime, "runtime A");
+        FixtureFiles.write(runtime, "runtime A");
         if (!VitaExecutable.requireElf(null, game).equals(sidecar)) throw new AssertionError("Sidecar not selected");
         String legacy = BuildArchiveIdentity.legacy(game, title);
         var original = java.security.MessageDigest.getInstance("SHA-256");
@@ -79,7 +79,7 @@ public final class BuildArchiveTest {
         String current = identity(game, runtime);
         byte[] oldZip = archive(modules, legacy);
         Path marker = modules.resolve(BuildArchiveIdentity.MARKER);
-        Files.writeString(marker, current + "\n");
+        FixtureFiles.write(marker, current + "\n");
         byte[] newZip = archive(modules, current);
         Path stage = Files.createDirectory(temp.resolve("strict-stage"));
         var matched = HostedBuildArchive.read(new ByteArrayInputStream(newZip), stage, current, legacy, mac(12));
@@ -102,14 +102,14 @@ public final class BuildArchiveTest {
             throw new AssertionError("Legacy ignored update metadata");
         rejectMismatch(newZip, game, runtime, BuildArchiveIdentity.legacy(game, title));
         Files.write(sfo, sfo(1));
-        Files.writeString(runtime, "runtime B");
+        FixtureFiles.write(runtime, "runtime B");
         rejectMismatch(newZip, game, runtime, legacy);
-        Files.writeString(runtime, "runtime A");
+        FixtureFiles.write(runtime, "runtime A");
         Files.delete(sidecar);
         if (!VitaExecutable.requireElf(null, game).equals(raw)) throw new AssertionError("Raw ELF not selected");
         rejectMismatch(newZip, game, runtime, legacy);
         rejected(() -> HostedBuildArchive.read(new ByteArrayInputStream(newZip), null, current, legacy, mac(13)), "another");
-        Files.writeString(stage.resolve(BuildArchiveIdentity.MARKER), legacy + "\n");
+        FixtureFiles.write(stage.resolve(BuildArchiveIdentity.MARKER), legacy + "\n");
         rejected(() -> BuildArchiveIdentity.checkMarker(stage, current), "different");
     }
 
@@ -143,7 +143,7 @@ public final class BuildArchiveTest {
     private static byte[] sfo(int marker) {
         var b = java.nio.ByteBuffer.allocate(49).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         b.putInt(0, 0x46535000).putInt(8, 36).putInt(12, 45).putInt(16, 1).putInt(24, 3);
-        b.position(36);
+        ((java.nio.Buffer) b).position(36);
         b.put("CATEGORY\0gp\0".getBytes(StandardCharsets.US_ASCII)).put((byte) marker);
         return b.array();
     }
@@ -173,7 +173,7 @@ public final class BuildArchiveTest {
                 boolean testEntry = entry.getName().equals("game.img");
                 target.putNextEntry(new ZipEntry(testEntry ? replacementName : entry.getName()));
                 if (testEntry && !keepData) target.write(42);
-                else source.transferTo(target);
+                else target.write(FixtureFiles.bytes(source));
                 target.closeEntry();
             }
         }

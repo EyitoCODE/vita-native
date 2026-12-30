@@ -19,6 +19,7 @@ public final class TrophyProgress {
         var link = fs.resolve("trophy");
         var legacy = fs.resolve("trophy-default");
         if (profile == null) profile = new UserProfiles(context).active().id();
+        if(!profile.matches("default|[a-f0-9-]{36}"))throw new IOException("Invalid trophy profile.");
         var destination = fs.resolve(folder(profile));
         if (Files.isDirectory(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             if (Files.exists(legacy)) throw new IOException("Two default trophy folders exist. Both were preserved.");
@@ -36,7 +37,8 @@ public final class TrophyProgress {
     }
 
     static TrophyCatalog.View achievements(Context context, String title, String profile) throws IOException {
-        if (!HostedBuild.validTitle(title)) throw new IOException("Invalid trophy title.");
+        if(!HostedBuild.validTitle(title)||profile==null||!profile.matches("default|[a-f0-9-]{36}"))
+            throw new IOException("Invalid trophy title or profile.");
         var fs = context.getFilesDir().toPath().resolve("games").resolve(title).resolve("fs");
         var progress = fs.resolve(folder(profile));
         var legacy = fs.resolve("trophy");

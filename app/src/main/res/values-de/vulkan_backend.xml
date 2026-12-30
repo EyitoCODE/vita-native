@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="graphics_backend_vulkan">Spielrenderer: nur Vulkan. OpenGL ES ist keine Ausweichlösung.</string>
+    <string name="graphics_vulkan_start_failed">Vulkan konnte nicht initialisiert werden. Gerätekompatibilität prüfen oder den Systemtreiber versuchen.</string>
+    <string name="graphics_vulkan_custom_failed">Initialisierung des benutzerdefinierten Vulkan-Treibers fehlgeschlagen. Beim nächsten Spielstart wird der Systemtreiber verwendet.</string>
+</resources>

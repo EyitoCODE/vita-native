@@ -36,6 +36,30 @@ final class HudPresentation {
                 ? game + " \u2192 " + Math.round(postedRate) : game;
     }
 
+    static String rateText(double rate) {
+        return Double.isFinite(rate) && rate >= 0 ? Long.toString(Math.round(rate)) : "-";
+    }
+
+    static double counterRate(long previous, long current, long elapsedMs) {
+        return previous >= 0 && current >= previous && elapsedMs > 0
+                ? (current - previous) * 1000.0 / elapsedMs : Double.NaN;
+    }
+
+    /** Match the painted rounded card (1 unit inset, radius 28). */
+    static boolean insideCard(float x, float y, float width, float height, float scale) {
+        if (!(scale > 0) || !Float.isFinite(scale) || !Float.isFinite(x) || !Float.isFinite(y)
+                || !Float.isFinite(width) || !Float.isFinite(height)) return false;
+        x /= scale; y /= scale;
+        if (width <= 2 || height <= 2 || x < 1 || y < 1 || x >= width-1 || y >= height-1) return false;
+        float radius = Math.min(28f, Math.min((width-2)/2, (height-2)/2));
+        float dx = x - Math.max(1+radius, Math.min(x, width-1-radius));
+        float dy = y - Math.max(1+radius, Math.min(y, height-1-radius));
+        return dx*dx + dy*dy <= radius*radius;
+    }
+    static boolean withinTapSlop(float dx, float dy, int slop) {
+        return Float.isFinite(dx) && Float.isFinite(dy) && slop >= 0 && Math.hypot(dx,dy) <= slop;
+    }
+
     static float clamp(float offset, int pane, int card) {
         return Math.max(0, Math.min(offset, Math.max(0, pane - card)));
     }

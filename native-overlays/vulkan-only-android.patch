@@ -1,0 +1,180 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -498,7 +498,12 @@
+ 	if (vk_depth_clip) fprintf(stderr, "    gpu: no depthClamp on this GPU: geometry outside the depth range is clipped, not clamped (parts of a scene may be missing)\n");
+ #endif
+ #ifndef __APPLE__   /* (on Apple, Metal: SDL could otherwise find MoltenVK) */
++#ifdef __ANDROID__
++	/* Android always requests Vulkan, independent of inherited pack settings. */
++	{
++#else
+ 	if (!getenv("SDL_GPU_DRIVER") || !strcmp(getenv("SDL_GPU_DRIVER"), "vulkan")) {
++#endif
+ 		uint32_t vk10[55] = {0}; vk10[0] = 1; vk10[26] = 1;   /* VkPhysicalDeviceFeatures, 55 VkBool32 in the spec's order: [0] robustBufferAccess, [26] fragmentStoresAndAtomics */
+ 		SDL_GPUVulkanOptions vo = {0}; vo.vulkan_api_version = 1u << 22; vo.vulkan_10_physical_device_features = vk10;   /* (VK_MAKE_VERSION(1, 0, 0): SDL's own default) */
+ #ifdef __ANDROID__
+@@ -524,13 +529,21 @@
+ #ifdef __APPLE__
+ 	if (!d) d = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_METALLIB, false, 0);   /* (METALLIB: a shader's library from this machine's archive, mtl_archive.m) */
+ #elif defined(__ANDROID__)
+-	if (!d) {   /* without the Vulkan options above, but still without the features this GPU lacks (SDL_CreateGPUDevice would require them) */
++	if (!d) {   /* Keep Vulkan 1.1/SPIR-V 1.3 and robust reads; retry without optional fragment stores. */
++		uint32_t vk10[55] = {0}; vk10[VKCAPS_ROBUST_BUFFER_ACCESS] = 1;
++		SDL_GPUVulkanOptions vo = {0};
++		vo.vulkan_api_version = VK_API_VERSION_1_1;
++		vo.vulkan_10_physical_device_features = vk10;
+ 		SDL_PropertiesID p = SDL_CreateProperties();
+ 		SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+ 		SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
++		SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
++		SDL_SetPointerProperty(p, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &vo);
+ 		android_gpu_features(p, &plan);
++		{ char pc[1100]; if (vk_pcache_file(pc, sizeof pc)) SDL_SetStringProperty(p, "SDL.gpu.device.create.vulkan.pipeline_cache_file", pc); }
+ 		d = SDL_CreateGPUDeviceWithProperties(p);
+ 		SDL_DestroyProperties(p);
++		vk_fragment_stores = 0;
+ 	}
+ #else
+ 	if (!d) d = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, 0);
+@@ -542,7 +555,8 @@
+ void *gfx_gpu_create_device(void) {
+ #ifdef __ANDROID__
+ 	const char *loader = getenv("NATIV_CUSTOM_VULKAN") ? getenv("SDL_VULKAN_LIBRARY") : NULL;
+-	if (loader) SDL_SetHintWithPriority(SDL_HINT_VULKAN_LIBRARY, loader, SDL_HINT_OVERRIDE);
++	SDL_SetHintWithPriority(SDL_HINT_GPU_DRIVER, "vulkan", SDL_HINT_OVERRIDE);
++	SDL_SetHintWithPriority(SDL_HINT_VULKAN_LIBRARY, loader ? loader : "libvulkan.so", SDL_HINT_OVERRIDE);
+ 	/* SDL reports per-device Vulkan rejection reasons at verbose priority in logcat. */
+ 	SDL_LogPriority gpu_log_priority = SDL_GetLogPriority(SDL_LOG_CATEGORY_GPU);
+ 	SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_VERBOSE);
+@@ -551,10 +565,17 @@
+ #endif
+ 	SDL_GPUDevice *d = create_gpu_device();
+ #ifdef __ANDROID__
+-	if (!d && loader) {
+-		fprintf(stderr, "    gpu: custom Vulkan device unavailable (%s), trying the system driver\n", SDL_GetError());
+-		SDL_SetHintWithPriority(SDL_HINT_VULKAN_LIBRARY, "libvulkan.so", SDL_HINT_OVERRIDE);
+-		d = create_gpu_device();
++	/* Do not change Vulkan loaders in a process where a custom loader was activated.
++	 * On startup failure the Java activity records the exact revision and exits.
++	 * A subsequent clean game process can use the system Vulkan driver. */
++	if (!d && loader)
++		fprintf(stderr, "    gpu: custom Vulkan device unavailable (%s); clean-process system fallback required\n", SDL_GetError());
++	if (d) {
++		const char *backend = SDL_GetGPUDeviceDriver(d);
++		if (!backend || strcmp(backend, "vulkan")) {
++			SDL_DestroyGPUDevice(d); d = NULL;
++			SDL_SetError("Android requires a Vulkan GPU device");
++		}
+ 	}
+ 	SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, gpu_log_priority);
+ #endif
+--- a/runtime/gfx/gfx_dispatch.c
++++ b/runtime/gfx/gfx_dispatch.c
+@@ -63,7 +63,13 @@
+ 
+ static int gpu_backend(void) {
+ 	static int b = -1;
++#ifdef __ANDROID__
++	/* No whole-game software backend selection on Android. gfx_gpu still uses
++	 * its existing per-draw CPU translation/accuracy fallback internally. */
++	if (b < 0) { b = 1; metrics_set_backend(b); }
++#else
+ 	if (b < 0) { const char *e = getenv("RECOMP_GFX"); b = (e && !strcmp(e, "soft")) ? 0 : 1; metrics_set_backend(b); }
++#endif
+ 	return b;
+ }
+ 
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -31,6 +31,10 @@
+  *       RECOMP_OVERLAY_DUMP_SIZE=WxH  that dump as in a window of W x H: the frame fitted (dump_fit.h), the menu at W x H
+  */
+ #include <SDL3/SDL.h>
++#ifdef __ANDROID__
++#include <jni.h>
++#include <SDL3/SDL_system.h>
++#endif
+ #include "gpulock.h"   /* every SDL submit/fence call below is the locked one: Homebrew SDL 3.4.16's Metal fence race, see that header */
+ #include <pthread.h>
+ #include <stdio.h>
+@@ -1424,11 +1428,37 @@
+ 	return src_tex && xfer;
+ }
+ 
++#ifdef __ANDROID__
++/* Called before guest entry, never after a gameplay frame. Report the exact
++ * startup failure to the host before SDL returns; no fabricated crash. */
++static void android_vulkan_startup_failed(int stage, const char *reason) {
++	fprintf(stderr, "    Vulkan-only startup stopped: %s (%s)\n", reason, SDL_GetError());
++	SDL_LogError(SDL_LOG_CATEGORY_GPU, "Vulkan-only startup stopped: %s", reason);
++	JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
++	if (!env) return;
++	jobject activity = (jobject)SDL_GetAndroidActivity();
++	if (!activity) return;
++	jclass cls = (*env)->GetObjectClass(env, activity);
++	jmethodID fn = cls ? (*env)->GetMethodID(env, cls, "onVitaVulkanStartupFailure", "(I)V") : NULL;
++	if (fn && !(*env)->ExceptionCheck(env)) (*env)->CallVoidMethod(env, activity, fn, (jint)stage);
++	if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env); /* older standalone Activity */
++	if (cls) (*env)->DeleteLocalRef(env, cls);
++	(*env)->DeleteLocalRef(env, activity);
++}
++#endif
++
+ /* run fn(arg) as the game; with a window, on its own thread while this one shows frames */
+ void window_run(void *(*fn)(void *), void *arg) {
+ 	const char *hl = getenv("RECOMP_HEADLESS");
+ 	if ((hl && *hl && *hl != '0') || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
++#ifdef __ANDROID__
++		if (!(hl && *hl && *hl != '0')) {
++			android_vulkan_startup_failed(1, "SDL video initialization");
++			return;
++		}
++#else
+ 		if (!(hl && *hl && *hl != '0')) fprintf(stderr, "no window (%s): running headless\n", SDL_GetError());
++#endif
+ 		/* RECOMP_GFX=gpu needs an SDL_GPUDevice even here: gfx_gpu.c never presents to a window
+ 		 * swapchain (window.c's own present loop below does that, for the software backend's
+ 		 * frame, and isn't reached in headless mode) -- it only renders into its own offscreen
+@@ -1436,13 +1466,25 @@
+ 		 * which needs a window. SDL_GPU itself still needs SDL_INIT_VIDEO initialised. */
+ 		extern void *gfx_gpu_create_device(void);
+ 		if (SDL_Init(SDL_INIT_VIDEO)) gpu = gfx_gpu_create_device();
++#ifdef __ANDROID__
++		if (!gpu) {
++			android_vulkan_startup_failed(3, "headless Vulkan device initialization");
++			return;
++		}
++#endif
+ 		fn(arg);
+ 		return;
+ 	}
+ 	int scale = getenv("RECOMP_SCALE") ? atoi(getenv("RECOMP_SCALE")) : 1;
+ 	if (scale < 1) scale = 1;
+ 	{ const char *name = getenv("RECOMP_GAME_NAME"); win = SDL_CreateWindow(name && *name ? name : "Project Nativ", 960 * scale, 544 * scale, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY); }
+-	if (!win) fprintf(stderr, "    window: SDL window creation failed: %s\n", SDL_GetError());
++	if (!win) {
++		fprintf(stderr, "    window: SDL window creation failed: %s\n", SDL_GetError());
++#ifdef __ANDROID__
++		android_vulkan_startup_failed(2, "SDL window creation");
++		return;
++#endif
++	}
+ 	{	/* the app icon (assets/brand): the install's, as vitarecomp run names it (an AppImage's moves on every start), else
+ 		 * the one the build saw */
+ 		const char *ip = getenv("RECOMP_ICON");
+@@ -1489,7 +1531,14 @@
+ 		if (frames_in_flight < 1) frames_in_flight = 1; if (frames_in_flight > 3) frames_in_flight = 3;
+ 		if (!SDL_SetGPUAllowedFramesInFlight(gpu, (Uint32)frames_in_flight)) { fprintf(stderr, "frames in flight %d refused (%s): SDL's 2\n", frames_in_flight, SDL_GetError()); frames_in_flight = 2; }
+ 	}
+-	if (!gpu) fprintf(stderr, "    window: GPU presentation unavailable\n");
++	if (!gpu) {
++		fprintf(stderr, "    window: GPU presentation unavailable\n");
++#ifdef __ANDROID__
++		android_vulkan_startup_failed(3, "Vulkan device or swapchain initialization");
++		SDL_DestroyWindow(win); win = NULL;
++		return;
++#endif
++	}
+ 	/* the overlay's own settings (its Display page), read once here the same way render_scale_init
+ 	 * (gfx_gpu.c) reads "render_scale": the environment doesn't override these two, there being no
+ 	 * scripted test that cares what the window looks like */

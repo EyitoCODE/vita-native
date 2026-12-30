@@ -26,13 +26,13 @@ typedef struct {
     AMediaCodec *codec;
     AMediaCodecBufferInfo pending;
     ssize_t index;
-    int started, input_end, end, video, w, h, stride, slice, color, rate, channels, bits;
+    int started, input_end, end, failed, output_seen, video, w, h, stride, slice, color, rate, channels, bits;
     int64_t duration;
 } VnTrack;
 typedef struct {
     uint32_t handle, callback, user;
     VnAvFile file;
-    int autostart, state, count, opening, cancelled;
+    int autostart, state, count, opening, cancelled, looping;
     uint64_t start, paused;
     VnTrack track[2];
 } VnPlayer;
@@ -209,6 +209,34 @@ static int vn_track_open(VnTrack *t, int fd, off_t len, int video) {
     }
     return 0;
 }
+/* Rewind only after complete natural EOS and valid output on each track.
+ * A synchronous decoder resumes on flush; no pre-output CSD reset. The
+ * existing extractors own the source descriptors (as in nonloop playback).
+ * Seek to a fresh suitable boundary, not an arbitrary inter-frame position.
+ * If either track cannot rewind, caller resets the entire player.
+ * https://developer.android.com/reference/android/media/MediaCodec */
+static int vn_av_restart(VnPlayer *p) {
+    if(p->count<1 || p->count>2) return 0;
+    for(int i=0;i<p->count;i++){
+        VnTrack *t=&p->track[i];
+        if(!t->demux || !t->codec || !t->started || !t->input_end ||
+            !t->end || t->failed || !t->output_seen || t->index>=0) return 0;
+    }
+    for(int i=0;i<p->count;i++){
+        VnTrack *t=&p->track[i];
+        if(AMediaExtractor_seekTo(t->demux,0,AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC)!=AMEDIA_OK ||
+            AMediaExtractor_getSampleTime(t->demux)<0 ||
+            (t->video && !(AMediaExtractor_getSampleFlags(t->demux)&AMEDIAEXTRACTOR_SAMPLE_FLAG_SYNC))) return 0;
+    }
+    for(int i=0;i<p->count;i++){
+        VnTrack *t=&p->track[i];
+        if(AMediaCodec_flush(t->codec)!=AMEDIA_OK) return 0;
+        t->index=-1;t->input_end=t->end=t->failed=t->output_seen=0;
+        memset(&t->pending,0,sizeof t->pending);
+    }
+    p->start=vn_av_now();p->paused=0;
+    return 1;
+}
 static void vn_av_pump(VnTrack *t) {
     if (!t->started || t->end || t->index>=0) return;
     for (unsigned step=0;step<8;++step) {
@@ -218,13 +246,15 @@ static void vn_av_pump(VnTrack *t) {
                 size_t cap=0;
                 uint8_t *data=AMediaCodec_getInputBuffer(t->codec,index,&cap);
                 int64_t pts=AMediaExtractor_getSampleTime(t->demux);
-                if (!data || !cap) {t->end=1; return;}
+                if (!data || !cap) {t->failed=t->end=1; return;}
                 ssize_t n=AMediaExtractor_readSampleData(t->demux,data,cap);
-                if (n>=0 && (size_t)n>cap) {t->end=1; return;}
+                if (n>=0 && (size_t)n>cap) {t->failed=t->end=1; return;}
                 t->input_end=n<0;
                 if (AMediaCodec_queueInputBuffer(t->codec,index,0,n<0?0:(size_t)n,pts<0?0:(uint64_t)pts,
-                    n<0?AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM:0)!=AMEDIA_OK) {t->end=1; return;}
+                    n<0?AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM:0)!=AMEDIA_OK) {t->failed=t->end=1; return;}
                 if (n>=0) AMediaExtractor_advance(t->demux);
+            } else if(index!=AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+                t->failed=t->end=1; return;
             }
         }
         ssize_t out=AMediaCodec_dequeueOutputBuffer(t->codec,&t->pending,0);
@@ -232,11 +262,15 @@ static void vn_av_pump(VnTrack *t) {
             if (t->pending.size>0 && !(t->pending.flags&AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
                 t->index=out; return;
             }
-            AMediaCodec_releaseOutputBuffer(t->codec,out,0);
+            if(AMediaCodec_releaseOutputBuffer(t->codec,out,0)!=AMEDIA_OK) {
+                t->failed=t->end=1; return;
+            }
             if (t->pending.flags&AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {t->end=1; return;}
         } else if (out==AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
             AMediaFormat *f=AMediaCodec_getOutputFormat(t->codec);
             if (f) { vn_av_format(t,f); AMediaFormat_delete(f); }
+        } else if(out!=AMEDIACODEC_INFO_TRY_AGAIN_LATER && out!=AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
+            t->failed=t->end=1; return;
         } else if (step>=1) return;
     }
 }
@@ -284,6 +318,7 @@ static void h_avplayer_init(Cpu *c) {
     for (unsigned i=0;i<VN_AV_HANDLES;++i) if (!vn_players[i].handle && !vn_players[i].opening) {
         VnPlayer *p=&vn_players[i];
         p->handle=h=0x41560000u|((++vn_av_handle)&0xffffu);
+        p->looping=0;
         p->file=(VnAvFile){RD32(A0+20),RD32(A0+24),RD32(A0+28),RD32(A0+32),RD32(A0+36)};
         p->user=RD32(A0+40); p->callback=RD32(A0+44); p->autostart=RD8(A0+60)!=0;
         break;
@@ -347,9 +382,11 @@ static void vn_av_frame(Cpu *c,int stream) {
         if (t->index>=0 && (t->pending.presentationTimeUs<=0 ||
             (uint64_t)t->pending.presentationTimeUs<=vn_av_now()-p->start+2000)) {
             ok=vn_av_copy(p,t,A1);
-            AMediaCodec_releaseOutputBuffer(t->codec,t->index,0); t->index=-1;
+            if(AMediaCodec_releaseOutputBuffer(t->codec,t->index,0)!=AMEDIA_OK) ok=0;
+            t->index=-1;
             if (t->pending.flags&AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) t->end=1;
-            if (!ok) { t->end=1; fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: unsupported decoder output\n"); }
+            if(ok) t->output_seen=1;
+            if (!ok) { t->failed=t->end=1; fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: unsupported decoder output\n"); }
         }
     }
     pthread_mutex_unlock(&vn_av_lock); RET(ok);
@@ -363,9 +400,16 @@ static void h_avplayer_active(Cpu *c) {
     if (p && p->state==3) {
         VnTrack *v=&p->track[0], *a=&p->track[1];
         vn_av_pump(v);
+        if(p->count>1) vn_av_pump(a); /* pending PCM stays queued for GetAudioData */
         int64_t span=v->duration>a->duration?v->duration:a->duration;
-        if ((v->end && (p->count<2 || a->end)) ||
-            (span>0 && vn_av_now()-p->start>(uint64_t)span+500000)) {
+        int drained=v->end && (p->count<2 || a->end);
+        int timed_out=span>0 && vn_av_now()-p->start>(uint64_t)span+500000;
+        if (drained || timed_out) {
+            int natural=drained && v->input_end && !v->failed &&
+                (p->count<2 || (a->input_end && !a->failed));
+            if (natural && p->looping && vn_av_restart(p)) {
+                pthread_mutex_unlock(&vn_av_lock); RET(1); return;
+            }
             cb=p->callback; user=p->user; vn_av_reset(p);
             fprintf(stderr,"    VITA_NATIVE_AVPLAYER_V1: finished\n");
         }
@@ -419,6 +463,12 @@ static void vn_av_change(Cpu *c,int req) {
     pthread_mutex_unlock(&vn_av_lock);
     if (event) vn_av_event(c,cb,user,(unsigned)event);
     RET(ok?0:VN_AV_ERROR);
+}
+static void h_avplayer_loop(Cpu *c) {
+    pthread_mutex_lock(&vn_av_lock); VnPlayer *p=vn_player(A0);
+    int ok=p!=NULL;
+    if (p) p->looping=A1!=0;
+    pthread_mutex_unlock(&vn_av_lock); RET(ok?0:VN_AV_ERROR);
 }
 static void h_avplayer_start(Cpu *c) { vn_av_change(c,3); }
 static void h_avplayer_pause(Cpu *c) { vn_av_change(c,4); }

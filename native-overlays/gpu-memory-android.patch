@@ -1,0 +1,129 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -1348,12 +1348,48 @@
+ 	uint32_t h = t->data * 0x9E3779B1u ^ t->format * 0x85EBCA77u ^ (t->width << 16 | t->height) * 0xC2B2AE3Du;
+ 	return (h ^ h >> 15) & (TEX_INDEX - 1);
+ }
+-static uint64_t tex_budget(void) {   /* RECOMP_GPU_TEX_BUDGET_MB, default 1024 */
+-	static uint64_t b; if (!b) { const char *e = getenv("RECOMP_GPU_TEX_BUDGET_MB"); b = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 1024) << 20; }
++#ifdef __ANDROID__
++/* UI/lifecycle thread only publishes a pressure request. The renderer owns all
++ * cache objects and publishes one atomic snapshot after the present flush. */
++static int vita_tex_pressure;
++static uint64_t vita_tex_snapshot;
++JNIEXPORT void JNICALL Java_dev_vitanative_library_GpuMemory_setPressure(JNIEnv *env, jclass cls, jboolean low) {
++	(void)env; (void)cls;
++	__atomic_store_n(&vita_tex_pressure, low != JNI_FALSE, __ATOMIC_RELAXED);
++}
++JNIEXPORT jlong JNICALL Java_dev_vitanative_library_GpuMemory_snapshot(JNIEnv *env, jclass cls) {
++	(void)env; (void)cls;
++	return (jlong)__atomic_load_n(&vita_tex_snapshot, __ATOMIC_ACQUIRE);
++}
++#endif
++static uint64_t tex_budget(void) {   /* RECOMP_GPU_TEX_BUDGET_MB, a soft resident-cache target */
++	static uint64_t b;
++	if (!b) {
++		const char *e = getenv("RECOMP_GPU_TEX_BUDGET_MB");
++#ifdef __ANDROID__
++		int ram = SDL_GetSystemRAM();
++		int auto_mb = ram > 0 ? ram / 8 : 256;
++		if (auto_mb < 128) auto_mb = 128;
++		if (auto_mb > 1024) auto_mb = 1024;
++		int ceiling = ram > 0 ? ram / 5 : 256;
++		if (ceiling < 128) ceiling = 128;
++		if (ceiling > 2048) ceiling = 2048;
++		char *end = 0;
++		long wanted = e && *e ? strtol(e, &end, 10) : 0;
++		if (wanted < 128 || wanted > 2048 || !end || *end) wanted = auto_mb;
++		b = (uint64_t)(wanted > ceiling ? ceiling : wanted) << 20;
++#else
++		b = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 1024) << 20;
++#endif
++	}
++#ifdef __ANDROID__
++	if (__atomic_load_n(&vita_tex_pressure, __ATOMIC_RELAXED)) return b / 2;
++#endif
+ 	return b;
+ }
+-/* ANDROID-PERF-06 (tex_caps.h): the replacements' own bytes, apart from tex_bytes, which charges every entry by the game
+- * texture's size. Over the budget, the least recently used replaced entry not bound in this frame or the one before goes
++/* ANDROID-PERF-06 (tex_caps.h): independent replacement admission budget;
++ * Android's total texture estimate also charges replacements by their own size.
++ * Over the replacement budget, the least recently used replaced entry not bound in this frame or the one before goes
+  * (its next bind loads it again); with none left, the new replacement is refused and the game's own texture uploaded --
+  * so a frame whose replacements don't fit doesn't reload them from the pack every frame. */
+ static uint64_t pack_bytes, tex_frame_clock[2];   /* tex_clock at the last two presents, the older first */
+@@ -1380,6 +1416,33 @@
+ 	pack_release(x); tex_bytes -= x->bytes; free(x->ph);
+ 	memset(x, 0, sizeof *x);
+ }
++#ifdef __ANDROID__
++static uint64_t tex_mib_field(uint64_t bytes) {
++	uint64_t m = (bytes + ((1u << 20) - 1)) >> 20;
++	return m > 65535 ? 65535 : m;
++}
++/* Present is serialized under the GPU renderer lock, after batch flush.
++ * Do not release targets/depth/views: they can contain the only current guest
++ * render data. Only ordinary/replacement sampled textures unused for the
++ * current and prior frame are reclaimable here. SDL defers actual destruction
++ * until submitted references retire. Never wait idle just to satisfy a cap. */
++static void tex_memory_tick(void) {
++	uint64_t budget = tex_budget();
++	for (int count = 0; count < 16 && tex_bytes > budget; count++) {
++		TexEntry *victim = 0;
++		for (int i = 1; i < ntextures; i++) {
++			TexEntry *x = &textures[i];
++			if (x->bytes && x->used <= tex_frame_clock[0] && (!victim || x->used < victim->used))
++				victim = x;
++		}
++		if (!victim) break;
++		pack_drop(victim);
++	}
++	uint64_t snapshot = tex_mib_field(tex_bytes) | (tex_mib_field(pack_bytes) << 16)
++		| (tex_mib_field(budget) << 32);
++	__atomic_store_n(&vita_tex_snapshot, snapshot, __ATOMIC_RELEASE);
++}
++#endif
+ static int pack_admit(const TexEntry *self, uint64_t bytes) {   /* room for a replacement of this size? */
+ 	const uint32_t budget = tex_caps()->budget_mb;
+ 	while (tex_caps_over(pack_bytes, bytes, budget)) {
+@@ -2024,8 +2087,11 @@
+  * a third more) */
+ static void tex_account(TexEntry *e) {
+ 	const uint64_t px = (uint64_t)e->width * e->height * (e->layout == 3 ? 6 : 1);
+-	const uint64_t b = e->tex ? (e->bc ? px : px * (tex_wide(e->format) ? 16 : 4)) * 4 / 3 : 0;
+-	tex_bytes += b - e->bytes; e->bytes = b;
++	uint64_t b = e->tex ? (e->bc ? px : px * (tex_wide(e->format) ? 16 : 4)) * 4 / 3 : 0;
++#ifdef __ANDROID__
++	if (e->tex && e->rep) b = e->rbytes; /* actual replacement estimate, not guest dimensions */
++#endif
++	tex_bytes -= e->bytes; tex_bytes += b; e->bytes = b;
+ }
+ /* ---- change detection. The CPU rewrites textures in place -- Unit 13 draws its menu text into a
+  * glyph atlas between frames (a 4 KB-prefix hash missed that: no menu text) -- and a texture the
+@@ -2155,7 +2221,14 @@
+ 		}
+ 	}
+ 	if (!e) {
+-		if (ntextures < MAXTEX && (tex_bytes <= tex_budget() || ntextures < 3)) e = &textures[ntextures++];
++#ifdef __ANDROID__
++		/* Trim/pack eviction leave stable slot IDs; reuse cleared slots first
++		 * rather than growing the table or moving a live entry. */
++		if (tex_bytes < tex_budget()) for (int i = 1; i < ntextures; i++)
++			if (!textures[i].used) { e = &textures[i]; break; }
++#endif
++		if (e) { /* already empty */ }
++		else if (ntextures < MAXTEX && (tex_bytes < tex_budget() || ntextures < 3)) e = &textures[ntextures++];
+ 		else {   /* full (MAXTEX, or the byte budget): the least recently used goes, with its GPU objects (textures[0] is the unbound-unit fallback: kept) */
+ 			e = &textures[1];
+ 			for (int i = 2; i < ntextures; i++) if (textures[i].used < e->used) e = &textures[i];
+@@ -7501,6 +7574,9 @@
+ 		__atomic_store_n(&n_gpu_draws, 0, __ATOMIC_RELAXED); __atomic_store_n(&n_fallback, 0, __ATOMIC_RELAXED); n_fallback_why = 0; n_shader_builds = n_vring_wraps = 0; n_tex_uploads = n_tex_bc = 0; t_total = t_vfetch = t_texhash = t_texup = t_tsync = t_view = t_submit = t_shader = t_pipe = t_bind = t_setup = t_vbuf = t_pass = t_map = t_acq = t_scene_sync = 0;
+ 	}
+ 	gpu_frame_no++;   /* textures are re-checked against guest memory from here on */
++#ifdef __ANDROID__
++	if (gpu()) tex_memory_tick();
++#endif
+ 	tex_frame_clock[0] = tex_frame_clock[1]; tex_frame_clock[1] = tex_clock;
+ 	if (gpu()) recipes_step();
+ 	if (gpu()) {

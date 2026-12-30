@@ -24,7 +24,7 @@ public final class GuestGenerationCacheTest {
             verify(work);
         } finally {
             try (var paths = Files.walk(work)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+                for (Path path : paths.sorted(Comparator.reverseOrder()).collect(StreamLists.immutable())) Files.deleteIfExists(path);
             }
         }
     }
@@ -36,13 +36,13 @@ public final class GuestGenerationCacheTest {
         Path pending = cacheRoot.resolve("stock-v1.pending");
         Path out = work.resolve("out");
         Path input = Files.createDirectory(work.resolve("input"));
-        for (String name : OUTPUTS) Files.writeString(input.resolve(name), "fixture bytes for " + name);
-        Files.writeString(input.resolve(".recompile_inputs"), "generator-internal");
-        Path eboot = Files.writeString(work.resolve("eboot"), "abc");
-        Path runner = Files.writeString(work.resolve("runner"), "runner v1");
+        for (String name : OUTPUTS) FixtureFiles.write(input.resolve(name), "fixture bytes for " + name);
+        FixtureFiles.write(input.resolve(".recompile_inputs"), "generator-internal");
+        Path eboot = FixtureFiles.write(work.resolve("eboot"), "abc");
+        Path runner = FixtureFiles.write(work.resolve("runner"), "runner v1");
         Path firmware = Files.createDirectory(work.resolve("firmware"));
         for (String name : List.of("libc", "libfios2", "libgxm_es4", "libgpu_es4"))
-            Files.writeString(firmware.resolve(name + ".suprx.elf"), name);
+            FixtureFiles.write(firmware.resolve(name + ".suprx.elf"), name);
         byte[] kit = new byte[32];
         String expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         byte[] key = GuestGenerationCache.key("TEST", expected, "build", kit, runner, eboot, firmware, CONTINUE);
@@ -51,23 +51,23 @@ public final class GuestGenerationCacheTest {
         check(cache.store(key, input, CONTINUE), "publish");
         byte[] original = Files.readAllBytes(published);
         check(cache.restore(key, out, CONTINUE), "restore");
-        for (String name : OUTPUTS) check(Files.mismatch(out.resolve(name), input.resolve(name)) == -1, name);
+        for (String name : OUTPUTS) check(FixtureFiles.same(out.resolve(name), input.resolve(name)), name);
         check(!Files.exists(out.resolve(".recompile_inputs")), "generator stamp excluded");
         check(!cache.restore(key, out, CONTINUE), "pre-existing sources are not replaced");
 
         Path miss = work.resolve("miss");
-        Files.writeString(firmware.resolve("libgpu_es4.suprx.elf"), "changed");
+        FixtureFiles.write(firmware.resolve("libgpu_es4.suprx.elf"), "changed");
         byte[] changed = GuestGenerationCache.key("TEST", expected, "build", kit, runner, eboot, firmware, CONTINUE);
         check(!Arrays.equals(key, changed) && !cache.restore(changed, miss, CONTINUE), "firmware change");
         kit[0] = 1;
         byte[] changedKit = GuestGenerationCache.key("TEST", expected, "build", kit, runner, eboot, firmware, CONTINUE);
         check(!Arrays.equals(changed, changedKit), "toolkit change");
-        Files.writeString(runner, "runner v2");
+        FixtureFiles.write(runner, "runner v2");
         byte[] changedRunner = GuestGenerationCache.key("TEST", expected, "build", kit, runner, eboot, firmware, CONTINUE);
         check(!Arrays.equals(changedKit, changedRunner), "runner change");
         byte[] changedOs = GuestGenerationCache.key("TEST", expected, "other OS", kit, runner, eboot, firmware, CONTINUE);
         check(!Arrays.equals(changedRunner, changedOs), "OS change");
-        Files.writeString(eboot, "abd");
+        FixtureFiles.write(eboot, "abd");
         check(GuestGenerationCache.key("TEST", expected, "build", kit, runner, eboot, firmware, CONTINUE) == null,
                 "wrong executable");
 
@@ -89,7 +89,7 @@ public final class GuestGenerationCacheTest {
         check(!cache.store(key, input, CANCEL), "cancel during store");
         check(!Files.exists(pending) && Arrays.equals(original, Files.readAllBytes(published)),
                 "old entry survives failed store");
-        Files.writeString(pending, "incomplete");
+        FixtureFiles.write(pending, "incomplete");
         check(cache.restore(key, work.resolve("after-crash"), CONTINUE) && !Files.exists(pending),
                 "unpublished temporary file is ignored and cleaned");
         try (var oversize = new RandomAccessFile(input.resolve("game_part2.c").toFile(), "rw")) {

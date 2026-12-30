@@ -1,0 +1,132 @@
+--- a/runtime/core/hle.c
++++ b/runtime/core/hle.c
+@@ -8,6 +8,7 @@
+ #include "hle.h"
+ #include "net.h"
+ 
++extern const HleEntry hle_touch_force[] __attribute__((visibility("hidden")));
+ #ifdef __ANDROID__
+ extern const HleEntry hle_actuator[] __attribute__((visibility("hidden")));
+ #if defined(__ANDROID__) && defined(VITANATIVE_SPLIT_MODULE)
+@@ -15,6 +16,7 @@
+ #endif
+ #endif
+ static const HleEntry *const modules[] = {
++    hle_touch_force,
+ #ifdef __ANDROID__
+     hle_actuator,
+ #if defined(__ANDROID__) && defined(VITANATIVE_SPLIT_MODULE)
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -1182,6 +1182,55 @@
+  * tracks), as the panels give each touch its own; not a fixed one: gesture.c follows a touch by its id and,
+  * like the firmware, won't restart a DRAG for an id whose drag already ended -- with every touch
+  * reported as id 1, Killzone: Mercenary's second drag would never have begun. */
++/* Public ports are 0 and 1. Preserve the historical host digital-contact maximum
++ * until the guest explicitly disables force. This is a deterministic emulated
++ * contact value, not a measurement of physical pressure. Snapshot one mode per
++ * output call, so a concurrent enable/disable cannot split a report batch. */
++#define TOUCH_INVALID_ARG 0x80350001u
++#define TOUCH_FORCE_MIN 1u
++#define TOUCH_FORCE_MAX 128u
++static uint32_t touch_force_enabled[2] = {1, 1};
++static void touch_force_set(Cpu *c, uint32_t on) {
++    if (A0 > 1) { RET(TOUCH_INVALID_ARG); return; }
++    __atomic_store_n(&touch_force_enabled[A0], on, __ATOMIC_RELAXED);
++    RET(0);
++}
++static void h_touch_force_enable(Cpu *c) { touch_force_set(c, 1); }
++static void h_touch_force_disable(Cpu *c) { touch_force_set(c, 0); }
++/* Keep public hle_display array size ABI unchanged. */
++__attribute__((visibility("hidden"))) const HleEntry hle_touch_force[] = {
++    {"sceTouchEnableTouchForce", h_touch_force_enable},
++    {"sceTouchDisableTouchForce", h_touch_force_disable},
++    {0, 0}
++};
++/* Validate an entire caller-declared output range before touching bytes or waiting.
++ * The existing guest range snapshot includes heap and loaded images. The small
++ * stack snapshot covers ordinary calls; expand only when it might be truncated.
++ * This is address-range validation, not fine-grained C object ownership. */
++static int touch_guest_output(uint32_t addr, uint64_t bytes) {
++    if (!addr || !bytes || bytes > UINT32_MAX - addr) return 0;
++    uint32_t ends = addr + (uint32_t)bytes;
++    uint32_t lo[128], hi[128];
++    int count = guest_mem_ranges(lo, hi, 128);
++    if (count < 0 || count > 128) return 0;
++    for (int i=0; i<count; ++i) if (addr >= lo[i] && ends <= hi[i]) return 1;
++    if (count < 128) return sysmem_block_holds(addr, (uint32_t)bytes);
++    for (int cap=256; cap<=32768; cap*=2) {
++        uint32_t *ranges = malloc((size_t)cap * 2u * sizeof *ranges);
++        if (!ranges) return 0;
++        count = guest_mem_ranges(ranges, ranges+cap, cap);
++        int found=0;
++        if (count>=0 && count<=cap)
++            for (int i=0; i<count && !found; ++i) found=addr>=ranges[i] && ends<=ranges[cap+i];
++        free(ranges);
++        if (found) return 1;
++        if (count<cap || count>cap) break;
++    }
++    return sysmem_block_holds(addr, (uint32_t)bytes);
++}
++static int touch_valid_buffer(Cpu *c) {
++    return A0 <= 1 && (!A2 || touch_guest_output(A1, (uint64_t)A2 * 0x90u));
++}
+ /* a sample's timeStamp: the time of the vblank edge it was taken on (hle_small.h hle_touch_read_count), on the clock the
+  * game reads -- the fixed clock's grid, or the wall grid's edge */
+ static uint64_t touch_edge_us(uint64_t e) { return clock_fixed() || unpaced() ? (1ull << 32) + e * 16667ull : vb_edge_time(e); }
+@@ -1196,7 +1245,8 @@
+ 	static uint8_t contact[2];
+ 	static struct { int key; uint8_t id; } live[2][TOUCH_SLOTS]; static int nlive[2], nrec[2];
+ 	if (!script_read) { script_read = 1; script = getenv("RECOMP_TOUCH"); }
+-	uint32_t port = A0 & 1;
++	uint32_t port = A0;
++	const uint8_t force = __atomic_load_n(&touch_force_enabled[port], __ATOMIC_RELAXED) ? TOUCH_FORCE_MAX : 0;
+ 	int keys[TOUCH_SLOTS], xs[TOUCH_SLOTS], ys[TOUCH_SLOTS], n = 0; uint8_t ids[TOUCH_SLOTS];
+ 	extern int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max);
+ 	n = window_touch_contacts((int)port, keys, xs, ys, TOUCH_SLOTS);
+@@ -1248,23 +1298,28 @@
+ 		WR32(p + 12, (uint32_t)n);
+ 		for (int k = 0; k < n; k++) {
+ 			uint32_t r = p + 16 + 0x10 * (uint32_t)k;
+-			WR8(r, ids[k]); WR8(r + 1, 128); WR16(r + 2, (uint16_t)xs[k]); WR16(r + 4, (uint16_t)ys[k]);
++			WR8(r, ids[k]); WR8(r + 1, force); WR16(r + 2, (uint16_t)xs[k]); WR16(r + 4, (uint16_t)ys[k]);
+ 		}
+ 	}
+ 	RET(nrep);
+ }
+-static void h_touch_peek(Cpu *c) { touch_sample(c, A2, 0, vb_now()); }
++static void h_touch_peek(Cpu *c) { if (!touch_valid_buffer(c)) { RET(TOUCH_INVALID_ARG); return; } if (!A2) { RET(0); return; } touch_sample(c, A2, 0, vb_now()); }
+ /* Read: the edges since this thread's last read of the port (at least the one it waited for, at most nBufs) */
+ static void h_touch_read(Cpu *c) {
+-	uint64_t *last = &touch_read_edge[A0 & 1]; const uint64_t prev = *last;
++	if (!touch_valid_buffer(c)) { RET(TOUCH_INVALID_ARG); return; }
++	if (!A2) { RET(0); return; }
++	uint64_t *last = &touch_read_edge[A0]; const uint64_t prev = *last;
+ 	read_wait(last);
+ 	const uint64_t edge = vb_now();
+ 	touch_sample(c, hle_touch_read_count(prev, edge, A2), 1, edge);
+ }
+ static void h_touch_panel_info(Cpu *c) {   /* front panel 0..1919 x 0..1087; back 0..1919 x 108..889 (its 1920x782 rows sit inside the front's range) */
++	if (A0 > 1 || !touch_guest_output(A1, 0x30)) { RET(TOUCH_INVALID_ARG); return; }
+ 	memset(G(A1), 0, 0x30);
+ 	WR16(A1, 0); WR16(A1 + 2, A0 ? 108 : 0); WR16(A1 + 4, 1919); WR16(A1 + 6, A0 ? 889 : 1087);
+ 	WR16(A1 + 8, 0); WR16(A1 + 10, A0 ? 108 : 0); WR16(A1 + 12, 1919); WR16(A1 + 14, A0 ? 889 : 1087);
++	/* Finite emulated force interval; SDL Vita consumers normalize by max-min. */
++	WR8(A1 + 16, TOUCH_FORCE_MIN); WR8(A1 + 17, TOUCH_FORCE_MAX);
+ 	RET(0);
+ }
+ /* sceDisplayGetRefreshRate(float *): the panel's nominal rate, 59.94 Hz, as the SDK reports it (a
+@@ -1294,11 +1349,11 @@
+ static uint32_t touch_state[2];   /* (HLE-LIB-03) what the game set, read back by GetSamplingState (STOP at boot) */
+ static void h_touch_sampling(Cpu *c) {   /* (port, state): logged (rare; a game booted as a PS TV never starts it: Killzone 1.12) */
+ 	fprintf(stderr, "    touch: panel %u sampling %s (frame %llu, from %#x)\n", A0, A1 ? "on" : "off", (unsigned long long)frames, c->r[14]);
+-	if (A0 > 1) { RET(0x80350001u); return; }   /* SCE_TOUCH_ERROR_INVALID_ARG */
++	if (A0 > 1 || A1 > 1) { RET(TOUCH_INVALID_ARG); return; }
+ 	__atomic_store_n(&touch_state[A0], A1, __ATOMIC_RELAXED); RET(0);
+ }
+ static void h_touch_get_sampling(Cpu *c) {   /* (port, SceTouchSamplingState *) */
+-	if (A0 > 1 || !A1) { RET(0x80350001u); return; }
++	if (A0 > 1 || !touch_guest_output(A1, 4)) { RET(TOUCH_INVALID_ARG); return; }
+ 	WR32(A1, __atomic_load_n(&touch_state[A0], __ATOMIC_RELAXED)); RET(0);
+ }
+ 

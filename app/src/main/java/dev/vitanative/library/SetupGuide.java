@@ -5,34 +5,55 @@ import android.app.AlertDialog;
 
 final class SetupGuide {
     private static final String[] STEPS = {"Link your games", "Choose storage", "Prepare firmware", "Build a game", "Play and troubleshoot"};
+    static final int COLUMN_GAP_DP = 12;
+    static boolean twoColumn(int widthDp, int heightDp, float effectiveFont) {
+        // After existing 31dp page margins and inter-column gap, reserve >=400dp per column.
+        // Narrow, portrait, short or large-font displays retain one fully scrollable column.
+        return widthDp >= 874 && widthDp > heightDp && heightDp >= 360
+                && Float.isFinite(effectiveFont) && effectiveFont > 0 && effectiveFont <= 1.15f;
+    }
+    static int contentWidthDp(int availableDp) { return availableDp > 760 ? 760 : -1; }
     static int stepCount() { return STEPS.length; }
     static String stepTitle(int step) { return STEPS[step]; }
 
+    private static String answer(Activity owner, String id) {
+        return HelpCatalog.articles(PreparedBuildRequest.preparedOnly(owner), AndroidBuildService.supportsPup(owner),
+                        AndroidBuildService.supportsGameLicense(owner)).stream()
+                .filter(article -> article.id().equals(id)).findFirst().map(HelpCatalog.Article::answer)
+                .orElse("Open Settings > Help for the available guides.");
+    }
+
     static void showSaves(Activity owner) {
-        new AlertDialog.Builder(owner).setTitle("Back up or transfer saves")
-                .setMessage("Quit the game, then go to Settings > Saves and choose the game. "
-                        + "Back up saves keeps a local copy and lets you export a ZIP. To move a save to another device, "
-                        + "copy the ZIP there and choose Import saves for the same game. "
-                        + "To copy a save from Vita3K, link its storage in Edit setup and use Import Vita3K save on the game's Saves page. "
-                        + "Restore and import replace the current save after making a backup.")
+        new ReviewSheet.Builder(owner).setTitle("Back up or transfer saves")
+                .setMessage(answer(owner, "saves") + "\n\n" + answer(owner, "profiles"))
                 .setPositiveButton("Done", null).show();
     }
 
+    static void overview(Activity owner) {
+        new ReviewSheet.Builder(owner).setTitle("Step-by-step setup")
+                .setMessage(String.join("\n\n", STEPS))
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Next", (dialog, which) -> show(owner, 0)).show();
+    }
+
     static void show(Activity owner, int step) {
-        boolean packages = AndroidBuildService.supportsGameLicense(owner);
-        String body = switch (step) {
-            case 0 -> "Choose Vita3K or Vita3K Plus and grant access to the folder containing ux0 or its app, license and addcont folders. For a separate library, choose manual setup and link a game folder under Library settings.";
-            case 1 -> "Choose internal storage or a writable folder. Keep the source separate. Allow room for a temporary package copy, extracted data, decrypted data and at least 2 GB for build tools.";
-            case 2 -> AndroidBuildService.supportsPup(owner)
-                    ? "Open Firmware setup → Download official firmware. Vita Native verifies Sony’s PS Vita 3.74 update and prepares it on this device. No PC or decrypted ZIP is needed. Already downloaded it? Choose the full PSVUPDAT.PUP."
-                    : "This build accepts a prepared firmware ZIP. For automatic preparation, install the firmware-enabled release and open Firmware setup.";
-            case 3 -> packages
-                    ? "Choose a game → Build. Select its base PKG, ZIP or folder containing sce_sys and eboot.bin. If asked, choose the matching .rif or work.bin. Choose Build on this device. Install add-ons later from Game settings → DLC."
-                    : "Choose a game → Build. Select a decrypted folder or ZIP containing sce_sys and eboot.bin, then choose Build on this device.";
-            default -> "Select Play when the build finishes. Use Android Back for quick settings. If a build fails, read the suggested fix and open the build log. Compare the exact title ID and version in Community compatibility before reporting a problem.";
-        };
-        var dialog = new AlertDialog.Builder(owner).setTitle((step + 1) + " / " + stepCount() + "   " + stepTitle(step))
-                .setMessage(body).setNegativeButton("Close", null);
+        if (step < 0 || step >= stepCount()) return;
+        String id = new String[]{"setup", "storage", "firmware", "build", "play"}[step];
+        String body = answer(owner, id);
+        if (step == stepCount() - 1) body += "\n\n" + answer(owner, "launch-failure");
+        var content = ControlPresentationUi.body(owner);
+        var card = ControlPresentationUi.card(content, "Step " + (step + 1) + " of " + stepCount());
+        var progress = new android.widget.ProgressBar(owner, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(stepCount());
+        progress.setProgress(step + 1);
+        progress.setContentDescription("Step " + (step + 1) + " of " + stepCount());
+        if (owner instanceof LibraryActivity shell)
+            progress.setProgressTintList(android.content.res.ColorStateList.valueOf(shell.launcherColor(BrandColors.HIGHLIGHT)));
+        card.addView(progress, new android.widget.LinearLayout.LayoutParams(-1, -2));
+        var article = ControlPresentationUi.label(owner, card, body, 16, BrandColors.TEXT, false);
+        article.setTextIsSelectable(true);
+        var dialog = new ReviewSheet.Builder(owner).setTitle(stepTitle(step))
+                .setView(AddGameReviewUi.scroll(owner, content)).setNegativeButton("Close", null);
         if (step > 0) dialog.setNeutralButton("Previous", (d, i) -> show(owner, step - 1));
         if (step + 1 < STEPS.length) dialog.setPositiveButton("Next", (d, i) -> show(owner, step + 1));
         else dialog.setPositiveButton("Done", null);

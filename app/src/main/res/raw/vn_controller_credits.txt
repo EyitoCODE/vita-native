@@ -1,0 +1,30 @@
+Controller reference illustrations — display only, no gameplay input or controller identification authorization.
+These are representative illustrations, not official CAD or calibration measurements.
+CC0 assets: Xelu / Paul Paun (https://github.com/xelu/Free-Controller-Button-Prompts); CC0 legal code included in vn_controller_cc0.txt. Original RP6, Switch Pro and Vita guest illustrations based on cited manufacturer reference geometry; no manufacturer photographs, logos or trademark artwork included.
+
+DualSense — CC0-1.0, Xelu/Paul Paun, shaded adaptation
+Xelu/PS5/PS5_Diagram_Simple.png
+
+DualShock 4 — CC0-1.0, Xelu/Paul Paun, shaded adaptation
+Xelu/Others/PS4/PS4_Diagram_Simple.png
+
+Xbox Series — CC0-1.0, Xelu/Paul Paun, shaded adaptation
+Xelu/Xbox Series/XboxSeriesX_Diagram_Simple.png
+
+Xbox One — CC0-1.0, Xelu/Paul Paun, shaded adaptation
+Xelu/Others/Xbox One/XboxOne_Diagram_Simple.png
+
+Retroid Pocket 6 · D-pad top — Original illustration, no manufacturer image included
+https://www.goretroid.com/en-ca/products/retroid-pocket-6-handheld
+
+Retroid Pocket 6 · Stick top — Original illustration, no manufacturer image included
+https://www.goretroid.com/en-ca/products/retroid-pocket-6-handheld
+
+Emulated PS Vita touch surfaces — Original illustrative geometry, guest coordinate reference only
+https://manuals.playstation.net/document/en/psvita/basic/partnames.html
+
+Nintendo Switch Pro Controller — Original hardware illustration; no manufacturer image or logo
+https://en-americas-support.nintendo.com/app/answers/detail/a_id/27538/
+
+Generic (standard gamepad layout) — CC0-1.0 Xelu/Paul Paun (Xbox One outline adapted; generic positional reference only)
+Generic Xelu positional adaptation

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="build_compat_title">Pre-build compatibility</string>
+    <string name="build_compat_unknown">Not verified</string>
+    <string name="build_compat_edition">Selected edition: %1$s · Prepared revision: %2$s</string>
+    <string name="build_compat_input_missing">Game input: no source selected.</string>
+    <string name="build_compat_input_checking">Game input: checking the selected source.</string>
+    <string name="build_compat_input_rejected">Game input: the selected source could not be accepted.</string>
+    <string name="build_compat_input_prepared">Game input: existing prepared data found.</string>
+    <string name="build_compat_input_selected">Game input: source selected. Import will recheck it.</string>
+    <string name="build_compat_input_deferred">Game input: verification deferred until import.</string>
+    <string name="build_compat_profile_waiting">Next build profile: waiting for a usable game source.</string>
+    <string name="build_compat_profile_bundled">Next build profile: bundled profile for this title.</string>
+    <string name="build_compat_profile_after_staging">Next build profile: decided after staging. The builder looks for an exact match before considering generic generation.</string>
+    <string name="build_compat_profile_after_import">Next build profile: deferred until the builder prepares the selected source or update.</string>
+    <string name="build_compat_modules_none_saved">Optional modules: no saved firmware package to check.</string>
+    <string name="build_compat_modules_checking">Optional modules: checking the saved package.</string>
+    <string name="build_compat_modules_unknown">Optional modules: the saved inventory could not be verified.</string>
+    <string name="build_compat_firmware_checking">Checking the saved firmware package…</string>
+    <string name="build_compat_firmware_unreadable">The saved firmware package could not be verified. Use Change saved firmware.</string>
+    <string name="build_compat_none">None</string>
+    <string name="build_compat_modules">Optional modules present: %1$s\nOptional modules not present: %2$s</string>
+    <string name="build_compat_note">Availability does not prove that a game needs a module or that the build will use it. This is not a playability check.</string>
+</resources>

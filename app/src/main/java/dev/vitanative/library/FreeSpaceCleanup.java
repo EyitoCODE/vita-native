@@ -74,6 +74,12 @@ final class FreeSpaceCleanup {
                 if (AndroidBuildService.building(item.title())) throw new IOException("This game is building.");
                 yield ShaderCache.clearBytes(context, item.title());
             }
+            case PREPARED_TEMP -> {
+                // Prior-boot scratch lives outside games/. A save lock would reserve the new title.
+                if (AndroidBuildService.building(item.title()) || AndroidBuildService.queued(item.title()))
+                    throw new IOException("This game is busy.");
+                yield store.clear(item);
+            }
             case STOCK_TEMP, PATCH_TEMP -> {
                 if (AndroidBuildService.building(item.title())) throw new IOException("This game is building.");
                 try (var titleLock = new HostedSaves(context.getFilesDir(), item.title()).openPatchBuildSession()) {

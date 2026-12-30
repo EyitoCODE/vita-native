@@ -1,0 +1,43 @@
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -237,7 +237,40 @@
+ static void vita_record_flip(void) {}
+ #endif
+ 
++/* An explicitly verified Android title may opt into a wall-time upper cap.
++ * This adds a wait before the guest flip only; it never changes the guest vblank
++ * rate, swap interval, emulated clocks, or native timing/patch selection.
++ * Don't limit fixed-clock captures, headless throughput runs or unverified titles. */
++static void vita_frame_cap_wait(void) {
++#ifdef __ANDROID__
++    static int fps = -1;
++    static uint64_t last;
++    if (fps < 0) {
++        fps = 0;
++        const char *safe = getenv("VITANATIVE_FRAME_CAP_SAFE");
++        const char *v = getenv("VITANATIVE_FRAME_CAP_FPS");
++        if (safe && !strcmp(safe, "1") && v && *v) {
++            int n = 0, digits = 0;
++            for (; *v && *v >= '0' && *v <= '9' && digits < 3; ++v, ++digits)
++                n = n * 10 + (*v - '0');
++            if (!*v && n >= 15 && n <= 240) fps = n;
++        }
++    }
++    if (!fps || clock_fixed() || unpaced()) return;
++    uint64_t now = raw_us(), period = (1000000u + (unsigned)fps - 1u) / (unsigned)fps;
++    if (last && now >= last && now - last < period) {
++        int blocked = sched_block_begin();
++        const uint64_t until = last + period;
++        while (now < until) { usleep((useconds_t)(until - now)); now = raw_us(); }
++        if (blocked) sched_block_end();
++    }
++    // No catch-up bursts after a missed deadline or a paused game.
++    last = raw_us();
++#endif
++}
++
+ static void h_set_frame_buf(Cpu *c) {
++    vita_frame_cap_wait();
+     vita_record_flip();
+ 	metrics_game_frame();   /* once per presented game frame: frame-time stats, last frame's renderer/GPU-draw counts, the ~1 Hz RECOMP_METRICS line (metrics.c) */
+ 	frames++;

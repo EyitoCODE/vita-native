@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gpu_memory_title">GPU-Texturcache-Limit</string>
+    <string name="gpu_memory_default">Standard</string>
+    <string name="gpu_memory_auto">Automatisch (empfohlen)</string>
+    <string name="gpu_memory_mib">%1$d MiB</string>
+    <string name="gpu_memory_plan">Geplanter Start-Cache: bis zu %1$d MiB, abhängig vom Geräte-RAM.</string>
+    <string name="gpu_memory_help">Weiches Limit für den Texturcache, nicht für den gesamten GPU-Speicher. Große manuelle Limits werden geräteabhängig begrenzt; niedrige Limits können erneute Uploads verursachen. Texturpakete haben ein eigenes Limit. Speicherbereinigung und Messwerte benötigen native Unterstützung.</string>
+    <string name="gpu_memory_not_configured">GPU-Texturcache-Richtlinie nicht konfiguriert.</string>
+    <string name="gpu_memory_waiting">GPU-Texturcache-Ziel: %1$d MiB. Warte auf Messwerte des Renderers.</string>
+    <string name="gpu_memory_status">Letztes Bild: geschätzte GPU-Texturen %1$d MiB (davon %2$d MiB Ersatztexturen). Aktives Ziel %3$d MiB; Startziel %4$d MiB. Ohne Renderziele, Treiberpools, verzögerte Freigaben und andere GPU-Zuweisungen.</string>
+    <string name="gpu_memory_legacy">GPU-Texturcache-Ziel: %1$d MiB. Diese Laufzeit hat keine verifizierten Cache-Messwerte oder dynamische Speicherbereinigung.</string>
+    <string name="gpu_memory_low_status">Android meldet wenig verfügbaren Systemspeicher.</string>
+    <string name="gpu_memory_pressure_trim">Wenig Systemspeicher. Der Renderer soll ungenutzte Cache-Texturen freigeben. Bei anhaltenden Problemen Grafikeinstellungen reduzieren.</string>
+    <string name="gpu_memory_pressure_legacy">Wenig Systemspeicher. Bei anhaltenden Problemen Renderauflösung oder Texturcache-Limit vor dem nächsten Start reduzieren.</string>
+    <string name="gpu_memory_working_set">GPU-Texturen überschreiten das weiche Cache-Limit. Erneute Uploads können die Leistung verringern.</string>
+</resources>

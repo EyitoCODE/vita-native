@@ -5,6 +5,10 @@ import static dev.vitanative.library.DualSenseSignals.Source;
 
 public final class DualSenseSignalsTest {
     public static void main(String[] args) {
+        int[] shortcuts = {1, 2, 3, 3, 0};
+        if (!GameplayHotkeys.uniqueSwap(shortcuts, 1, 2) || GameplayHotkeys.uniqueSwap(shortcuts, 1, 1)
+                || GameplayHotkeys.uniqueSwap(shortcuts, 3, 1) || GameplayHotkeys.uniqueSwap(shortcuts, 1, 3)
+                || GameplayHotkeys.uniqueSwap(shortcuts, 0, 1)) throw new AssertionError("Ambiguous host swap");
         expect(0x054c, 0x0ce6, InputDevice.SOURCE_TOUCHPAD, Source.CONTACT);
         expect(0x054c, 0x0df2, InputDevice.SOURCE_TOUCHPAD, Source.CONTACT);
         expect(0x054c, 0x0ce6, InputDevice.SOURCE_MOUSE, Source.POINTER_ONLY);
@@ -16,6 +20,29 @@ public final class DualSenseSignalsTest {
         expect(0, 0, InputDevice.SOURCE_TOUCHSCREEN, Source.OTHER);
         expect(0, 0, InputDevice.SOURCE_MOUSE, Source.UNIDENTIFIED_POINTER);
         mappingConflicts();
+        int[] before = new int[60];
+        before[9] = 1; before[11] = 3; before[12] = 2; before[13] = 4;
+        int[] next = before.clone();
+        next[9] = 2;
+        var conflict = ControllerMapping.overlaps(next).get(0);
+        var cleared = ControllerMapping.replace(next, conflict.first());
+        if (cleared[9] != 0 || cleared[11] != 0 || cleared[13] != 4 || next[9] != 2)
+            throw new AssertionError("A chord is replaced together");
+        var swapped = ControllerMapping.swap(before, next, conflict);
+        if (swapped == null || swapped[12] != 1 || swapped[14] != 3 || swapped[13] != 4
+                || swapped[9] != 2 || swapped[11] != 0 || !ControllerMapping.overlaps(swapped).isEmpty())
+            throw new AssertionError("Whole chord swap");
+        int[] opposite = before.clone();
+        opposite[12] = 3;
+        if (!java.util.Arrays.equals(swapped, ControllerMapping.swap(before, opposite,
+                ControllerMapping.overlaps(opposite).get(0)))) throw new AssertionError("Swap via chord modifier");
+        next[9] = 4;
+        if (ControllerMapping.swap(before, next, ControllerMapping.overlaps(next).get(0)) != null)
+            throw new AssertionError("An alternate cannot hold a chord");
+        before[11] = next[11] = 0;
+        swapped = ControllerMapping.swap(before, next, ControllerMapping.overlaps(next).get(0));
+        if (swapped == null || swapped[13] != 1 || swapped[12] != 2 || !ControllerMapping.overlaps(swapped).isEmpty())
+            throw new AssertionError("Alternate swap");
         System.out.println("DualSense Android source and controller mapping tests passed.");
     }
 

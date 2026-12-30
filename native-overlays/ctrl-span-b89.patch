@@ -1,0 +1,76 @@
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -1031,6 +1031,35 @@
+ /* pad2: a PS TV's paired pad (the "2" reads of port 1): a DualShock's buttons, L1/R1 and L2/R2 apart and the stick clicks
+  * (window_input_pad2); every other read gets the handheld's (window_input). v2: a "2" read of port 0 -- the handheld's
+  * buttons with the shoulders as L1/R1, as the "2" reads give them (hle_ctrl_v2_buttons) */
++/* Validate the complete output array before any input/recording, read wait,
++ * or PS TV detection. VitaSDK documents 1..64 SceCtrlData records (32 bytes).
++ * Preserve the existing port selection and sample production policy. */
++#define SCE_CTRL_ERROR_INVALID_ARG 0x80340001u
++static int ctrl_buffer_ok(uint32_t addr, uint32_t count) {
++    if (!addr || count < 1 || count > 64) return 0;
++    uint32_t bytes = count * HLE_CTRL_DATA_SIZE;
++    if (addr > UINT32_MAX - bytes) return 0;
++    uint32_t end = addr + bytes;
++    uint32_t lo[128], hi[128];
++    int n = guest_mem_ranges(lo, hi, 128);
++    for (int i = 0; i < n; ++i)
++        if (addr >= lo[i] && end <= hi[i]) return 1;
++    if (sysmem_block_holds(addr, bytes)) return 1;
++    /* The enumeration reserves its last slot for the heap. A late-loaded
++     * module may be beyond the small fast-path array. Grow only on a miss. */
++    if (n == 128) {
++        enum { CTRL_MAX_RANGES = 16385 }; /* MAX_SEGS + heap in core/main.c */
++        uint32_t *ranges = malloc(2u * CTRL_MAX_RANGES * sizeof(*ranges));
++        if (!ranges) return 0;
++        n = guest_mem_ranges(ranges, ranges + CTRL_MAX_RANGES, CTRL_MAX_RANGES);
++        int valid = 0;
++        for (int i = 0; i < n && !valid; ++i)
++            valid = addr >= ranges[i] && end <= ranges[CTRL_MAX_RANGES + i];
++        free(ranges);
++        return valid;
++    }
++    return 0;
++}
+ static void ctrl_peek(Cpu *c, int pad2, int v2) {   /* (port, SceCtrlData *, count): timestamp, buttons, sticks centred */
+ 	input_rec_init();
+ 	for (uint32_t i = 0; i < A2; i++) {
+@@ -1105,7 +1134,7 @@
+ 	}
+ 	RET(A2);
+ }
+-static void h_ctrl_peek(Cpu *c) { ctrl_peek(c, 0, 0); }
++static void h_ctrl_peek(Cpu *c) { if (!ctrl_buffer_ok(A1, A2)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } ctrl_peek(c, 0, 0); }
+ /* the Read forms block until a sample this thread hasn't seen exists -- the hardware samples the
+  * controller and the panels once per vblank edge and Read waits for the next one -- while Peek
+  * returns the latest sample at once. A thread that waits for vblank then reads once a frame never
+@@ -1124,9 +1153,8 @@
+ 	if (*last == now) { vb_wait_until(now + 1, 0); now = vb_now(); }   /* count 0: paces the thread, doesn't advance the fixed clock (a polling pad thread made guest time run 8x fast) */
+ 	*last = now;
+ }
+-static void h_ctrl_read(Cpu *c) { read_wait(&ctrl_read_edge[A0 & 3]); ctrl_peek(c, 0, 0); }
++static void h_ctrl_read(Cpu *c) { if (!ctrl_buffer_ok(A1, A2)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } read_wait(&ctrl_read_edge[A0 & 3]); ctrl_peek(c, 0, 0); }
+ static void h_audio_adopt(Cpu *c) { RET(1); }
+-#define SCE_CTRL_ERROR_INVALID_ARG 0x80340001u
+ /* PS TV mode. A game that reads pad port 1 and gets an answer takes itself for a PS TV with a paired pad: no touch screen
+  * at all, and the touch screen's actions on buttons and the sticks, its own PS TV layout (Killzone 1.12 looks once at
+  * boot; 1.00 never does). A handheld's port 1 fails. The game decides there and keeps it: ~20 of its setups ask once,
+@@ -1160,7 +1188,7 @@
+ }
+ static int pstv_port_ok(uint32_t port) { if (!port) return 1; __atomic_store_n(&pstv_looked, 1, __ATOMIC_RELAXED); return port == 1 && pstv_mode(); }
+ /* port 0 of the "2" reads is the handheld's own buttons, as the other reads have them; port 1 is the PS TV's pad */
+-static void h_ctrl_read2(Cpu *c) { if (!pstv_port_ok(A0)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } read_wait(&ctrl_read_edge[A0 & 3]); ctrl_peek(c, A0 != 0, 1); }
++static void h_ctrl_read2(Cpu *c) { if (!ctrl_buffer_ok(A1, A2) || !pstv_port_ok(A0)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } read_wait(&ctrl_read_edge[A0 & 3]); ctrl_peek(c, A0 != 0, 1); }
+ #ifdef __ANDROID__
+ /* PS TV actuator input: the first two bytes are the small/high and
+  * large/low motor strengths. Read only a mapped guest range, never an
+@@ -1174,7 +1202,7 @@
+     window_android_rumble(RD8(A1),RD8(A1+1));RET(0);
+ }
+ #endif
+-static void h_ctrl_peek2(Cpu *c) { if (!pstv_port_ok(A0)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } ctrl_peek(c, A0 != 0, 1); }
++static void h_ctrl_peek2(Cpu *c) { if (!ctrl_buffer_ok(A1, A2) || !pstv_port_ok(A0)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } ctrl_peek(c, A0 != 0, 1); }
+ /* SceTouchData (0x90 bytes, VitaSDK psp2/touch.h): u64 timestamp, u32 status, u32 report count, 8
+  * reports {u8 id, u8 force, s16 x, s16 y, u8 reserved[8], u16 info}. RECOMP_TOUCH="from-to:x,y[@b];..."
+  * (frame ranges, front panel coordinates 1920x1088; @b: the back panel, 0..1919 x 108..889) touches the panels in scripted runs.

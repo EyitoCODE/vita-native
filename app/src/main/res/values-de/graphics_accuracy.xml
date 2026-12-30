@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accuracy_title">Rendergenauigkeit</string>
+    <string name="accuracy_balanced">Ausgewogen</string>
+    <string name="accuracy_accurate">Genau</string>
+    <string name="accuracy_fast">Schnell</string>
+    <string name="accuracy_help">Ausgewogen behält Renderer- und Spielstandards. Genau nutzt exakte F16-Konvertierung, CPU-Dekodierung ursprünglicher BC-Texturen und allgemeine Vollfloat-Zielansichten; dies kann Leistung kosten und mehr Speicher benötigen. Auflösung, Filterung, Skalierung, Kantenglättung und FPS bleiben manuell.</string>
+    <string name="accuracy_fast_warning">Schnell erlaubt native F16-Rundung auf einer konservativ kompatiblen ausgewählten GPU. Farben, Beleuchtung oder Shader-Ergebnisse können abweichen. Spielvorgaben und genaue manuelle Konvertierung haben Vorrang; bei Problemen Ausgewogen oder Genau wählen.</string>
+    <string name="accuracy_fast_unavailable">Schnell benötigt die neu erstellte native GPU-Kompatibilitätsprüfung. Gespeicherte Schnell-Einstellungen verwenden bis dahin Ausgewogen.</string>
+    <string name="accuracy_fast_fallback">Schnelle Genauigkeit nicht verfügbar; Ausgewogen wird verwendet.</string>
+    <string name="accuracy_fast_device">Schnelle Konvertierung wird von der ausgewählten GPU nicht unterstützt; kompatible Genauigkeit bleibt erhalten.</string>
+    <string name="accuracy_fast_override">Schnelle Konvertierung folgt einer expliziten Spielvorgabe oder genauen Shader-Einstellung.</string>
+    <string name="accuracy_force_exact">Genaue Shader-Konvertierung erzwingen</string>
+    <string name="accuracy_force_help">Optionale exakte F16-Konvertierung bei Beleuchtungs- oder Shader-Problemen. Genau aktiviert sie bereits. Sie hat Vorrang vor Schnell und kann Leistung kosten.</string>
+    <string name="accuracy_external">Eigenständige Spiele verwalten ihre eigene Rendergenauigkeit.</string>
+</resources>

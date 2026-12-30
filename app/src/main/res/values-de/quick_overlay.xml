@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_overlay_on">An</string>
+    <string name="quick_overlay_off">Aus</string>
+    <string name="quick_overlay_accessible">Leistungsanzeige: %1$s. Antippen, um die Detailstufe zu wechseln. Zum Verschieben ziehen.</string>
+    <string name="quick_overlay_help">Die Leistungsanzeige im Schnellmenü schaltet nur die Sichtbarkeit für diese Sitzung um. Sie stellt die zuletzt angezeigte Detailstufe wieder her oder zeigt nur FPS, wenn noch keine Auswahl getroffen wurde. Detailstufe, Messwerte und Darstellung hier wählen; Speichern übernimmt die Änderungen für dieses Spiel. Die Anzeige antippen, um zwischen Nur FPS, Basis und Vollständig zu wechseln; zum Verschieben ziehen.</string>
+    <string name="quick_overlay_metrics_count">Vollständige Anzeige: %1$d von %2$d Messwerten</string>
+    <string name="quick_overlay_all">Alle</string>
+    <string name="quick_overlay_apply">Anwenden</string>
+</resources>

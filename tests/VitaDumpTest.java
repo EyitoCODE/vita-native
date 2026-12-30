@@ -34,13 +34,13 @@ public final class VitaDumpTest {
             reject(temporary, List.of("nativ-data.txt", "title PCSE99999\nid " + EXPECTED), 7);
             if (Files.exists(temporary.resolve("escape"))) throw new AssertionError("Archive wrote outside staging.");
             for (int i = 1; i < args.length; i++) {
-                VitaDump.extract(Files.newInputStream(Path.of(args[i])),
+                VitaDump.extract(Files.newInputStream(java.nio.file.Paths.get(args[i])),
                         Files.createDirectory(temporary.resolve("real-" + i)), TITLE, args[0], 500_000_000, size -> {});
             }
             System.out.println("Vita dump tests passed.");
         } finally {
             try (var files = Files.walk(temporary)) {
-                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+                for (Path path : files.sorted(Comparator.reverseOrder()).collect(StreamLists.immutable())) Files.delete(path);
             }
         }
     }

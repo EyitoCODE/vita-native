@@ -1,0 +1,32 @@
+--- a/runtime/core/trophy.c
++++ b/runtime/core/trophy.c
+@@ -150,6 +150,20 @@
+ #endif
+ 
+ #ifdef __ANDROID__
++/* Optional profile/accessibility minimum in milliseconds. Preserve the normal
++ * trophy and automatic Platinum presentation times on absent/invalid input. */
++static double accessible_trophy_notice_seconds(double normal) {
++    const char *value = getenv("VITANATIVE_TROPHY_NOTICE_MS");
++    if (!value || !*value) return normal;
++    unsigned ms = 0, digits = 0;
++    while (*value) {
++        if (*value < '0' || *value > '9' || ++digits > 5) return normal;
++        ms = ms * 10u + (unsigned)(*value++ - '0');
++        if (ms > 60000u) return normal;
++    }
++    const double requested = (double)ms / 1000.0;
++    return requested > normal ? requested : normal;
++}
+ extern void overlay_trophy_award(const char *, const char *, double, const char *, int,
+     unsigned, const unsigned char *, size_t);
+ static void post_trophy_award(const Ctx *x, int id, int grade, const char *title,
+@@ -160,7 +174,7 @@
+     snprintf(entry, sizeof entry, "TROP%03d.PNG", id);
+     if (!trp_find(x->trp, x->trp_len, entry, &data, &length)) length = 0;
+     overlay_trophy_award(title, x->defs[id].name[0] ? x->defs[id].name : fallback,
+-        seconds, x->id, id, (unsigned)grade, data, length);
++        accessible_trophy_notice_seconds(seconds), x->id, id, (unsigned)grade, data, length);
+ }
+ #endif
+ 

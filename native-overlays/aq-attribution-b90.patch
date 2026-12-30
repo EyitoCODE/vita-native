@@ -1,0 +1,404 @@
+--- a/runtime/gfx/gfx_dispatch.c
++++ b/runtime/gfx/gfx_dispatch.c
+@@ -31,7 +31,7 @@
+ int waitstats_on(void); uint64_t waitstats_now(void); void waitstats_begin(uint64_t t0); void waitstats_lock(uint64_t t0); void waitstats_held(uint64_t t0);
+ static __thread uint64_t gfx_hold_t0; static __thread int gfx_hold_depth;   /* (RECOMP_WAIT_STATS: this thread's outermost hold of the lock) */   /* (debug/waitstats.c: RECOMP_WAIT_STATS, the time threads queue for this lock) */
+ static __thread int gfx_my_depth;   /* this thread's holds of the lock (any entry point): a drain only from outside it */
+-static void aq_drain(void);         /* (DECKPERF-02, below: the queued draws done first) */
++static void aq_drain(const char *diag_tag);         /* (DECKPERF-02, below: the queued draws done first) */
+ static __thread const char *aq_why;   /* the entry point taking the lock (RECOMP_GFX_ASYNC_STATS: whose drains wait) */
+ static void gfx_lock_take_raw(void) {   /* the lock alone, the queue left running: the window thread's present (it needs the device, not the draws) and the draw worker */
+ 	pthread_once(&gfx_lock_once, gfx_lock_init);
+@@ -40,7 +40,7 @@
+ 	if (!gfx_hold_depth++) gfx_hold_t0 = waitstats_now();
+ 	gfx_my_depth++;
+ }
+-static void gfx_lock_take(void) { if (!gfx_my_depth) aq_drain(); gfx_lock_take_raw(); }
++static void gfx_lock_take(void) { if (!gfx_my_depth) aq_drain(aq_why); gfx_lock_take_raw(); }
+ static void gfx_lock_give(void) { gfx_my_depth--; if (waitstats_on() && !--gfx_hold_depth) waitstats_held(gfx_hold_t0); pthread_mutex_unlock(&gfx_lock); }
+ #define LOCKED(...) do { aq_why = __func__; gfx_lock_take(); gfx_host_depth++; __VA_ARGS__; gfx_host_depth--; gfx_lock_give(); } while (0)
+ /* (DECKPERF-01) the four timed entry points below (scene begin/end, draw, present): while the performance log or the full
+@@ -49,7 +49,7 @@
+  * uncontended it adds no clock read */
+ static void gfx_lock_take_m(void) {
+ 	if (waitstats_on() || !metrics_costs_wanted()) { gfx_lock_take(); return; }
+-	if (!gfx_my_depth) aq_drain();
++	if (!gfx_my_depth) aq_drain(aq_why);
+ 	pthread_once(&gfx_lock_once, gfx_lock_init);
+ 	if (pthread_mutex_trylock(&gfx_lock)) { const uint64_t t0 = now_us(); pthread_mutex_lock(&gfx_lock); metrics_add_lock_wait(now_us() - t0); }
+ 	gfx_my_depth++;
+@@ -248,6 +248,153 @@
+ static pthread_mutex_t aq_m = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t aq_work = PTHREAD_COND_INITIALIZER, aq_done = PTHREAD_COND_INITIALIZER;
+ static int aq_sleeping, aq_started;
+ static __thread int aq_is_worker;
++/* Private one-launch attribution. No queue policy change. Disabled path has
++ * no diagnostic timestamps, allocation, logging or extra mutex acquisition.
++ * Existing aq_m protects aggregate counters; timestamps in separate ring slots
++ * follow the existing producer/head and consumer/tail ownership rules. */
++#define AQ_DIAG_FRAMES 30u
++#define AQ_DIAG_MAX_FRAMES 900u
++#define AQ_DIAG_MAX_US 30000000ull
++#define AQ_DIAG_ARM_US 600000000ull
++#define AQ_DIAG_OPS 4
++#define AQ_DIAG_TAGS 9
++typedef struct { uint64_t n, backlog, max, blocked, us, overshoot; } AqDDrain;
++typedef struct { uint64_t n, prefix, done; } AqDLatency;
++typedef struct {
++    uint64_t pushed, consumed, high, hist[6], full_n, full_us;
++    uint64_t empty_n, empty_us, batches, batch_items, worker_wall, worker_cpu, cpu_n, lock_wait, hold;
++    AqDDrain drain[AQ_DIAG_TAGS];
++    AqDLatency latency[AQ_DIAG_OPS];
++} AqDiag;
++static AqDiag aq_diag;
++static uint64_t aq_diag_stamp[AQ_N], aq_diag_start_us, aq_diag_last_us;
++static uint64_t aq_diag_last_frame, aq_diag_serial, aq_diag_frame, aq_diag_generation;
++static pthread_mutex_t aq_diag_present_lock=PTHREAD_MUTEX_INITIALIZER;
++static int aq_diag_active, aq_diag_once, aq_diag_allowed = -1;
++static int aq_diag_live(void) { return __atomic_load_n(&aq_diag_active,__ATOMIC_ACQUIRE); }
++static void aq_diag_stop(void) { __atomic_store_n(&aq_diag_active,0,__ATOMIC_RELEASE); }
++static int aq_diag_sample_live(void) {
++    if(!aq_diag_live())return 0;
++    if(metrics_gpu_attribution_generation()!=aq_diag_generation){aq_diag_stop();return 0;}
++    return 1;
++}
++/* The active epoch's immutable fields are release-published. Every sampled
++ * clock boundary checks generation; any in-flight observation is discarded on
++ * expiry/cancellation, including a long renderer-lock-held batch. */
++static int aq_diag_gate(uint64_t observed) {
++    if(!aq_diag_sample_live())return 0;
++    if(observed<aq_diag_start_us || observed-aq_diag_start_us>=AQ_DIAG_MAX_US || !metrics_perflog_on()){
++        aq_diag_stop();return 0;
++    }
++    return 1;
++}
++static int aq_diag_permission(void) {
++    int v=__atomic_load_n(&aq_diag_allowed,__ATOMIC_ACQUIRE);
++    if(v<0){
++#ifdef __ANDROID__
++        const char *e=getenv("VITANATIVE_GPU_ATTRIBUTION_ONCE");
++#else
++        const char *e=getenv("RECOMP_GPU_QUEUE_DIAG");
++#endif
++        int n=e && !strcmp(e,"1");
++        if(__atomic_compare_exchange_n(&aq_diag_allowed,&v,n,0,__ATOMIC_RELEASE,__ATOMIC_ACQUIRE))v=n;
++    }
++    return v;
++}
++static uint64_t aq_diag_cpu(void) {
++#ifdef CLOCK_THREAD_CPUTIME_ID
++    struct timespec t;
++    if (!clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t))
++        return (uint64_t)t.tv_sec*1000000ull+(uint64_t)t.tv_nsec/1000ull;
++#endif
++    return UINT64_MAX;
++}
++static unsigned aq_diag_tag(const char *tag) {
++    if (!tag) return 8;
++    if (!strcmp(tag,"gfx_async_settle")) return 0;
++    if (!strcmp(tag,"gfx_present") || !strcmp(tag,"present_scene_wait")) return 1;
++    if (!strcmp(tag,"gfx_guest_reading")) return 2;
++    if (!strcmp(tag,"gfx_guest_writing")) return 3;
++    if (!strcmp(tag,"gfx_guest_written")) return 4;
++    if (!strcmp(tag,"vis_poller") || !strcmp(tag,"gfx_vis_settle") || !strcmp(tag,"gfx_kick_defer")) return 5;
++    if (!strcmp(tag,"gfx_transfer_downscale")) return 6;
++    if (!strcmp(tag,"gfx_sync_to_guest")) return 7;
++    return 8;
++}
++static void aq_diag_push(uint64_t head, uint64_t backlog, int op) {
++    /* Called under aq_m before signal/publication. Each low frequency op and
++     * 1/16 draws are timestamped; counts/histogram cover every push. */
++    const int sample=op!=0 || !(head&15u);
++    const uint64_t stamp=sample&&aq_diag_sample_live()?now_us():0;
++    if(sample && !aq_diag_gate(stamp))return;
++    aq_diag.pushed++;
++    if (backlog > aq_diag.high) aq_diag.high=backlog;
++    unsigned bin=backlog<=1?0:backlog<=8?1:backlog<=32?2:backlog<=128?3:backlog<=512?4:5;
++    aq_diag.hist[bin]++;
++    aq_diag_stamp[head%AQ_N]=stamp;
++}
++static int aq_diag_append(char *buf,size_t cap,size_t *off,const char *key,uint64_t value) {
++    int n=snprintf(buf+*off,cap-*off," %s=%llu",key,(unsigned long long)value);
++    if(n<0 || (size_t)n>=cap-*off)return 0;
++    *off+=(size_t)n;return 1;
++}
++/* Separate diagnostic observation serial, not the existing presented
++ * variable (which we do not change or assume single-threaded). Mutex used
++ * solely by authorized active presenters; release before metrics writer. */
++static void aq_diag_present(void) {
++    if(!aq_diag_permission() || __atomic_load_n(&aq_diag_once,__ATOMIC_ACQUIRE)==2)return;
++    const uint64_t arm=metrics_gpu_attribution_arm_us(); /* cached after first authorized renderer observation */
++    if(!metrics_perflog_on()&&!__atomic_load_n(&aq_diag_once,__ATOMIC_ACQUIRE))return;
++    pthread_mutex_lock(&aq_diag_present_lock);
++    if(aq_diag_once==2){pthread_mutex_unlock(&aq_diag_present_lock);return;}
++    if(!metrics_perflog_on()){
++        aq_diag_stop();__atomic_store_n(&aq_diag_once,2,__ATOMIC_RELEASE);pthread_mutex_unlock(&aq_diag_present_lock);return;
++    }
++    if(aq_diag_once&&!aq_diag_sample_live()){__atomic_store_n(&aq_diag_once,2,__ATOMIC_RELEASE);pthread_mutex_unlock(&aq_diag_present_lock);return;}
++    uint64_t now=now_us();
++    if(!aq_diag_once){
++        uint64_t gen=metrics_gpu_attribution_begin();
++        if(!arm||now<arm||now-arm>=AQ_DIAG_ARM_US||gen==UINT64_MAX){
++            __atomic_store_n(&aq_diag_once,2,__ATOMIC_RELEASE);pthread_mutex_unlock(&aq_diag_present_lock);return;
++        }
++        pthread_mutex_lock(&aq_m);
++        aq_diag_generation=gen;aq_diag_start_us=aq_diag_last_us=now;aq_diag_frame=aq_diag_last_frame=1;
++        __atomic_store_n(&aq_diag_active,1,__ATOMIC_RELEASE);__atomic_store_n(&aq_diag_once,1,__ATOMIC_RELEASE);
++        pthread_mutex_unlock(&aq_m);pthread_mutex_unlock(&aq_diag_present_lock);return;
++    }
++    uint64_t frame=++aq_diag_frame;
++    if(!aq_diag_gate(now)||now<aq_diag_last_us||frame>=AQ_DIAG_MAX_FRAMES){
++        aq_diag_stop();__atomic_store_n(&aq_diag_once,2,__ATOMIC_RELEASE);pthread_mutex_unlock(&aq_diag_present_lock);return;
++    }
++    if(frame-aq_diag_last_frame<AQ_DIAG_FRAMES){pthread_mutex_unlock(&aq_diag_present_lock);return;}
++    AqDiag a;uint64_t h,t;
++    pthread_mutex_lock(&aq_m);
++    now=now_us();
++    if(!aq_diag_gate(now)){__atomic_store_n(&aq_diag_once,2,__ATOMIC_RELEASE);pthread_mutex_unlock(&aq_m);pthread_mutex_unlock(&aq_diag_present_lock);return;}
++    a=aq_diag;memset(&aq_diag,0,sizeof aq_diag);h=aq_head;t=__atomic_load_n(&aq_tail,__ATOMIC_ACQUIRE);
++    pthread_mutex_unlock(&aq_m);
++    const uint64_t serial=++aq_diag_serial,from_frame=aq_diag_last_frame,from_us=aq_diag_last_us,generation=aq_diag_generation;
++    aq_diag_last_frame=frame;aq_diag_last_us=now;
++    pthread_mutex_unlock(&aq_diag_present_lock);
++    char line[4096];size_t off=0;line[0]=0;
++#define AD(k,v) do{if(!aq_diag_append(line,sizeof line,&off,(k),(v)))return;}while(0)
++    AD("serial",serial);AD("from_frame",from_frame);AD("to_frame",frame);AD("from_us",from_us);AD("to_us",now);
++    AD("worker_started",__atomic_load_n(&aq_started,__ATOMIC_ACQUIRE));AD("head",h);AD("tail",t);AD("push",a.pushed);AD("consume",a.consumed);AD("queue_high",a.high);
++    for(unsigned i=0;i<6;i++){char key[20];snprintf(key,sizeof key,"qhist%u",i);AD(key,a.hist[i]);}
++    AD("full_n",a.full_n);AD("full_us",a.full_us);AD("empty_n",a.empty_n);AD("empty_us",a.empty_us);
++    AD("batches",a.batches);AD("batch_items",a.batch_items);AD("worker_wall_us",a.worker_wall);AD("worker_cpu_us",a.worker_cpu);AD("cpu_n",a.cpu_n);AD("lock_wait_us",a.lock_wait);AD("hold_us",a.hold);
++    for(unsigned i=0;i<AQ_DIAG_TAGS;i++){char key[24];AqDDrain *d=&a.drain[i];
++        snprintf(key,sizeof key,"dr%u_n",i);AD(key,d->n);snprintf(key,sizeof key,"dr%u_backlog",i);AD(key,d->backlog);
++        snprintf(key,sizeof key,"dr%u_max",i);AD(key,d->max);snprintf(key,sizeof key,"dr%u_block",i);AD(key,d->blocked);
++        snprintf(key,sizeof key,"dr%u_us",i);AD(key,d->us);snprintf(key,sizeof key,"dr%u_overshoot",i);AD(key,d->overshoot);
++    }
++    for(unsigned i=0;i<AQ_DIAG_OPS;i++){char key[24];AqDLatency *l=&a.latency[i];
++        snprintf(key,sizeof key,"op%u_n",i);AD(key,l->n);snprintf(key,sizeof key,"op%u_prefix_us",i);AD(key,l->prefix);
++        snprintf(key,sizeof key,"op%u_done_us",i);AD(key,l->done);
++    }
++#undef AD
++    metrics_set_aq_detail(generation,serial,line+1);
++}
+ static int aq_on(void) {
+ 	static int on = -1;
+ 	if (on < 0) { const char *e = getenv("RECOMP_GFX_ASYNC"), *h = getenv("RECOMP_HEADLESS");
+@@ -260,15 +407,45 @@
+ 	for (;;) {
+ 		pthread_mutex_lock(&aq_m);
+ 		uint64_t t = __atomic_load_n(&aq_tail, __ATOMIC_RELAXED);
+-		while (aq_head == t) { pthread_cond_broadcast(&aq_done); aq_sleeping = 1; pthread_cond_wait(&aq_work, &aq_m); aq_sleeping = 0; }
++		while (aq_head == t) {
++            uint64_t empty0=aq_diag_sample_live()?now_us():0;
++            if(empty0&&!aq_diag_gate(empty0))empty0=0;
++            pthread_cond_broadcast(&aq_done); aq_sleeping = 1; pthread_cond_wait(&aq_work, &aq_m); aq_sleeping = 0;
++            if(empty0 && aq_diag_sample_live()){uint64_t n=now_us();if(aq_diag_gate(n)){aq_diag.empty_n++;aq_diag.empty_us+=n-empty0;}}
++        }
+ 		const uint64_t h = aq_head;
+-		pthread_mutex_unlock(&aq_m);
++        const uint64_t first=t;
++        const int diag=aq_diag_sample_live() && aq_diag_gate(now_us());
++        pthread_mutex_unlock(&aq_m);
+ 		const int m = metrics_on(); const uint64_t t0 = m ? now_us() : 0;
+-		gfx_lock_take_raw(); gfx_host_depth++;
+-		for (; t < h; t++) { const AqItem *it = &aq[t % AQ_N]; switch (it->op) { case 0: draw_body(&it->u.d); if (m) metrics_add_draw(); break; case 1: begin_body(&it->u.t); if (m) metrics_add_scene(); break; case 2: end_body(); break; default: kick_body(&it->u.k); } __atomic_store_n(&aq_tail, t + 1, __ATOMIC_RELEASE); }
+-		gfx_host_depth--; gfx_lock_give();
+-		if (m) metrics_add_render(now_us() - t0);
+-		pthread_mutex_lock(&aq_m); pthread_cond_broadcast(&aq_done); pthread_mutex_unlock(&aq_m);
++		AqDLatency lat[AQ_DIAG_OPS];
++        if(diag)memset(lat,0,sizeof lat);
++        const uint64_t w0=diag&&aq_diag_sample_live()?now_us():0, c0=w0&&aq_diag_gate(w0)?aq_diag_cpu():UINT64_MAX;
++        gfx_lock_take_raw(); gfx_host_depth++;
++        uint64_t l0=w0&&aq_diag_sample_live()?now_us():0;
++        if(l0&&!aq_diag_gate(l0))l0=0;
++        for (; t < h; t++) {
++            const AqItem *it = &aq[t % AQ_N];
++            uint64_t stamp=diag?aq_diag_stamp[t%AQ_N]:0;
++            const int op=it->op;
++            const uint64_t prefix=stamp&&aq_diag_sample_live()?now_us():0;
++            if(!prefix||!aq_diag_gate(prefix))stamp=0;
++            switch (op) { case 0: draw_body(&it->u.d); if (m) metrics_add_draw(); break; case 1: begin_body(&it->u.t); if (m) metrics_add_scene(); break; case 2: end_body(); break; default: kick_body(&it->u.k); }
++            if(stamp && op>=0 && op<AQ_DIAG_OPS && aq_diag_sample_live()){uint64_t done=now_us();if(aq_diag_gate(done)&&prefix>=stamp && done>=prefix){lat[op].n++;lat[op].prefix+=prefix-stamp;lat[op].done+=done-stamp;}}
++            __atomic_store_n(&aq_tail, t + 1, __ATOMIC_RELEASE);
++        }
++        const uint64_t l1=l0&&aq_diag_sample_live()?now_us():0;
++        gfx_host_depth--; gfx_lock_give();
++        const uint64_t w1=l1&&aq_diag_gate(l1)?now_us():0, c1=w1&&aq_diag_gate(w1)?aq_diag_cpu():UINT64_MAX;
++        if (m) metrics_add_render(now_us() - t0);
++        pthread_mutex_lock(&aq_m);
++        if(diag && w0 && l0 && l1 && w1 && aq_diag_sample_live()){
++            aq_diag.consumed+=h-first;aq_diag.batches++;aq_diag.batch_items+=h-first;
++            aq_diag.worker_wall+=w1-w0;aq_diag.lock_wait+=l0-w0;aq_diag.hold+=l1-l0;
++            if(c0!=UINT64_MAX && c1!=UINT64_MAX && c1>=c0){aq_diag.worker_cpu+=c1-c0;aq_diag.cpu_n++;}
++            for(unsigned i=0;i<AQ_DIAG_OPS;i++){aq_diag.latency[i].n+=lat[i].n;aq_diag.latency[i].prefix+=lat[i].prefix;aq_diag.latency[i].done+=lat[i].done;}
++        }
++        pthread_cond_broadcast(&aq_done); pthread_mutex_unlock(&aq_m);
+ 	}
+ 	return 0;
+ }
+@@ -293,11 +470,17 @@
+ }
+ static void aq_push(int op, const void *v) {
+ 	pthread_mutex_lock(&aq_m);
+-	while (aq_head - __atomic_load_n(&aq_tail, __ATOMIC_ACQUIRE) >= AQ_N) { pthread_cond_signal(&aq_work); pthread_cond_wait(&aq_done, &aq_m); }
++	uint64_t full0=0;
++    while (aq_head - __atomic_load_n(&aq_tail, __ATOMIC_ACQUIRE) >= AQ_N) {
++        if(!full0 && aq_diag_sample_live()){full0=now_us();if(!aq_diag_gate(full0))full0=0;}
++        pthread_cond_signal(&aq_work); pthread_cond_wait(&aq_done, &aq_m);
++    }
++    if(full0 && aq_diag_sample_live()){uint64_t n=now_us();if(aq_diag_gate(n)){aq_diag.full_n++;aq_diag.full_us+=n-full0;}}
+ 	AqItem *it = &aq[aq_head % AQ_N]; it->op = op;
+ 	if (op == 0) it->u.d = *(const GfxDraw *)v; else if (op == 1) it->u.t = *(const GfxTarget *)v; else if (op == 3) it->u.k = *(const AqKick *)v;
+-	aq_head++;
+-	if (aq_sleeping) pthread_cond_signal(&aq_work);
++	if(aq_diag_sample_live()) aq_diag_push(aq_head,aq_head+1-__atomic_load_n(&aq_tail,__ATOMIC_ACQUIRE),op);
++    aq_head++;
++    if (aq_sleeping) pthread_cond_signal(&aq_work);
+ 	pthread_mutex_unlock(&aq_m);
+ }
+ /* RECOMP_GFX_ASYNC_STATS=1: per entry point, its drains a frame, how many found draws still queued, and the time waited --
+@@ -320,14 +503,21 @@
+ 	for (int i = 0; i < aq_nst; i++) aq_st[i].n = aq_st[i].waited = aq_st[i].us = 0;
+ 	pthread_mutex_unlock(&aq_st_m);
+ }
+-static void aq_drain(void) {   /* the draws queued so far (by any thread) done; not from the worker, not under the lock */
++static void aq_drain(const char *diag_tag) {   /* the draws queued so far (by any thread) done; not from the worker, not under the lock */
+ 	if (!__atomic_load_n(&aq_started, __ATOMIC_ACQUIRE) || aq_is_worker) return;
+ 	const int st = aq_stats_on(); const uint64_t t0 = st ? now_us() : 0; int waited = 0;
+ 	pthread_mutex_lock(&aq_m);
+ 	const uint64_t want = aq_head;
+-	while (__atomic_load_n(&aq_tail, __ATOMIC_ACQUIRE) < want) { waited = 1; if (aq_sleeping) pthread_cond_signal(&aq_work); pthread_cond_wait(&aq_done, &aq_m); }
+-	pthread_mutex_unlock(&aq_m);
+-	if (st) aq_stat(aq_why, waited, waited ? now_us() - t0 : 0);
++    const int diag=aq_diag_sample_live();
++    const uint64_t backlog=diag?want-__atomic_load_n(&aq_tail,__ATOMIC_ACQUIRE):0;
++    const uint64_t d0=diag && backlog?now_us():0;
++    while (__atomic_load_n(&aq_tail, __ATOMIC_ACQUIRE) < want) { waited = 1; if (aq_sleeping) pthread_cond_signal(&aq_work); pthread_cond_wait(&aq_done, &aq_m); }
++	if(diag && aq_diag_sample_live()){
++        AqDDrain *d=&aq_diag.drain[aq_diag_tag(diag_tag)];d->n++;d->backlog+=backlog;if(backlog>d->max)d->max=backlog;
++        if(waited){d->blocked++;if(d0&&aq_diag_sample_live()){uint64_t n=now_us();if(aq_diag_gate(n))d->us+=n-d0;}d->overshoot+=__atomic_load_n(&aq_tail,__ATOMIC_ACQUIRE)-want;}
++    }
++    pthread_mutex_unlock(&aq_m);
++    if (st) aq_stat(aq_why, waited, waited ? now_us() - t0 : 0);
+ }
+ static pthread_once_t aq_once = PTHREAD_ONCE_INIT;   /* the worker, started by the first queued op */
+ static int aq_scenes_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("RECOMP_GFX_ASYNC_SCENES"); on = !(e && *e == '0'); } return on; }
+@@ -338,7 +528,7 @@
+ 	aq_push(op, v); return 1;
+ }
+ int gfx_async_on(void) { return aq_on() && aq_scenes_on() && __atomic_load_n(&aq_started, __ATOMIC_ACQUIRE); }
+-void gfx_async_settle(void) { if (!gfx_my_depth) aq_drain(); }   /* sceGpuSignalWait: waiting for the GPU = for the worker */
++void gfx_async_settle(void) { if (!gfx_my_depth) aq_drain("gfx_async_settle"); }   /* sceGpuSignalWait: waiting for the GPU = for the worker */
+ void gfx_draw(const GfxDraw *d) {
+ 	video_sync_draw(d);
+ 	if (gfx_prim_kind(d->prim) == GFX_PRIM_POINTS) point_draw_seen(d);
+@@ -448,4 +638,5 @@
+ 		if (gpu_backend()) gfx_gpu_present(base, width, height, pitch, format);
+ 		else gfx_soft_present(base, width, height, pitch, format));
+ 	if (m) metrics_add_render(now_us() - t0);
++	aq_diag_present();
+ }
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -219,6 +219,62 @@
+     gpu_scene_serial++;gpu_scene_at=now_us();
+     pthread_mutex_unlock(&mx);
+ }
++/* Shared one-launch host attribution epoch. Off transitions are durable
++ * even when no diagnostic sample occurred while logging was off. */
++static uint64_t attribution_off_gen, attribution_arm, attribution_token;
++uint64_t metrics_gpu_attribution_generation(void){
++    return __atomic_load_n(&attribution_off_gen,__ATOMIC_ACQUIRE);
++}
++uint64_t metrics_gpu_attribution_arm_us(void){
++    uint64_t a=__atomic_load_n(&attribution_arm,__ATOMIC_ACQUIRE);
++    if(!a){
++        uint64_t n=plat_now_us();
++        if(!n)return 0;
++        if(__atomic_compare_exchange_n(&attribution_arm,&a,n,0,__ATOMIC_RELEASE,__ATOMIC_ACQUIRE))a=n;
++    }
++    return a;
++}
++uint64_t metrics_gpu_attribution_begin(void){
++    if(!metrics_perflog_on())return UINT64_MAX;
++    uint64_t g=metrics_gpu_attribution_generation(), expected=0;
++    if(g==UINT64_MAX)return UINT64_MAX;
++    uint64_t token=g+1;
++    if(!__atomic_compare_exchange_n(&attribution_token,&expected,token,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)&&expected!=token)return UINT64_MAX;
++    return metrics_perflog_on()&&metrics_gpu_attribution_generation()==g?g:UINT64_MAX;
++}
++/* Bounded numeric-only AQ and GPU submit observations; no renderer calls
++ * under mx. Sender serial prevents out-of-order concurrent publications.
++ * An old generation is also rejected at the writer. */
++static char aq_detail[4096];
++static uint64_t aq_detail_serial,aq_detail_written,aq_detail_at,aq_detail_gen;
++static char gpu_submit_detail[4096];
++static uint64_t gpu_submit_detail_serial,gpu_submit_detail_written,gpu_submit_detail_at,gpu_submit_detail_gen;
++static int attribution_line_ok(const char *line,size_t cap,size_t *len){
++    if(!line)return 0;
++    size_t n=strnlen(line,cap);
++    if(!n||n>=cap)return 0;
++    for(size_t i=0;i<n;i++){
++        unsigned char c=(unsigned char)line[i];
++        if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||c=='_'||c=='='||c==' '))return 0;
++    }
++    *len=n;return 1;
++}
++void metrics_set_aq_detail(uint64_t generation,uint64_t serial,const char *line) {
++    size_t n;if(!serial||!attribution_line_ok(line,sizeof aq_detail,&n))return;
++    pthread_mutex_lock(&mx);
++    if(serial>aq_detail_serial&&generation==metrics_gpu_attribution_generation()&&__atomic_load_n(&attribution_token,__ATOMIC_ACQUIRE)==generation+1&&metrics_perflog_on()){
++        memcpy(aq_detail,line,n+1);aq_detail_serial=serial;aq_detail_at=now_us();aq_detail_gen=generation;
++    }
++    pthread_mutex_unlock(&mx);
++}
++void metrics_set_gpu_submit_detail(uint64_t generation,uint64_t serial,const char *line) {
++    size_t n;if(!serial||!attribution_line_ok(line,sizeof gpu_submit_detail,&n))return;
++    pthread_mutex_lock(&mx);
++    if(serial>gpu_submit_detail_serial&&generation==metrics_gpu_attribution_generation()&&__atomic_load_n(&attribution_token,__ATOMIC_ACQUIRE)==generation+1&&metrics_perflog_on()){
++        memcpy(gpu_submit_detail,line,n+1);gpu_submit_detail_serial=serial;gpu_submit_detail_at=now_us();gpu_submit_detail_gen=generation;
++    }
++    pthread_mutex_unlock(&mx);
++}
+ static char gpu_fetch_detail[1536];
+ static uint64_t gpu_fetch_serial,gpu_fetch_written,gpu_fetch_at;
+ void metrics_set_gpu_fetch_detail(const char *line){
+@@ -275,7 +331,10 @@
+ 	}
+ 	return v;
+ }
+-void metrics_perflog_set(int on) { __atomic_store_n(&perflog_v, on ? 1 : 0, __ATOMIC_RELAXED); }
++void metrics_perflog_set(int on) {
++    __atomic_store_n(&perflog_v,on?1:0,__ATOMIC_RELAXED);
++    if(!on&&__atomic_load_n(&attribution_token,__ATOMIC_ACQUIRE))__atomic_add_fetch(&attribution_off_gen,1,__ATOMIC_RELEASE);
++}
+ int metrics_costs_wanted(void) { return metrics_osd_level() == 2 || metrics_perflog_on(); }
+ static int win_w, win_h;
+ void metrics_set_window_size(int w, int h) { win_w = w; win_h = h; }   /* (two ints, read once a second: no lock) */
+@@ -611,6 +670,14 @@
+         if(c>0)plog_bytes+=(unsigned long)c;
+     }
+     plog_scene_eligibility();
++    if(aq_detail_serial!=aq_detail_written&&aq_detail_at>=plog_t0&&aq_detail_gen==metrics_gpu_attribution_generation()){
++        aq_detail_written=aq_detail_serial;int c=fprintf(plog,"# aq-queue-v1 t_s=%.1f %s\n",(aq_detail_at-plog_t0)/1e6,aq_detail);
++        if(c>0)plog_bytes+=(unsigned long)c;
++    }
++    if(gpu_submit_detail_serial!=gpu_submit_detail_written&&gpu_submit_detail_at>=plog_t0&&gpu_submit_detail_gen==metrics_gpu_attribution_generation()){
++        gpu_submit_detail_written=gpu_submit_detail_serial;int c=fprintf(plog,"# gpu-submit-v1 t_s=%.1f %s\n",(gpu_submit_detail_at-plog_t0)/1e6,gpu_submit_detail);
++        if(c>0)plog_bytes+=(unsigned long)c;
++    }
+     if(gpu_ds_serial!=gpu_ds_written&&gpu_ds_at>=plog_t0){
+         gpu_ds_written=gpu_ds_serial;int c=fprintf(plog,"# ds-fence-split-v1 t_s=%.1f %s\n",(gpu_ds_at-plog_t0)/1e6,gpu_ds_detail);
+         if(c>0)plog_bytes+=(unsigned long)c;
+--- a/runtime/core/metrics.h
++++ b/runtime/core/metrics.h
+@@ -114,6 +114,11 @@
+ void metrics_set_gpu_fetch_detail(const char *line);
+ void metrics_set_gpu_ds_detail(const char *line);
+ void metrics_set_gpu_scene_eligibility(const char *line);
++__attribute__((visibility("hidden"))) void metrics_set_aq_detail(uint64_t generation,uint64_t serial,const char *line);
++__attribute__((visibility("hidden"))) void metrics_set_gpu_submit_detail(uint64_t generation,uint64_t serial,const char *line);
++__attribute__((visibility("hidden"))) uint64_t metrics_gpu_attribution_generation(void);
++__attribute__((visibility("hidden"))) uint64_t metrics_gpu_attribution_arm_us(void);
++__attribute__((visibility("hidden"))) uint64_t metrics_gpu_attribution_begin(void);
+ void metrics_perflog_set(int on);   /* the menu's toggle (the caller saves the setting "perf_log") */
+ int metrics_perflog_path(char *buf, int n);   /* "perflog/<file>" of the current file once it exists (0: none yet) */
+ int metrics_costs_wanted(void);   /* the renderer should collect its per-frame costs: the full overlay or the log */

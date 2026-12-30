@@ -25,9 +25,51 @@ final class HostedBuildStorage {
         this.build = build;
     }
 
+    void prepared(Uri uri, boolean restore, String profile, String review) throws Exception {
+        String title = build.titleId;
+        if (!"content".equals(uri.getScheme()) || !GameRemoval.localPath(context.getFilesDir().toPath(),
+                build.root.resolve("save.lock"))) throw new IOException("Select a document and reconnect game storage.");
+        try (var lock = new HostedSaves(context.getFilesDir(), title, profile).openPatchBuildSession()) {
+            var edition = PreparedPlay.recordedEdition(build.root, title);
+            long updated = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime;
+            if (edition == null || !PreparedPlay.matchesInstall(edition, updated, PreparedBuildRequest.launchCompatibility(context))
+                    || !review.equals(PreparedBuildBackup.review(build.root, edition, restore)))
+                throw new IOException("The reviewed build changed or is incompatible with this installation.");
+            PreparedBuildRequest.Checkpoint current = () -> {
+                if (!profile.equals(UserProfiles.activeId(context)) || AndroidBuildService.building(title)
+                        || AndroidBuildService.queued(title) || GameDataStorage.unavailable(build)
+                        || !build.modules.equals(PreparedPlay.modules(build.root)) || Thread.currentThread().isInterrupted())
+                    throw new IOException("The title, profile or storage changed. Review the transfer again.");
+            };
+            current.check();
+            String identity = PreparedBuildBackup.identity(build.root, edition, restore);
+            current.check();
+            var resolver = context.getContentResolver();
+            if (restore) {
+                try (var input = resolver.openInputStream(uri)) {
+                    if (input == null) throw new IOException("Could not read the prepared backup.");
+                    PreparedBuildBackup.restore(input, build.root, edition, identity, mac(false), current);
+                }
+                new VitaNativeStorage(context).syncPreparedSelectionLocked(title);
+            } else {
+                var key = mac(true);
+                try (var output = resolver.openOutputStream(uri, "wt")) {
+                    if (output == null) throw new IOException("Could not open the backup destination.");
+                    HostedBuildArchive.write(output, build.modules, identity, key);
+                }
+                try (var input = resolver.openInputStream(uri)) {
+                    if (input == null) throw new IOException("Could not verify the exported copy. Keep the local build.");
+                    HostedBuildArchive.readPrepared(input, null, identity, mac(false), 2L << 30);
+                }
+            }
+        }
+    }
+
     void perform(Action action, Uri uri) throws Exception {
         // Gameplay, the builder and file management share the same title lock.
         try (var session = new HostedSaves(context.getFilesDir(), build.titleId).openSession()) {
+            if (PreparedPlay.ownsSlot(build.root) || !build.modules.equals(build.root.resolve("modules")))
+                throw new IOException("Use the prepared build transfer for this title.");
             if (action == Action.IMPORT) {
                 restore(uri);
                 new VitaNativeStorage(context).syncBuildLocked(build);

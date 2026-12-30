@@ -36,17 +36,15 @@ final class DualSenseProbe extends Dialog implements InputManager.InputDeviceLis
         page.setOrientation(LinearLayout.VERTICAL);
         int padding = Math.round(16 * activity.getResources().getDisplayMetrics().density);
         page.setPadding(padding, padding, padding, padding);
-        var instructions = new TextView(activity);
-        instructions.setText("Connect one DualSense. Press a face button, slide a finger on the touchpad, "
-                + "lift it, then try two fingers. Reopen this check to compare Bluetooth and USB. "
-                + "Results stay on this screen.");
-        page.addView(instructions);
-        result = new TextView(activity);
-        result.setPadding(0, padding, 0, padding);
+        var instructions=DiagnosticPresentationUi.card(page,"Input check");
+        DiagnosticPresentationUi.label(instructions,"Connect one DualSense. Press a face button, slide a finger on the touchpad, "
+                +"lift it, then try two fingers. Reopen this check to compare Bluetooth and USB. Results stay on this screen.",15,BrandColors.TEXT,false,false);
+        var observations=DiagnosticPresentationUi.card(page,"Android observations");
+        result=DiagnosticPresentationUi.label(observations,"",15,BrandColors.TEXT,false,false);
         result.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        page.addView(result);
         var close = new Button(activity);
         close.setText("Close");
+        close.setMinHeight(DiagnosticPresentationUi.dp(activity,48));
         close.setOnClickListener(v -> dismiss());
         page.addView(close);
         var scroll = new ScrollView(activity);

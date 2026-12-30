@@ -17,7 +17,9 @@ import java.util.UUID;
 public final class GameDataStorage {
     private static final LinkOption NO_FOLLOW = LinkOption.NOFOLLOW_LINKS;
     private static final String VOLUME_PROVIDER = "com.android.externalstorage.documents";
-    private static final String[] MOUNTS = {"app0", "addcont0"};
+    static final String ENABLED_ADDONS = "addcont0", DISABLED_ADDONS = "addcont-disabled";
+    private static final String[] PLAY_MOUNTS = {"app0", ENABLED_ADDONS};
+    private static final String[] MOUNTS = {"app0", ENABLED_ADDONS, DISABLED_ADDONS};
 
     private GameDataStorage() {}
 
@@ -54,7 +56,8 @@ public final class GameDataStorage {
     }
 
     static boolean unavailable(HostedBuild build) {
-        for (String mount : MOUNTS) {
+        // Disabled add-ons are not required to play the base game.
+        for (String mount : PLAY_MOUNTS) {
             Path path = build.fs.resolve(mount);
             if (Files.isSymbolicLink(path) && !Files.isDirectory(path)) return true;
         }
@@ -75,11 +78,17 @@ public final class GameDataStorage {
     static void relocateLocked(HostedBuild build, Path direct) throws IOException {
         recoverMountsLocked(build);
         requireAvailable(build);
+        // Before a storage move inspect both add-on mounts, including disabled
+        // files; never silently leave an unavailable retained copy behind.
+        readAddonDirectory(build, ENABLED_ADDONS);
+        readAddonDirectory(build, DISABLED_ADDONS);
         for (String mount : MOUNTS) {
             Path source = build.fs.resolve(mount);
             if (!Files.isDirectory(source)) continue;
             boolean linked = Files.isSymbolicLink(source);
             if (direct == null && !linked || onSelectedDrive(build, mount, direct)) continue;
+            if (direct != null && direct.startsWith(source.toRealPath()))
+                throw new IOException("Choose a destination outside the existing game data.");
             Path stage = direct == null ? Files.createTempDirectory(build.fs, ".internal-data-")
                     : Files.createTempDirectory(titleDirectory(direct, build.titleId), ".incoming-");
             try {
@@ -97,7 +106,7 @@ public final class GameDataStorage {
 
     /** Stage large inputs directly beside their destination. The compiler's tools and outputs have their own private staging. */
     public static Path stageApp(Context context, String title, Path privateWork) throws IOException {
-        Path direct = directRoot(context, new VitaNativeStorage(context).location());
+        Path direct = new VitaNativeStorage(context).gameRoot(title);
         if (direct == null) Files.createDirectories(privateWork);
         return direct == null ? Files.createTempDirectory(privateWork, "app0-")
                 : Files.createTempDirectory(titleDirectory(direct, title), ".incoming-");
@@ -112,20 +121,79 @@ public final class GameDataStorage {
         install(stage, build.fs.resolve("app0"), !stage.startsWith(context.getFilesDir().toPath()));
     }
 
-    static Path addonDirectoryLocked(Context context, HostedBuild build) throws IOException {
-        Path direct = directRoot(context, new VitaNativeStorage(context).location());
-        Path installed = build.fs.resolve("addcont0");
+    record AddonDirectories(Path enabled, Path disabled) {}
+
+    /** Resolve only the known app-managed mount. Never follow arbitrary nested links. */
+    static Path readAddonDirectory(HostedBuild build, String name) throws IOException {
+        if (!ENABLED_ADDONS.equals(name) && !DISABLED_ADDONS.equals(name))
+            throw new IOException("Invalid add-on mount.");
+        if (Files.isSymbolicLink(build.fs)) throw new IOException("Invalid runtime filesystem.");
+        Path mount = build.fs.resolve(name);
+        if (Files.notExists(mount, NO_FOLLOW)) return mount;
+        if (!Files.isSymbolicLink(mount)) {
+            if (!Files.isDirectory(mount, NO_FOLLOW)) throw new IOException("Invalid add-on directory.");
+            return mount.toRealPath();
+        }
+        Path target = Files.readSymbolicLink(mount);
+        Path parent = target.getParent();
+        if (!target.isAbsolute() || parent == null || parent.getFileName() == null
+                || !build.titleId.equals(parent.getFileName().toString())
+                || !target.getFileName().toString().matches(name + "(-[a-f0-9-]{36})?")
+                || !Files.isDirectory(target, NO_FOLLOW) || !target.toRealPath().equals(target))
+            throw new IOException("Reconnect the selected add-on storage or check its mount.");
+        return target;
+    }
+
+    static AddonDirectories addonDirectoriesLocked(Context context, HostedBuild build) throws IOException {
+        Path direct = new VitaNativeStorage(context).gameRoot(build.titleId);
         relocateLocked(build, direct);
-        if (!Files.exists(installed) && direct != null) {
+        Path enabled = ensureAddonMount(build, ENABLED_ADDONS, direct);
+        Path disabled = ensureAddonMount(build, DISABLED_ADDONS, direct);
+        if (enabled.equals(disabled)) throw new IOException("The add-on directories overlap.");
+        return new AddonDirectories(enabled, disabled);
+    }
+
+    /** Toggle only the installed add-on folders, never relocate the base game. */
+    static AddonDirectories addonStateDirectoriesLocked(HostedBuild build) throws IOException {
+        recoverMountsLocked(build);
+        requireAvailable(build);
+        Path enabled = readAddonDirectory(build, ENABLED_ADDONS);
+        Path disabled = readAddonDirectory(build, DISABLED_ADDONS);
+        boolean hasEnabled = Files.isDirectory(enabled, NO_FOLLOW), hasDisabled = Files.isDirectory(disabled, NO_FOLLOW);
+        if (!hasEnabled && !hasDisabled) throw new IOException("No installed DLC.");
+        if (!hasEnabled) enabled = createSiblingAddonMount(build, ENABLED_ADDONS, disabled, DISABLED_ADDONS);
+        if (!hasDisabled) disabled = createSiblingAddonMount(build, DISABLED_ADDONS, enabled, ENABLED_ADDONS);
+        if (enabled.equals(disabled) || !enabled.getParent().equals(disabled.getParent()))
+            throw new IOException("Move the active and retained DLC to the same game-storage location before changing their state.");
+        return new AddonDirectories(enabled, disabled);
+    }
+
+    private static Path createSiblingAddonMount(HostedBuild build, String name, Path existing, String existingName)
+            throws IOException {
+        Path mount = build.fs.resolve(name);
+        if (!Files.notExists(mount, NO_FOLLOW)) throw new IOException("The add-on mount changed. Review it again.");
+        if (Files.isSymbolicLink(build.fs.resolve(existingName))) {
+            // Create the empty counterpart on the already-mounted volume, not a
+            // newly selected drive. install() never overwrites an existing folder.
+            Path stage = Files.createTempDirectory(existing.getParent(), ".incoming-");
+            try { install(stage, mount, true); }
+            finally { HostedBuild.remove(stage); }
+        } else Files.createDirectory(mount);
+        return readAddonDirectory(build, name);
+    }
+
+    private static Path ensureAddonMount(HostedBuild build, String name, Path direct) throws IOException {
+        Path mount = build.fs.resolve(name);
+        if (Files.notExists(mount, NO_FOLLOW) && direct != null) {
             Path stage = Files.createTempDirectory(titleDirectory(direct, build.titleId), ".incoming-");
             try {
-                install(stage, installed, true);
+                install(stage, mount, true);
             } finally {
                 HostedBuild.remove(stage);
             }
         }
-        Files.createDirectories(installed);
-        return installed.toRealPath();
+        if (Files.notExists(mount, NO_FOLLOW)) Files.createDirectories(mount);
+        return readAddonDirectory(build, name);
     }
 
     private static Path previous(Path mount) {

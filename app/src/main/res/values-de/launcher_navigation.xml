@@ -1,3 +1,7 @@
 <resources>
     <string name="launcher_navigation">Bibliotheksnavigation</string>
+    <string name="launcher_move_up">Nach oben</string>
+    <string name="launcher_move_down">Nach unten</string>
+    <string name="launcher_move_left">Nach links</string>
+    <string name="launcher_move_right">Nach rechts</string>
 </resources>

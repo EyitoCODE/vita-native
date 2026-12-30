@@ -1,0 +1,281 @@
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -261,6 +261,9 @@
+ #define DEFAULT_SHOULDERS "bumpers"
+ #else
+ #define DEFAULT_SHOULDERS "triggers"
++#endif
++#ifdef __ANDROID__
++static int vita_motion_selected=-1; /* atomically published for guest input routing */
+ #endif
+ static volatile int pad_gyro;               /* the pad has a gyroscope and accelerometer streaming (motion.c) */
+ void motion_feed_accel(const float s[3], uint64_t t_ns); void motion_feed_gyro(const float s[3], uint64_t t_ns);
+@@ -316,7 +319,13 @@
+ 		const char *title = tilt_kind == 2 ? "Slide" : "Balance", *verb = tilt_kind == 2 ? "steer" : "tilt";
+ 		char msg[160];
+ 		if (kbm_on) snprintf(msg, sizeof msg, "[%s] [%s] %s left / right", SDL_GetKeyName(kb_binds[KB_MOVE_LEFT].kc), SDL_GetKeyName(kb_binds[KB_MOVE_RIGHT].kc), verb);
+-		else if (!pad_gyro) snprintf(msg, sizeof msg, "Left stick: %s left / right", verb);
++		else if (
++#ifdef __ANDROID__
++        __atomic_load_n(&vita_motion_selected,__ATOMIC_RELAXED)==0
++#else
++        !pad_gyro
++#endif
++        ) snprintf(msg, sizeof msg, "Left stick: %s left / right", verb);
+ 		else snprintf(msg, sizeof msg, "Tilt the controller to %s", verb);
+ 		overlay_toast_titled(title, msg, 5.0);
+ 	}
+@@ -368,6 +377,90 @@
+ }
+ static volatile int vita_zone_down[4];
+ static int vita_mouse_free;
++/* Device sensors arrive on Android's UI/sensor thread; only SDL's window
++ * thread selects/drains them and feeds the existing guest motion filter. */
++static pthread_mutex_t vita_sensor_lock=PTHREAD_MUTEX_INITIALIZER;
++static float vita_sensor_sample[2][3];
++static uint64_t vita_sensor_ts[2],vita_sensor_arrival[2];
++static int vita_motion_recenter_req;
++extern void motion_set_android_device(int on);
++JNIEXPORT void JNICALL Java_dev_vitanative_library_DeviceMotionBridge_submit(JNIEnv *env,jclass cls,jint kind,jfloat x,jfloat y,jfloat z,jlong ts){
++    (void)env;(void)cls;if(kind<0||kind>1||ts<=0||!isfinite(x)||!isfinite(y)||!isfinite(z))return;
++    if(fabsf(x)>200||fabsf(y)>200||fabsf(z)>200)return;
++    pthread_mutex_lock(&vita_sensor_lock);
++    vita_sensor_sample[kind][0]=x;vita_sensor_sample[kind][1]=y;vita_sensor_sample[kind][2]=z;
++    vita_sensor_ts[kind]=(uint64_t)ts;vita_sensor_arrival[kind]=now_us();
++    pthread_mutex_unlock(&vita_sensor_lock);
++}
++JNIEXPORT void JNICALL Java_dev_vitanative_library_DeviceMotionBridge_reset(JNIEnv *env,jclass cls){
++    (void)env;(void)cls;pthread_mutex_lock(&vita_sensor_lock);
++    memset(vita_sensor_ts,0,sizeof vita_sensor_ts);memset(vita_sensor_arrival,0,sizeof vita_sensor_arrival);
++    pthread_mutex_unlock(&vita_sensor_lock);
++}
++JNIEXPORT void JNICALL Java_dev_vitanative_library_DeviceMotionBridge_recenter(JNIEnv *env,jclass cls){
++    (void)env;(void)cls;__atomic_store_n(&vita_motion_recenter_req,1,__ATOMIC_RELEASE);
++}
++static int vita_device_motion_ready(void){
++    uint64_t now=now_us();int ready;
++    pthread_mutex_lock(&vita_sensor_lock);
++    ready=vita_sensor_arrival[0]&&vita_sensor_arrival[1]&&now>=vita_sensor_arrival[0]&&now>=vita_sensor_arrival[1]
++        &&now-vita_sensor_arrival[0]<500000&&now-vita_sensor_arrival[1]<500000;
++    pthread_mutex_unlock(&vita_sensor_lock);return ready;
++}
++static void vita_device_motion_feed(void){
++    static uint64_t last[2];float v[2][3];uint64_t ts[2];
++    pthread_mutex_lock(&vita_sensor_lock);memcpy(v,vita_sensor_sample,sizeof v);memcpy(ts,vita_sensor_ts,sizeof ts);pthread_mutex_unlock(&vita_sensor_lock);
++    if(ts[0]&&ts[0]!=last[0]){last[0]=ts[0];motion_feed_accel(v[0],ts[0]);}
++    if(ts[1]&&ts[1]!=last[1]){last[1]=ts[1];motion_feed_gyro(v[1],ts[1]);}
++}
++static int vita_select_motion(int kbm,float *roll){
++    int mode=vita_input_value(8),device=vita_device_motion_ready();
++    int source=mode==4?3:mode==3?0:mode==1?(device?2:0):mode==2?(pad_gyro?1:0):(!kbm&&pad_gyro?1:device?2:0);
++    if(vita_motion_selected!=source){
++        motion_set_android_device(source==2);motion_lost();
++        __atomic_store_n(&vita_motion_selected,source,__ATOMIC_RELAXED);
++    }
++    if(__atomic_exchange_n(&vita_motion_recenter_req,0,__ATOMIC_ACQ_REL))motion_recenter();
++    int changed=motion_use_virtual(source==0,roll);
++    if(source==2&&!overlay_game_paused())vita_device_motion_feed();
++    return changed;
++}
++/* Guest actuator writes are bounded, applied on SDL's own gamepad thread.
++ * Repeated short pulses cap the tail at pause/disconnect, and stale requests
++ * expire rather than restarting on resume. */
++static uint64_t vita_rumble_stamp;
++static unsigned vita_rumble_word;
++void window_android_rumble_cancel(void){__atomic_store_n(&vita_rumble_stamp,0,__ATOMIC_RELEASE);}
++void window_android_rumble(unsigned small,unsigned large){
++    if(overlay_game_paused()||!vita_input_value(10)){__atomic_store_n(&vita_rumble_stamp,0,__ATOMIC_RELEASE);return;}
++    __atomic_store_n(&vita_rumble_word,(small&255)|((large&255)<<8),__ATOMIC_RELAXED);
++    __atomic_store_n(&vita_rumble_stamp,now_us(),__ATOMIC_RELEASE);
++}
++static void vita_device_vibrate(int level,int duration){
++    JNIEnv *env=(JNIEnv*)SDL_GetAndroidJNIEnv();if(!env)return;
++    jobject a=(jobject)SDL_GetAndroidActivity();if(!a)return;
++    jclass c=(*env)->GetObjectClass(env,a);
++    jmethodID f=c?(*env)->GetMethodID(env,c,"onVitaGameplayVibration","(II)V"):0;
++    if(f&&!(*env)->ExceptionCheck(env))(*env)->CallVoidMethod(env,a,f,(jint)level,(jint)duration);
++    if((*env)->ExceptionCheck(env))(*env)->ExceptionClear(env);
++    if(c)(*env)->DeleteLocalRef(env,c);(*env)->DeleteLocalRef(env,a);
++}
++static void vita_rumble_tick(SDL_Gamepad *pad){
++    static uint64_t last,last_send;static int playing;
++    uint64_t now=now_us(),stamp=__atomic_load_n(&vita_rumble_stamp,__ATOMIC_ACQUIRE);
++    unsigned word=__atomic_load_n(&vita_rumble_word,__ATOMIC_RELAXED);int scale=vita_input_value(10);
++    if(overlay_game_paused()||!scale||!stamp||now<stamp||now-stamp>2000000||!word){
++        if(overlay_game_paused())__atomic_store_n(&vita_rumble_stamp,0,__ATOMIC_RELEASE);
++        if(playing){if(pad)SDL_RumbleGamepad(pad,0,0,0);if(vita_input_value(12))vita_device_vibrate(0,0);playing=0;}
++        return;
++    }
++    if(stamp!=last||now-last_send>180000){
++        unsigned small=(word&255)*257*scale/100,large=(word>>8)*257*scale/100;
++        int sent=pad&&SDL_RumbleGamepad(pad,(Uint16)large,(Uint16)small,220);
++        if(!sent&&vita_input_value(12))vita_device_vibrate((int)((small>large?small:large)*255/65535),220);
++        playing=1;last=stamp;last_send=now;
++    }
++}
+ static int vita_mouse_released(void){
+     int mode=vita_input_value(11);
+     return mode==2||(mode==1?vita_mouse_free:!!(SDL_GetModState()&SDL_KMOD_ALT));
+@@ -1730,7 +1823,13 @@
+ 	if (cur_mode && !touchpad_active()) s[0] = s[1] = s[2] = s[3] = 128;
+ 	if (gesture_wanted()) s[2] = s[3] = 128;   /* a gesture window: the right stick flicks a swipe (window_touch_gesture_hint) */
+ 	if (twist_wanted() && !kbm_on) s[0] = s[1] = s[2] = s[3] = 128;   /* a twist: the sticks are its fingers (window_touch_twist_hint) */
+-	if (tilt_section && (kbm_on || !pad_gyro)) s[0] = 128;   /* a tilt section: left/right is the tilt (A / D, a gyro-less pad's stick), not a step or a steer */
++	if (tilt_section &&
++#ifdef __ANDROID__
++        __atomic_load_n(&vita_motion_selected,__ATOMIC_RELAXED)==0
++#else
++        (kbm_on || !pad_gyro)
++#endif
++        ) s[0] = 128;   /* a tilt section: left/right is the tilt (A / D, a gyro-less pad's stick), not a step or a steer */
+ 	*b |= osb_buttons;   /* (UI-01n) the on-screen buttons: pressed with whatever else is */
+ 	for (int k = 0; k < 2; k++) if (osb_stick_on[k]) { s[2 * k] = osb_sv[2 * k]; s[2 * k + 1] = osb_sv[2 * k + 1]; }
+ }
+@@ -1831,6 +1930,9 @@
+ static int pad_connected;   /* (the window loop's gamepad, for other threads) */
+ static void pad_close(SDL_Gamepad **pp) {   /* the player's controller let go: nothing it held stays held */
+ 	if (!*pp) return;
++#ifdef __ANDROID__
++    SDL_RumbleGamepad(*pp,0,0,0);__atomic_store_n(&vita_rumble_stamp,0,__ATOMIC_RELEASE);
++#endif
+ 	SDL_CloseGamepad(*pp); *pp = 0;
+ 	__atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost();
+ #ifdef __ANDROID__
+@@ -2404,7 +2506,11 @@
+ 			if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_choose(&pad);   /* (UI-02b: the chosen one, else the first) */
+ 			if (e.type == SDL_EVENT_GAMEPAD_ADDED) overlay_pad_added();   /* (HINT-01: its menu buttons, briefly) */
+ #endif
+-			if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
++			if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE
++#ifdef __ANDROID__
++                &&vita_motion_selected==1&&!overlay_game_paused()
++#endif
++                ) {
+ 				if (e.gsensor.sensor == SDL_SENSOR_ACCEL) motion_feed_accel(e.gsensor.data, e.gsensor.sensor_timestamp);
+ 				else if (e.gsensor.sensor == SDL_SENSOR_GYRO) motion_feed_gyro(e.gsensor.data, e.gsensor.sensor_timestamp);
+ 			}
+@@ -2557,14 +2663,28 @@
+ 				/* keyboard + mouse, or a pad without a gyro: the virtual pad; a pad with one in hand: its gyro. A change
+ 				 * mid-section glides (motion.c) and the virtual tilt carries on from the angle the game was reading. */
+ 				float roll;
++#ifdef __ANDROID__
++                if(vita_select_motion(on,&roll))tilt=roll>TILT_MAX?TILT_MAX:roll<-TILT_MAX?-TILT_MAX:roll;
++#else
+ 				if (motion_use_virtual(on || !pad_gyro, &roll)) tilt = roll > TILT_MAX ? TILT_MAX : roll < -TILT_MAX ? -TILT_MAX : roll;
++#endif
+ 				float want = 0;
+ 				if (tilt_section && !overlay_is_open()) {
+ 					if (on) want = (float)(kb_binds[KB_MOVE_RIGHT].held - kb_binds[KB_MOVE_LEFT].held) * TILT_MAX;   /* A / D: eased toward a full tilt while held */
+-					else if (!pad_gyro) { float sx = (sticks[0] - 127.5f) / 127.5f; if (fabsf(sx) < 0.12f) sx = 0; want = sx * TILT_MAX; }   /* the left stick, analog */
++					else if (
++#ifdef __ANDROID__
++                        vita_motion_selected==0
++#else
++                        !pad_gyro
++#endif
++                        ) { float sx = (sticks[0] - 127.5f) / 127.5f; if (fabsf(sx) < 0.12f) sx = 0; want = sx * TILT_MAX; }   /* the left stick, analog */
+ 				}
+ 				tilt += (want - tilt) * (float)(1.0 - exp(-dt / (on ? 0.12 : 0.06)));   /* (out of a section: back to level) */
+-				motion_feed_virtual(tilt, SDL_GetTicksNS());   /* (dropped unless the virtual pad is the source) */
++#ifdef __ANDROID__
++                if(vita_motion_selected==0&&!overlay_game_paused())motion_feed_virtual(tilt,SDL_GetTicksNS());
++#else
++				motion_feed_virtual(tilt, SDL_GetTicksNS());
++#endif   /* (dropped unless the virtual pad is the source) */
+ 			}
+ 			if (on && !overlay_is_open()) {
+ 				{ uint8_t lx, ly; kb_stick(kb_binds[KB_MOVE_UP].held, kb_binds[KB_MOVE_DOWN].held, kb_binds[KB_MOVE_LEFT].held, kb_binds[KB_MOVE_RIGHT].held, &lx, &ly); sticks[0] = lx; sticks[1] = ly; }   /* (the left stick's keys: W A S D) */
+@@ -2748,6 +2868,9 @@
+ 			}
+ 			was_open = open;
+ 		}
++#ifdef __ANDROID__
++        vita_rumble_tick(pad);
++#endif
+ 		if (vita_park_window()) { SDL_Delay(4); continue; }
+         if (overlay_wants_quit()) {
+ #ifdef __ANDROID__
+--- a/runtime/input/motion.c
++++ b/runtime/input/motion.c
+@@ -41,10 +41,19 @@
+ 
+ static int pose_flat(void) { char b[16]; return !strcmp(settings_str("gyro_pose", "upright", b, sizeof b), "flat"); }
+ /* SDL gamepad axes -> Vita device axes, per the pose (see the header) */
++#ifdef __ANDROID__
++extern int vita_input_value(int index);
++static int motion_android_device;
++void motion_set_android_device(int on){motion_android_device=on;}
++#endif
+ static int virt;           /* the current samples are the virtual pad's (motion_feed_virtual): always the upright pose */
+ void motion_pause(void);
+ static void to_vita(const float s[3], float v[3]) {
+-	if (!virt && pose_flat()) { v[0] = s[0]; v[1] = -s[2]; v[2] = s[1]; }
++	if (!virt
++#ifdef __ANDROID__
++        &&!motion_android_device
++#endif
++        && pose_flat()) { v[0] = s[0]; v[1] = -s[2]; v[2] = s[1]; }
+ 	else { v[0] = s[0]; v[1] = s[1]; v[2] = s[2]; }
+ }
+ static float clampf(float v, float lim) { return v < -lim ? -lim : v > lim ? lim : v; }
+@@ -104,6 +113,10 @@
+ }
+ static void feed_gyro(const float s[3], uint64_t t_ns, double sens) {
+ 	float v[3]; to_vita(s, v);
++#ifdef __ANDROID__
++    int mask=vita_input_value(9);if(!virt)for(int i=0;i<3;i++)if(mask&(1<<i))v[i]=-v[i];
++    if(!virt&&vita_input_value(14))sens=vita_input_value(14)/100.0;
++#endif
+ 	pthread_mutex_lock(&mx);
+ 	for (int i = 0; i < 3; i++) gyr_v[i] = clampf((float)(v[i] * sens), 31.4159f);
+ 	last_any_ns = mono_ns();
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -1161,6 +1161,19 @@
+ static int pstv_port_ok(uint32_t port) { if (!port) return 1; __atomic_store_n(&pstv_looked, 1, __ATOMIC_RELAXED); return port == 1 && pstv_mode(); }
+ /* port 0 of the "2" reads is the handheld's own buttons, as the other reads have them; port 1 is the PS TV's pad */
+ static void h_ctrl_read2(Cpu *c) { if (!pstv_port_ok(A0)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } read_wait(&ctrl_read_edge[A0 & 3]); ctrl_peek(c, A0 != 0, 1); }
++#ifdef __ANDROID__
++/* PS TV actuator input: the first two bytes are the small/high and
++ * large/low motor strengths. Read only a mapped guest range, never an
++ * arbitrary host pointer or any reserved padding. One paired pad is hosted. */
++extern void window_android_rumble(unsigned small,unsigned large);
++static void h_ctrl_actuator(Cpu *c){
++    if(A0>1||!A1||A1>0xfffffffdu){RET(SCE_CTRL_ERROR_INVALID_ARG);return;}
++    uint32_t lo[128],hi[128];int count=guest_mem_ranges(lo,hi,128),mapped=0;
++    for(int i=0;i<count;i++)if(A1>=lo[i]&&A1+2<=hi[i]){mapped=1;break;}
++    if(!mapped&&!sysmem_block_holds(A1,2)){RET(SCE_CTRL_ERROR_INVALID_ARG);return;}
++    window_android_rumble(RD8(A1),RD8(A1+1));RET(0);
++}
++#endif
+ static void h_ctrl_peek2(Cpu *c) { if (!pstv_port_ok(A0)) { RET(SCE_CTRL_ERROR_INVALID_ARG); return; } ctrl_peek(c, A0 != 0, 1); }
+ /* SceTouchData (0x90 bytes, VitaSDK psp2/touch.h): u64 timestamp, u32 status, u32 report count, 8
+  * reports {u8 id, u8 force, s16 x, s16 y, u8 reserved[8], u16 info}. RECOMP_TOUCH="from-to:x,y[@b];..."
+@@ -1442,6 +1455,9 @@
+ 	 * and on a handheld those fail. Killzone 1.12 reads port 1 once at boot to tell the two apart: a success there made it a
+ 	 * PS TV, which has no touch screen, and it never created its touch recognizers (no menu answered a tap) */
+ 	{"sceCtrlReadBufferPositive2", h_ctrl_read2}, {"sceCtrlPeekBufferPositive2", h_ctrl_peek2},
++#ifdef __ANDROID__
++    {"sceCtrlSetActuator",h_ctrl_actuator},
++#endif
+ 	{"sceAudioOutGetAdopt", h_audio_adopt},   /* (port type): 1, the type can be opened -- only voice chat or the system's music takes one */
+ 	{"sceDisplayGetRefreshRate", h_refresh_rate}, {"sceDisplayGetVcount", h_vcount},
+ 	{"sceCtrlSetSamplingMode", h_ctrl_mode}, {"sceCtrlSetSamplingModeExt", h_ctrl_mode}, {"sceTouchSetSamplingState", h_touch_sampling}, {"sceTouchGetSamplingState", h_touch_get_sampling},
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -222,6 +222,7 @@
+ static std::atomic<bool> g_android_menu_transition;
+ static std::mutex g_pause_lock;
+ extern "C" void window_android_audio_hold(int on);
++extern "C" void window_android_rumble_cancel(void);
+ #endif
+ static void apply_pause(void);
+ static std::atomic<bool> g_intro;                 /* the touch card is up (the game paused under it) */
+@@ -293,6 +294,7 @@
+         g_effective_paused.store(true);
+         display_set_paused(1);
+         window_android_audio_hold(1);
++        window_android_rumble_cancel();
+     } else {
+         display_set_paused(0);
+         g_effective_paused.store(false);

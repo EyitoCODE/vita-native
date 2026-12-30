@@ -1,0 +1,462 @@
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -81,6 +81,9 @@
+ #include <strings.h>
+ #include <ctype.h>
+ #include <mutex>
++#ifdef __ANDROID__
++#include <jni.h>
++#endif
+ 
+ extern "C" {
+ #include "online/m2.h"   /* (online_status: the Game page's Online now) */
+@@ -209,6 +212,15 @@
+  * like every other flag that crosses those threads (rscale_req, osd_level_v). g_paused: Game > Pause
+  * in the menu bar -- the game held (display.c, as for the menu) with nothing but a banner on screen */
+ static std::atomic<bool> g_open, g_want_quit, g_want_capture, g_paused;
++#ifdef __ANDROID__
++/* Java menu/background/manual ownership is independent of native ImGui.
++ * The Android UI and SDL window threads can both change ownership; serialize
++ * clock transitions and audio queue changes. Pollers never take this lock. */
++static std::atomic<bool> g_android_hold, g_effective_paused;
++static std::mutex g_pause_lock;
++extern "C" void window_android_audio_hold(int on);
++#endif
++static void apply_pause(void);
+ static std::atomic<bool> g_intro;                 /* the touch card is up (the game paused under it) */
+ static void intro_end(void); static void build_intro(void);
+ static std::atomic<bool> g_prep_card;             /* the shader prep card is up (in the menu's open state: the game paused, input to the card) */
+@@ -260,13 +272,45 @@
+ 	if (g_has_window) ImGui_ImplSDL3_Shutdown();
+ 	ImGui::DestroyContext(g_ctx);
+ 	g_ctx = nullptr; g_has_window = false; g_open = false; g_want_quit = false; g_want_capture = false; g_paused = false;
++#ifdef __ANDROID__
++	apply_pause();
++#endif
+ }
+ 
+ int overlay_is_open(void) { return g_ctx && g_open; }
+ /* every pause goes through here: display.c freezes the game's clock for exactly the time the menu is up
+  * or Game > Pause is on, whichever lasts longer (overlay_game_paused is what display.c and window.c's
+  * audio actually poll) */
+-static void apply_pause(void) { display_set_paused(g_open || g_paused); }
++static void apply_pause(void) {
++#ifdef __ANDROID__
++    std::lock_guard<std::mutex> guard(g_pause_lock);
++    bool on = g_open.load() || g_paused.load() || g_android_hold.load();
++    if (on == g_effective_paused.load()) return;
++    if (on) {
++        g_effective_paused.store(true);
++        display_set_paused(1);
++        window_android_audio_hold(1);
++    } else {
++        display_set_paused(0);
++        g_effective_paused.store(false);
++        window_android_audio_hold(0);
++    }
++#else
++    display_set_paused(g_open || g_paused);
++#endif
++}
++#ifdef __ANDROID__
++extern "C" int overlay_android_held(void) { return g_android_hold.load(); }
++extern "C" JNIEXPORT void JNICALL Java_org_projectnativ_app_NativActivity_vitaSetSessionHold(
++        JNIEnv *, jobject, jboolean hold) {
++    g_android_hold.store(hold == JNI_TRUE);
++    apply_pause();
++}
++extern "C" JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaQuickSettingsOpen(
++        JNIEnv *, jobject) {
++    return g_open.load() ? JNI_TRUE : JNI_FALSE;
++}
++#endif
+ void overlay_open(void) { if (g_ctx) { intro_end(); g_open = true; apply_pause(); } }   /* (F10 over the touch card: it's skipped) */
+ static void intro_end(void) {   /* the touch card, done or skipped: never again */
+ 	if (!g_intro) return;
+@@ -284,7 +328,13 @@
+ }
+ void overlay_toggle(void) { if (g_open) overlay_close(); else overlay_open(); }
+ void overlay_set_paused(int on) { if (g_ctx) { g_paused = on != 0; apply_pause(); } }
+-int overlay_game_paused(void) { return g_ctx && (g_open || g_paused); }
++int overlay_game_paused(void) {
++#ifdef __ANDROID__
++    return g_effective_paused.load();
++#else
++    return g_ctx && (g_open || g_paused);
++#endif
++}
+ int overlay_wants_quit(void) { return g_want_quit.exchange(false); }
+ int overlay_quit_confirm(void) {   /* (window.c, on a request to close the window) 1: the card is up now; 0: it already was, or can't be: quit */
+ 	if (!g_ctx || !g_has_window || g_quit_card) return 0;
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -32,12 +32,37 @@
+  * minute pass (its timers, physics steps). Stays monotonic: readers get the frozen instant until
+  * the offset has grown by the pause, then that instant plus the real time since. */
+ static uint64_t pause_off, pause_at;   /* total real time paused so far; nonzero while paused: the frozen instant */
++#ifdef __ANDROID__
++static unsigned pause_epoch;
++#endif
+ void display_set_paused(int on) {
++#ifdef __ANDROID__
++    /* Android writers are serialized by overlay.cpp. The clock is a
++     * versioned snapshot for independent readers on guest/audio threads. */
++    __atomic_add_fetch(&pause_epoch, 1, __ATOMIC_SEQ_CST);
++#endif
+ 	uint64_t raw = raw_us(), at = __atomic_load_n(&pause_at, __ATOMIC_ACQUIRE);
+ 	if (on && !at) __atomic_store_n(&pause_at, raw - __atomic_load_n(&pause_off, __ATOMIC_RELAXED), __ATOMIC_RELEASE);
+ 	else if (!on && at) { __atomic_store_n(&pause_off, raw - at, __ATOMIC_RELEASE); __atomic_store_n(&pause_at, 0, __ATOMIC_RELEASE); }
+-}
+-static uint64_t now_us(void) { uint64_t at = __atomic_load_n(&pause_at, __ATOMIC_ACQUIRE); return at ? at : raw_us() - __atomic_load_n(&pause_off, __ATOMIC_ACQUIRE); }
++#ifdef __ANDROID__
++    __atomic_add_fetch(&pause_epoch, 1, __ATOMIC_SEQ_CST);
++#endif
++}
++static uint64_t now_us(void) {
++#ifdef __ANDROID__
++    for (;;) {
++        unsigned before = __atomic_load_n(&pause_epoch, __ATOMIC_SEQ_CST);
++        if (before & 1) continue;
++        uint64_t at = __atomic_load_n(&pause_at, __ATOMIC_ACQUIRE);
++        uint64_t off = __atomic_load_n(&pause_off, __ATOMIC_ACQUIRE), raw = raw_us();
++        if (before == __atomic_load_n(&pause_epoch, __ATOMIC_SEQ_CST))
++            return at ? at : raw - off;
++    }
++#else
++    uint64_t at = __atomic_load_n(&pause_at, __ATOMIC_ACQUIRE);
++    return at ? at : raw_us() - __atomic_load_n(&pause_off, __ATOMIC_ACQUIRE);
++#endif
++}
+ /* RECOMP_CLOCK=fixed (vitarecomp test/capture set it): the time the GAME sees -- process time, RTC
+  * ticks, libc time, input timestamps -- is deterministic: it starts at a fixed instant and advances
+  * one vblank period per vblank waited and one microsecond per read, however long the host actually
+@@ -92,6 +117,9 @@
+ }
+ static uint64_t vclock_edges(void) { return __atomic_load_n(&vblanks, __ATOMIC_RELAXED) + __atomic_load_n(&vidle, __ATOMIC_RELAXED); }   /* the fixed clock, in vblank periods */
+ static void vblanks_add(uint64_t n) {
++#ifdef __ANDROID__
++    if (overlay_paused()) { int b=sched_block_begin(); while (overlay_paused()) usleep(2000); if (b) sched_block_end(); }
++#endif
+ 	if (n) __atomic_store_n(&vb_active_edge, wall_edges(), __ATOMIC_RELAXED);
+ 	pthread_mutex_lock(&vclock_m);
+ 	if (!vb_joined) { vb_joined = 1; vb_mine = __atomic_load_n(&vblanks, __ATOMIC_RELAXED); }
+@@ -109,7 +137,11 @@
+ static __thread uint32_t reads_in_row;
+ uint64_t guest_time_us(void) {
+ 	if (!clock_fixed()) return now_us();
++	#ifdef __ANDROID__
++	if (!overlay_paused() && ++reads_in_row > 16) __atomic_add_fetch(&vreads, 1, __ATOMIC_RELAXED);
++#else
+ 	if (++reads_in_row > 16) __atomic_add_fetch(&vreads, 1, __ATOMIC_RELAXED);
++#endif
+ 	vclock_idle();
+ 	return (1ull << 32) + vclock_edges() * 16667ull + __atomic_load_n(&vreads, __ATOMIC_RELAXED);
+ }
+@@ -296,6 +328,11 @@
+ }
+ 
+ static void h_set_frame_buf(Cpu *c) {
++#ifdef __ANDROID__
++    /* Every flip is a safe guest rendezvous even for unpaced titles that
++     * don't explicitly wait vblank. Do not wait with a renderer lock held. */
++    if (overlay_paused()) { int b = sched_block_begin(); while (overlay_paused()) usleep(2000); if (b) sched_block_end(); }
++#endif
+     vita_frame_cap_wait();
+     vita_record_flip();
+ 	metrics_game_frame();   /* once per presented game frame: frame-time stats, last frame's renderer/GPU-draw counts, the ~1 Hz RECOMP_METRICS line (metrics.c) */
+@@ -328,6 +365,9 @@
+ 	  if (at_vb) { uint64_t edge = vb_setbuf + 1; if (present_edge && present_edge + hold > edge) edge = present_edge + hold; vb_sleep_to_edge(edge); present_edge = edge; }
+ 	  static int ptrace = -1; if (ptrace < 0) ptrace = getenv("RECOMP_PRESENT_TRACE") != 0;   /* RECOMP_PRESENT_TRACE=1: each present's distance from the one before (the cadence the window gets) */
+ 	  static uint64_t plast; uint64_t pnow = raw_us(); if (ptrace && plast) fprintf(stderr, "    present: +%.1f ms (set +%.1f ms)\n", (pnow - plast) / 1e3, hitch_dur / 1e3); plast = pnow; }
++#ifdef __ANDROID__
++    if (overlay_paused()) { int held = sched_block_begin(); while (overlay_paused()) usleep(2000); if (held) sched_block_end(); }
++#endif
+ 	int b = sched_block_begin();   /* presenting is the display hardware's work: no run slot meanwhile (RECOMP_SCHED) */
+ 	gfx_present(RD32(A0 + 4), RD32(A0 + 16), RD32(A0 + 20), RD32(A0 + 8), RD32(A0 + 12));
+ 	if (b) sched_block_end();
+@@ -696,6 +736,10 @@
+ }
+ static void audio_wait_guest(uint32_t i, uint64_t len) { audio_wait_guest_at(&port_vnext[i], i, len); }
+ static void h_audio_output(Cpu *c) {   /* (port, buffer) */
++#ifdef __ANDROID__
++    /* Also park silent/no-device/null-buffer ports at the guest boundary. */
++    if (overlay_paused()) { int b=sched_block_begin(); while (overlay_paused()) usleep(2000); if (b) sched_block_end(); }
++#endif
+ 	uint32_t i = A0 - 1;
+ 	if (i >= 8 || !port_len[i]) { RET(0x80260003u); return; }
+ 	if (A1) wav_write(i, G(A1));
+@@ -750,6 +794,9 @@
+ 	in_grain[t] = 0; RET(0);
+ }
+ static void h_audio_in_input(Cpu *c) {   /* (port, dest) */
++#ifdef __ANDROID__
++    if (overlay_paused()) { int b=sched_block_begin(); while (overlay_paused()) usleep(2000); if (b) sched_block_end(); }
++#endif
+ 	const uint32_t t = A0 - 1;
+ 	if (t >= 2) { RET(HLE_AUDIO_IN_ERR_INVALID_PORT); return; }
+ 	if (!in_grain[t]) { RET(HLE_AUDIO_IN_ERR_NOT_OPENED); return; }
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -105,11 +105,23 @@
+  * toggles the upstream menu; SDL event handling remains intact for gameplay
+  * and for closing/navigation when the menu is already open. */
+ static int vita_menu_owner_active, vita_menu_toggle_requested;
++extern int overlay_android_held(void);
+ JNIEXPORT jboolean JNICALL Java_dev_vitanative_library_QuickMenuActivation_requestNativeToggle(JNIEnv *env,jclass cls) {
+     (void)env; (void)cls;
+     if(!__atomic_load_n(&vita_menu_owner_active,__ATOMIC_ACQUIRE))return JNI_FALSE;
+-    __atomic_store_n(&vita_menu_toggle_requested,1,__ATOMIC_RELEASE);
+-    return JNI_TRUE;
++    int expected=0;
++    return __atomic_compare_exchange_n(&vita_menu_toggle_requested,&expected,1,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)
++        ? JNI_TRUE : JNI_FALSE;
++}
++/* Do not open the Android fallback while SDL is still processing a native
++ * toggle; a canceled, not-yet-consumed request cannot open later. */
++JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaCancelPendingNativeMenu(
++        JNIEnv *env,jobject self) {
++    (void)env; (void)self;
++    int expected=1;
++    if (__atomic_compare_exchange_n(&vita_menu_toggle_requested,&expected,0,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
++        return JNI_TRUE;
++    return __atomic_load_n(&vita_menu_toggle_requested,__ATOMIC_ACQUIRE)==0 ? JNI_TRUE : JNI_FALSE;
+ }
+ JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaParkWindow(
+         JNIEnv *env, jclass type, jboolean cancel) {
+@@ -686,7 +698,12 @@
+ 	if (i < 0 || i >= window_controls_count()) { *action = *key = *pad = ""; return; }
+ 	*action = ctrl_rows[i][0]; *key = ctrl_rows[i][1]; *pad = ctrl_rows[i][2];
+ }
+-int window_touch(int *x, int *y) { *x = touch_x; *y = touch_y; return touch_down; }
++int window_touch(int *x, int *y) {
++#ifdef __ANDROID__
++    if (overlay_android_held()) { *x=*y=0; return 0; }
++#endif
++    *x = touch_x; *y = touch_y; return touch_down;
++}
+ /* (UI-02d) the controller is the touch screen now: 1 the front panel, 2 the rear (the touch cursor's shoulder held), 0 not */
+ int window_touch_emulation(void) { return cur_mode; }
+ /* A game hook's word that the game wants a front-panel swipe now (Killzone: a brutal melee / interrogation gesture window):
+@@ -727,6 +744,9 @@
+ static int last_touch_key[2];   /* the input behind each panel's latest contact (window_last_touch_key) */
+ int window_last_touch_key(int port) { return last_touch_key[port & 1]; }
+ int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max) {
++#ifdef __ANDROID__
++    if (overlay_android_held()) return 0;
++#endif
+ 	int n = 0;
+ 	#define ADD(k, x, y) do { if (n < max) { keys[n] = (k); xs[n] = (x); ys[n] = (y); n++; } } while (0)
+ 	if (port == 0 && touch_down) ADD(1, touch_x, touch_y);
+@@ -873,6 +893,33 @@
+ static uint32_t afreq[8], achan[8];
+ static int adev_frames[8];   /* each port's device buffer, in the port's sample frames (0: unknown -- the pacing keeps its old margin) */
+ static int nstreams;   /* slots ever used; a slot below it with no stream was released (audio_close) */
++#ifdef __ANDROID__
++static pthread_mutex_t vita_audio_lock = PTHREAD_MUTEX_INITIALIZER;
++static unsigned vita_audio_generation[8];
++static int vita_paused_stream[8];
++#define AUDIO_LOCK() pthread_mutex_lock(&vita_audio_lock)
++#define AUDIO_UNLOCK() pthread_mutex_unlock(&vita_audio_lock)
++/* Clear pending samples immediately, including ports whose guest thread
++ * has already stopped submitting. Pausing the private logical SDL devices
++ * never touches Android's global volume or any other app's audio. */
++void window_android_audio_hold(int on) {
++    AUDIO_LOCK();
++    for (int i=0; i<nstreams; ++i) if (streams[i]) {
++        SDL_AudioStream *s=streams[i];
++        if (on) {
++            SDL_ClearAudioStream(s);
++            if (!SDL_AudioStreamDevicePaused(s) && SDL_PauseAudioStreamDevice(s)) vita_paused_stream[i]=1;
++        } else if (vita_paused_stream[i]) {
++            SDL_ClearAudioStream(s);
++            if (SDL_ResumeAudioStreamDevice(s)) vita_paused_stream[i]=0;
++        }
++    }
++    AUDIO_UNLOCK();
++}
++#else
++#define AUDIO_LOCK() ((void)0)
++#define AUDIO_UNLOCK() ((void)0)
++#endif
+ static int av_applied[8];   /* (defined with its initialiser below, at the A/V sync) */
+ static float vita_game_audio_volume(void) {
+ 	const char *override = getenv("RECOMP_VOLUME");
+@@ -1043,16 +1090,23 @@
+ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
+ 	(void)samples;
+ 	/* (HLE-PORT-01) the first free stream slot: a released port's slot is taken again */
++	AUDIO_LOCK();
+ 	int slot = 0; while (slot < nstreams && streams[slot]) slot++;
+-	if (!active || slot >= 8) return 0;
+-	if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return 0;
++	if (!active || slot >= 8) { AUDIO_UNLOCK(); return 0; }
++	if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) { AUDIO_UNLOCK(); return 0; }
+ 	SDL_AudioSpec want = {SDL_AUDIO_S16, (int)channels, (int)freq};
+ 	/* the device's own buffer, in sample frames (before the first stream opens it): small, so what the
+ 	 * game hears as "played" is close to what the speakers play (RECOMP_AUDIO_FRAMES overrides) */
+ 	if (!nstreams) SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, getenv("RECOMP_AUDIO_FRAMES") ? getenv("RECOMP_AUDIO_FRAMES") : "256");
+ 	SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, 0, 0);
+-	if (!s) { fprintf(stderr, "    audio: no playback device (%s, driver %s): the game runs silent\n", SDL_GetError(), SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none"); return 0; }
++	if (!s) { fprintf(stderr, "    audio: no playback device (%s, driver %s): the game runs silent\n", SDL_GetError(), SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none"); AUDIO_UNLOCK(); return 0; }
++#ifdef __ANDROID__
++    ++vita_audio_generation[slot];
++    vita_paused_stream[slot] = overlay_game_paused() ? 1 : 0;
++    if (!vita_paused_stream[slot]) SDL_ResumeAudioStreamDevice(s);
++#else
+ 	SDL_ResumeAudioStreamDevice(s);
++#endif
+ 	{	/* the device the stream landed on: its real buffer (the hint is a request) -- the pacing keeps one ahead (audio_pace.h) */
+ 		SDL_AudioSpec ds; int frames = 0;
+ 		if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(s), &ds, &frames)) {
+@@ -1066,12 +1120,19 @@
+ #ifdef __ANDROID__
+ 	__atomic_add_fetch(&vita_chime_ports, 1, __ATOMIC_RELAXED);
+ #endif
++	AUDIO_UNLOCK();
+ 	return slot + 1;   /* 1-based handle; 0 means "failed to open" to callers */
+ }
+ /* (HLE-PORT-01) sceAudioOutReleasePort: the port's stream closes and its slot is free for the next open */
+ void audio_close(int dev) {
+-	if (dev < 1 || dev > nstreams || !streams[dev - 1]) return;
++    AUDIO_LOCK();
++	if (dev < 1 || dev > nstreams || !streams[dev - 1]) { AUDIO_UNLOCK(); return; }
+ 	SDL_DestroyAudioStream(streams[dev - 1]); streams[dev - 1] = NULL;
++#ifdef __ANDROID__
++    ++vita_audio_generation[dev-1];
++    vita_paused_stream[dev-1]=0;
++#endif
++    AUDIO_UNLOCK();
+ #ifdef __ANDROID__
+ 	const int remaining = __atomic_sub_fetch(&vita_chime_ports, 1, __ATOMIC_RELAXED);
+ 	if (!remaining || __atomic_load_n(&vita_chime_owner, __ATOMIC_RELAXED) == dev)
+@@ -1103,8 +1164,12 @@
+ 	return av_applied[port];
+ }
+ void audio_output(int dev, const void *buf, uint32_t bytes) {
+-	if (dev < 1 || dev > nstreams || !streams[dev - 1]) return;
++    AUDIO_LOCK();
++	if (dev < 1 || dev > nstreams || !streams[dev - 1]) { AUDIO_UNLOCK(); return; }
+ 	SDL_AudioStream *s = streams[dev - 1];
++#ifdef __ANDROID__
++    unsigned generation = vita_audio_generation[dev-1];
++#endif
+ 	/* the overlay is open, or the menu bar's Game > Pause is on: the game is paused (display.c's vblank
+ 	 * wait parks it; see that file's comment), but a buffer already queued before the pause would
+ 	 * otherwise keep playing out -- drop this one and clear what's left so the pause is silent at
+@@ -1116,6 +1181,7 @@
+ 			vita_trophy_chime_cancel();
+ #endif
+ 		SDL_ClearAudioStream(s);
++        AUDIO_UNLOCK();
+ 		/* and the game's audio thread waits the pause out with the rest of the game. Returned to at once, it ran its
+ 		 * sound system flat out for as long as the menu stayed open -- every voice and stream played on to its end
+ 		 * unheard (Killzone: three times real time over a session with menu visits; after them its streamed ambience
+@@ -1125,6 +1191,16 @@
+ 		if (b) sched_block_end();
+ 		return;
+ 	}
++#ifdef __ANDROID__
++    if (vita_paused_stream[dev-1]) {
++        if (!SDL_ResumeAudioStreamDevice(s)) {
++            AUDIO_UNLOCK();
++            int b=sched_block_begin(); SDL_Delay(5); if (b) sched_block_end();
++            return;
++        }
++        vita_paused_stream[dev-1]=0;
++    }
++#endif
+ 	/* metrics.c's audio stats: a port that already held less than one buffer's worth when this
+ 	 * one arrives was about to run (or just ran) dry -- the best this path can tell about an
+ 	 * underrun without deeper SDL hooks, counted cumulatively across the run */
+@@ -1191,11 +1267,30 @@
+ 	if (depth < 0) { depth = getenv("RECOMP_AUDIO_QUEUE") ? atoi(getenv("RECOMP_AUDIO_QUEUE")) : settings_int("audio_buffers", 1); if (depth < 1) depth = 1; if (depth > 4) depth = 4; }
+ 	/* and at least one device buffer (its real size) plus one of these ahead: audio_pace.h */
+ 	int margin = audio_pace_margin(depth, (int)bytes, adev_frames[dev - 1] * (int)achan[dev - 1] * 2);
++#ifdef __ANDROID__
++    int queued = SDL_GetAudioStreamQueued(s);
++    AUDIO_UNLOCK();
++    if (queued > margin + extra || overlay_game_paused()) {
++        int b = sched_block_begin();
++        for (;;) {
++            while (overlay_game_paused()) SDL_Delay(5);
++            AUDIO_LOCK();
++            int same = streams[dev-1] == s && vita_audio_generation[dev-1] == generation;
++            queued = same ? SDL_GetAudioStreamQueued(s) : 0;
++            AUDIO_UNLOCK();
++            if (!same || queued <= margin + extra) break;
++            SDL_Delay(1);
++        }
++        if (b) sched_block_end();
++    }
++#else
++    AUDIO_UNLOCK();
+ 	if (SDL_GetAudioStreamQueued(s) > margin + extra) {
+ 		int b = sched_block_begin();
+ 		while (SDL_GetAudioStreamQueued(s) > margin + extra) SDL_Delay(1);
+ 		if (b) sched_block_end();
+ 	}
++#endif
+ }
+ 
+ /* the GPU backend's frame: blitted (on the game thread) into one of three RGBA8 textures here, the
+@@ -1438,6 +1533,9 @@
+ }
+ 
+ void window_input(uint32_t *b, uint8_t s[4]) {
++#ifdef __ANDROID__
++    if (overlay_android_held()) { *b=0; for (int i=0;i<4;++i) s[i]=128; return; }
++#endif
+ 	*b = buttons & ~(L3 | R3 | PAD_L2 | PAD_R2);
+ 	for (int i = 0; i < 4; i++) s[i] = sticks[i];
+ 	/* the sticks are the touch cursor while a bumper is held -- unless the touchpad is doing the touching
+@@ -1452,6 +1550,9 @@
+ /* a PS TV's pad (display.c: the "2" reads of port 1): the handheld's L and R are its L1 and R1, as a PS TV gives them to a
+  * game that never asks; the other shoulder pair is its L2 and R2, and the stick clicks are there */
+ void window_input_pad2(uint32_t *b, uint8_t s[4]) {
++#ifdef __ANDROID__
++    if (overlay_android_held()) { *b=0; for (int i=0;i<4;++i) s[i]=128; return; }
++#endif
+ 	const uint32_t v = buttons;
+ 	window_input(b, s);
+ 	*b = (*b & ~(LTRIG | RTRIG)) | (v & LTRIG ? L1 : 0) | (v & RTRIG ? R1 : 0) | (v & PAD_L2 ? LTRIG : 0) | (v & PAD_R2 ? RTRIG : 0) | (v & (L3 | R3));
+@@ -1844,9 +1945,11 @@
+ 	for (;;) {
+ 		SDL_Event e;
+ #ifdef __ANDROID__
+-		if(java_menu_owner && __atomic_exchange_n(&vita_menu_toggle_requested,0,__ATOMIC_ACQ_REL)) {
++        int menu_request=1;
++		if(java_menu_owner && __atomic_compare_exchange_n(&vita_menu_toggle_requested,&menu_request,2,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) {
+ 			overlay_toggle();
+ 			if(overlay_is_open()){buttons=0;touch_down=0;gamepad_touch_release();pad_back=pad_start=pad_combo_latch=pad_start_solo=0;}
++            __atomic_store_n(&vita_menu_toggle_requested,0,__ATOMIC_RELEASE);
+ 		}
+ #endif
+ 		finger_script();
+@@ -1917,6 +2020,17 @@
+ 			/* exclusive while open: the menu gets every key/mouse/gamepad event instead of the game
+ 			 * (which is paused anyway -- display.c) */
+ 			if (overlay_is_open()) { overlay_process_event(&e); continue; }
++#ifdef __ANDROID__
++            if (overlay_android_held() && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP
++                || e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN
++                || e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL
++                || e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION
++                || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED
++                || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP
++                || e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN
++                || e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION || e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP
++                || e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE)) continue;
++#endif
+ 			/* the save-data dialog waiting on the player (overlay_dialog_active): it has the keys and the mouse;
+ 			 * the game is polling the dialog, not the pad */
+ 			if (overlay_dialog_active()) {
+@@ -2279,6 +2393,9 @@
+ 		{	/* the menu just closed (any way: F10, Escape, a pad combo, its Resume button): the sticks moved
+ 			 * while it had the events -- a stick let go with the menu up would otherwise stay deflected */
+ 			static int was_open; int open = overlay_is_open() || overlay_dialog_active();   /* (the save dialog too) */
++#ifdef __ANDROID__
++            if (overlay_android_held()) open=1;
++#endif
+ 			if (open && !was_open) { buttons = 0; touch_down = 0; gamepad_touch_release(); osb_pad_reset(&osb_dlg_fed);   /* (SAVEDLG-TOUCH: nothing held on them handed over yet) */ for (int i = 0; i < KB_N; i++) kb_binds[i].held = 0; overlay_input_lost(); }   /* let go of what was held as it opened (and ImGui of what it last saw held) */
+ 			if (was_open && !open) {
+ 				overlay_input_lost();   /* (a press that closed it -- Cross on Resume -- is released to the game: ImGui must not keep it held) */

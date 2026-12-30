@@ -225,29 +225,33 @@
         "fill"
       ],
       "labels": [
-        "Fit",
-        "Stretch",
-        "Fill"
+        "Fit to screen",
+        "Stretch to screen",
+        "Fill and crop"
       ],
       "requires": "",
       "default": "fit"
     },
     {
       "key": "aspect_ratio",
-      "label": "Widescreen view",
+      "label": "Picture aspect ratio",
       "section": "SCREENS",
       "group": "Picture",
       "values": [
         "native",
+        "16:9",
         "16:10",
+        "4:3",
         "3:2",
         "21:9",
         "32:9",
         "window"
       ],
       "labels": [
-        "Native",
+        "Original Vita (960:544)",
+        "16:9",
         "16:10",
+        "4:3",
         "3:2",
         "21:9",
         "32:9",
@@ -277,22 +281,37 @@
     },
     {
       "key": "present_mode",
-      "label": "Presentation",
+      "label": "Presentation mode",
       "section": "GRAPHICS",
       "group": "Performance",
       "values": [
+        "auto",
         "vsync",
         "mailbox",
-        "immediate"
+        "immediate",
+        "adaptive"
       ],
       "labels": [
-        "VSync",
+        "Automatic",
+        "FIFO (VSync)",
         "Mailbox",
-        "Immediate"
+        "Immediate",
+        "Adaptive VSync (FIFO relaxed)"
       ],
       "requires": "",
       "environment": "RECOMP_PRESENT_MODE",
-      "default": "vsync"
+      "default": "auto"
+    },
+    {
+      "key": "frames_in_flight",
+      "label": "Frame buffering",
+      "section": "GRAPHICS",
+      "group": "Performance",
+      "values": ["auto", "1", "2", "3"],
+      "labels": ["Automatic (title default)", "1 frame (low latency)", "2 frames", "3 frames (throughput)"],
+      "requires": "",
+      "environment": "RECOMP_FRAMES_IN_FLIGHT",
+      "default": "auto"
     },
     {
       "key": "anisotropy",
@@ -301,21 +320,39 @@
       "group": "Image",
       "values": [
         "1",
+        "nearest",
+        "bilinear",
+        "trilinear",
         "2",
         "4",
         "8",
         "16"
       ],
       "labels": [
-        "1×",
-        "2×",
-        "4×",
-        "8×",
-        "16×"
+        "Game original",
+        "Nearest neighbour",
+        "Bilinear",
+        "Trilinear",
+        "2x anisotropic",
+        "4x anisotropic",
+        "8x anisotropic",
+        "16x anisotropic"
       ],
       "requires": "",
       "environment": "RECOMP_ANISO",
       "default": "1"
+    },
+    {
+      "key": "texture_lod_bias",
+      "label": "Texture LOD bias",
+      "section": "GRAPHICS",
+      "group": "Image",
+      "min": -2,
+      "max": 2,
+      "step": 0.25,
+      "requires": "",
+      "environment": "VITANATIVE_TEXTURE_LOD_QUARTERS",
+      "default": "0"
     },
     {
       "key": "shadow_filter",
@@ -683,7 +720,7 @@
         "L1/R1 (bumpers)"
       ],
       "requires": "",
-      "default": "triggers"
+      "default": "bumpers"
     },
     {
       "key": "touch_cursor_speed",
@@ -985,7 +1022,7 @@
       "group": "Button mapping",
       "requires": "",
       "choices": "controller",
-      "default": "left_trigger"
+      "default": "left_shoulder"
     },
     {
       "key": "pad_bind_r",
@@ -994,7 +1031,7 @@
       "group": "Button mapping",
       "requires": "",
       "choices": "controller",
-      "default": "right_trigger"
+      "default": "right_shoulder"
     },
     {
       "key": "pad_bind_l2",
@@ -1003,7 +1040,7 @@
       "group": "Button mapping",
       "requires": "",
       "choices": "controller",
-      "default": "left_shoulder"
+      "default": "left_trigger"
     },
     {
       "key": "pad_bind_r2",
@@ -1012,7 +1049,7 @@
       "group": "Button mapping",
       "requires": "",
       "choices": "controller",
-      "default": "right_shoulder"
+      "default": "right_trigger"
     },
     {
       "key": "pad_bind_ps",
@@ -1273,7 +1310,7 @@
       "group": "Image",
       "min": 0,
       "max": 1,
-      "default": 0.35,
+      "default": 0,
       "step": 0.01,
       "requires": "",
       "environment": "RECOMP_SHARPEN"

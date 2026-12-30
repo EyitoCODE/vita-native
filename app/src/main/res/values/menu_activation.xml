@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_activation_title">Quick menu activation</string>
+    <string name="menu_methods">Activation methods</string>
+    <string name="menu_back">Android Back</string>
+    <string name="menu_controller">Controller combination</string>
+    <string name="menu_left">Swipe inward from left edge</string>
+    <string name="menu_right">Swipe inward from right edge</string>
+    <string name="menu_floating_label">Floating menu button</string>
+    <string name="menu_keyboard_method">Keyboard shortcut</string>
+    <string name="menu_controller_chord">Controller combination</string>
+    <string name="menu_keyboard_shortcut">Keyboard shortcut key</string>
+    <string name="menu_chord_first">Choose first controller button</string>
+    <string name="menu_chord_second">Choose second controller button</string>
+    <string name="menu_restore_default">Restore default</string>
+    <string name="menu_one_method">Keep at least one activation method enabled.</string>
+    <string name="menu_activation_help">Default: Android Back, Start + Select and left-edge swipe. Press both chosen controller buttons together; a solo press may wait briefly so the chord does not send unwanted game input. Optional floating button, right-edge swipe and F10/F11 keyboard. Hold physical Android Back for one second for emergency access. Changes apply next launch.</string>
+    <string name="menu_legacy_warning">This runtime retains the legacy Start + Select / Guide menu shortcuts. Exclusive controller remapping and disabling require the verified rebuilt native runtime; your choices are saved.</string>
+    <string name="menu_external">Quick menu shortcuts can be customized for hosted Vita Native games, not external standalone builds.</string>
+</resources>

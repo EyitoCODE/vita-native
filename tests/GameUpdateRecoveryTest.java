@@ -8,6 +8,18 @@ import java.util.List;
 /** Covers prefixes of the on-disk install sequence with synthetic game/build/save data. */
 public final class GameUpdateRecoveryTest {
     public static void main(String[] args) throws Exception {
+        String a = GameUpdateReview.batchSlot("PCSA00011", true, null);
+        String b = GameUpdateReview.batchSlot("PCSB00011", true, null);
+        String dlcA = GameUpdateReview.batchSlot("PCSA00011", false, "addon1");
+        String dlcB = GameUpdateReview.batchSlot("PCSA00011", false, "addon2");
+        String otherRegion = GameUpdateReview.batchSlot("PCSB00011", false, "addon1");
+        if (!GameUpdateReview.uniqueBatch(List.of(a, b, dlcA, dlcB, otherRegion))
+                || GameUpdateReview.uniqueBatch(List.of(a, a))
+                || GameUpdateReview.uniqueBatch(List.of(dlcA, dlcA))
+                || GameUpdateReview.uniqueBatch(java.util.Arrays.asList(a, null))
+                || GameUpdateReview.batchSlot("bad title", true, null) != null
+                || GameUpdateReview.batchSlot("PCSA00011", false, "../bad") != null)
+            throw new AssertionError("Content batch must distinguish distinct title/add-on slots and reject conflicting choices");
         int interruptedRecoveries = 0;
         for (boolean hadModule : new boolean[]{false, true}) {
             for (boolean external : new boolean[]{false, true}) {
@@ -65,7 +77,7 @@ public final class GameUpdateRecoveryTest {
             Path nextIdentity = work.resolve("app0.id");
             write(nextIdentity, "new identity");
             Path journal = title.resolve(".update");
-            Path previous = data.resolveSibling(".previous-" + Files.readString(journal.resolve("id")));
+            Path previous = data.resolveSibling(".previous-" + FixtureFiles.read(journal.resolve("id")));
 
             IOException interruption = new IOException("Synthetic interrupted install");
             if (install && stop == null) {
@@ -136,10 +148,10 @@ public final class GameUpdateRecoveryTest {
     }
 
     private static void write(Path path, String value) throws Exception {
-        Files.writeString(path, value);
+        FixtureFiles.write(path, value);
     }
 
     private static void expect(Path path, String value) throws Exception {
-        if (!Files.readString(path).equals(value)) throw new AssertionError("Unexpected " + path.getFileName());
+        if (!FixtureFiles.read(path).equals(value)) throw new AssertionError("Unexpected " + path.getFileName());
     }
 }

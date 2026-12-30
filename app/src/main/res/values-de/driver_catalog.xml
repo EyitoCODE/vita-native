@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="driver_catalog_title">Turnip-Treiber durchsuchen</string>
+    <string name="driver_catalog_source">Öffentliche GitHub-Quelle: K11MCH1/AdrenoToolsDrivers. ZIP-Downloads benötigen die SHA-256-Prüfsumme der Veröffentlichung; sie ist keine Signatur und kein Nachweis der Spielkompatibilität. Downloads werden nie automatisch ausgewählt.</string>
+    <string name="driver_catalog_refresh">Veröffentlichungen online aktualisieren</string>
+    <string name="driver_catalog_cached">Gespeicherte Veröffentlichungen anzeigen</string>
+    <string name="driver_catalog_alerts_on">Treiberhinweise einschalten</string>
+    <string name="driver_catalog_alerts_off">Treiberhinweise ausschalten</string>
+    <string name="driver_catalog_alerts_disabled">Treiberhinweise ausgeschaltet.</string>
+    <string name="driver_catalog_alerts_explain">Beim Öffnen der Bibliothek höchstens täglich öffentliche Veröffentlichungsdaten online prüfen. Neue verfügbare Treiber werden in der App gemeldet. Keine Hintergrundprüfung, Downloads, Installation oder Treiberauswahl.</string>
+    <string name="driver_catalog_update">Ein Turnip-Treiber ist verfügbar: %1$s. Unter Grafik &gt; Treiber prüfen.</string>
+    <string name="driver_catalog_mismatch">Turnip benötigt eine bekannte Qualcomm-Adreno-GPU. Die Kompatibilität dieses Geräts ist nicht bestätigt.</string>
+    <string name="driver_catalog_empty">Keine gespeicherten Turnip-Veröffentlichungen. Online aktualisieren.</string>
+    <string name="driver_catalog_show_all">Liste ohne Kompatibilitätsfilter anzeigen</string>
+    <string name="driver_catalog_installed">In der Treiberbibliothek registriert</string>
+    <string name="driver_catalog_no_digest">Keine gültige SHA-256-Prüfsumme oder zulässige Größe; Download gesperrt.</string>
+    <string name="driver_catalog_eligible">Kandidat für Adreno; Geräte- und Spielunterstützung nicht bestätigt.</string>
+    <string name="driver_catalog_download">Geprüfte ZIP herunterladen und hinzufügen</string>
+    <string name="driver_catalog_added">%1$s hinzugefügt. Manuell unter Grafik &gt; Treiber auswählen.</string>
+    <string name="driver_catalog_rollback">Früheren registrierten Treiber auswählen (Rollback)</string>
+</resources>

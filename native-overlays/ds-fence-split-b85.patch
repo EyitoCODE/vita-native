@@ -1,0 +1,152 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -166,9 +166,38 @@
+ #define RING_FENCES 64
+ typedef struct { SDL_GPUFence *f; uint32_t vlo, vhi, ilo, ihi, wlo, whi; uint64_t vlap, ilap, wlap; } RingFence;   /* the words [lo, hi) of each ring its draws' records occupy, and in which lap of that ring */
+ static RingFence ring_fences[RING_FENCES]; static int n_ring_fences;
+-static uint64_t vring_lap, iring_lap, wring_lap;   /* each ring's lap: bumped at its wrap */
++static uint64_t vring_lap, iring_lap, wring_lap;
++/* Diagnostic-only attribution of the mandatory synchronous DS fence.
++ * Borrow an existing scene-ring fence (no new command or fence), only while
++ * its serial and ownership are still valid under the renderer lock.
++ * Sample one in eight scene-end stores, wait for prefix only AFTER DS
++ * submission; final DS wait and publication remain unconditional. */
++static uint64_t ds_ring_serial;
++static struct { SDL_GPUFence *prefix; uint64_t serial; const void *target; unsigned vis; } ds_probe;
++static struct {
++    unsigned frames, stores, sampled, unavailable, failed, valid, ready, vis;
++    uint64_t prefix_us, tail_us, total_us, prefix_max_us, tail_max_us;
++} ds_stat;
++static unsigned ds_sample_seq;
++static int ds_probe_on(void) { return metrics_perflog_on(); }
++static int ds_probe_owned(void) {
++    if (!ds_probe.prefix || ds_probe.serial != ds_ring_serial) return 0;
++    for (int i=0;i<n_ring_fences;i++) if (ring_fences[i].f==ds_probe.prefix) return 1;
++    return 0;
++}
++static void ds_probe_present(void) {
++    if (!ds_probe_on()) { memset(&ds_stat,0,sizeof ds_stat);return; }
++    if (++ds_stat.frames<60) return;
++    char line[512];
++    snprintf(line,sizeof line,"frames=%u stores=%u sampled=%u unavailable=%u failed=%u valid=%u ready=%u vis=%u prefix_us=%llu tail_us=%llu total_us=%llu prefix_max_us=%llu tail_max_us=%llu",
++        ds_stat.frames,ds_stat.stores,ds_stat.sampled,ds_stat.unavailable,ds_stat.failed,ds_stat.valid,ds_stat.ready,ds_stat.vis,
++        (unsigned long long)ds_stat.prefix_us,(unsigned long long)ds_stat.tail_us,(unsigned long long)ds_stat.total_us,
++        (unsigned long long)ds_stat.prefix_max_us,(unsigned long long)ds_stat.tail_max_us);
++    metrics_set_gpu_ds_detail(line);memset(&ds_stat,0,sizeof ds_stat);
++}   /* each ring's lap: bumped at its wrap */
+ static void ring_fence_add(SDL_GPUFence *f, uint32_t vlo, uint32_t vhi, uint32_t ilo, uint32_t ihi, uint32_t wlo, uint32_t whi) {
+ 	if (!f) return;
++    ++ds_ring_serial;
+ 	int k = 0;   /* drop the completed ones first */
+ 	for (int i = 0; i < n_ring_fences; i++) { if (SDL_QueryGPUFence(gpu(), ring_fences[i].f)) SDL_ReleaseGPUFence(gpu(), ring_fences[i].f); else ring_fences[k++] = ring_fences[i]; }
+ 	n_ring_fences = k;
+@@ -4848,6 +4877,7 @@
+         else if(gfx_target_s8(&scene_target)&&scene_target.ds_force_store)ds_aliases(&scene_target,PLANE_S,1);
+ 	}
+ 	if (gpu()) {
++		memset(&ds_probe,0,sizeof ds_probe);
+ 		batch_flush("end of scene");
+ 		/* Direct guest loads bypass the transfer callbacks. Publish each
+ 		 * modified plane once per storing scene, never once per sampler. */
+@@ -4857,11 +4887,14 @@
+                 gap_str(GAP_GXM_STATE,"S8 stencil: empty scene clear failed");
+ 		if (d && d->dirty) {
+ 			int dirty = d->dirty;
++            if (ds_probe_on()) { ds_stat.stores++; if (!(++ds_sample_seq & 7u)) ds_probe.target=d; }
+ 			if (!ds_sync(d, dirty)) fprintf(stderr, "    gpu: deferred separate plane store\n");
++            memset(&ds_probe,0,sizeof ds_probe);
+ 			int copied = dirty & ~d->dirty;
+ 			if (copied & PLANE_Z) ds_color_alias(d->key, (uint32_t)ds_bytes(d, PLANE_Z), 1);
+ 			if (copied & PLANE_S) ds_color_alias(d->stencil, (uint32_t)ds_bytes(d, PLANE_S), 1);
+ 		}
++        memset(&ds_probe,0,sizeof ds_probe);
+ 		const SsaoCamera *cam = ao_scene && ao_draws >= 30 && scene_entry && scene_depth_entry && scene_depth_entry->tex ? ao_camera() : 0;
+ 		if (cam && ssao_apply(gpu(), scene_entry->color, kind_format(scene_entry->kind), scene_depth_entry->tex, TSX(scene_entry, scene_entry->width), TSY(scene_entry, scene_entry->height), cam)) n_ao++;   /* before anything reads the scene */
+ 		ao_scene = 0;
+@@ -5298,9 +5331,28 @@
+ 	SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+ 	dp_live[DP_DS_RECORD] += us_now() - record0;
+ 	if (!f) goto failed;
+-	uint64_t t0 = us_now();
++	uint64_t t0 = us_now(), split=t0;
++    int measured=0, ready=0, prefix_ok=0;
++    if (ds_probe.target==de) {
++        ds_stat.sampled++;
++        if (ds_probe_owned()) {
++            measured=1;ready=SDL_QueryGPUFence(gpu(),ds_probe.prefix);
++            prefix_ok=ready||SDL_WaitForGPUFences(gpu(),true,&ds_probe.prefix,1);
++            split=us_now();
++        } else ds_stat.unavailable++;
++    }
+ 	int waited = SDL_WaitForGPUFences(gpu(), true, &f, 1);
+ 	uint64_t elapsed = us_now() - t0;
++    if (measured) {
++        if (!prefix_ok||!waited) ds_stat.failed++;
++        else {
++            uint64_t prefix=split-t0,tail=elapsed-prefix;
++            ds_stat.valid++;ds_stat.ready+=ready;ds_stat.vis+=!!ds_probe.vis;
++            ds_stat.prefix_us+=prefix;ds_stat.tail_us+=tail;ds_stat.total_us+=elapsed;
++            if(prefix>ds_stat.prefix_max_us)ds_stat.prefix_max_us=prefix;
++            if(tail>ds_stat.tail_max_us)ds_stat.tail_max_us=tail;
++        }
++    }
+ 	t_readback_wait += elapsed; dp_live[DP_DS_WAIT] += elapsed; n_readback_waits++;
+ 	SDL_ReleaseGPUFence(gpu(), f);
+ 	if (!waited) goto failed;
+@@ -6326,7 +6378,11 @@
+ 		}
+ 	}
+ 	t_pass += us_now() - tp0;
+-	{ uint64_t ts0 = us_now(); SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd); t_submit += us_now() - ts0; ring_fence_add(f, vlo / 4, vhi / 4, ilo == ~0u ? 0 : ilo / 4, ilo == ~0u ? 0 : ihi / 4, bwr_lo == ~0u ? 0 : bwr_lo, bwr_hi); }
++	{ uint64_t ts0 = us_now(); SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd); t_submit += us_now() - ts0; ring_fence_add(f, vlo / 4, vhi / 4, ilo == ~0u ? 0 : ilo / 4, ilo == ~0u ? 0 : ihi / 4, bwr_lo == ~0u ? 0 : bwr_lo, bwr_hi);
++        if (f && ds_probe_on() && !strcmp(why,"end of scene") && scene_depth_entry && scene_depth_entry->dirty) {
++            ds_probe.prefix=f;ds_probe.serial=ds_ring_serial;ds_probe.vis=(unsigned)batch.nq;
++        }
++    }
+ 	bw_lo = bwr_lo = ~0u; bw_hi = bwr_hi = 0;
+ 	vis_download();
+ 	if (pass_count_on()) pc_flush(&pass_count, why, batch.n);
+@@ -8362,6 +8418,7 @@
+ 		}
+ 	} else memset(&pass_count, 0, sizeof pass_count); /* no stale interval on later logging enable */
+     fbs_present();
++    ds_probe_present();
+ 	if (stats) {
+ 		fprintf(stderr, "    gpu stats: frame %llu: %u draws on the GPU (%llu indices), %u on the software path this frame, %u skipped (building), %u readbacks, tables %d shaders %d pipelines", (unsigned long long)gpu_frame_no, n_gpu_draws, (unsigned long long)n_gpu_indices, n_fallback, n_async_skips, n_readbacks, nshaders, npipelines); n_readbacks = 0; n_gpu_indices = 0; if (!hitch_log()) n_async_skips = 0;
+ 		for (int i = 0; i < n_fallback_why; i++) fprintf(stderr, "%s %u %s", i ? "," : ":", fallback_why[i].n, fallback_why[i].why);
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -197,6 +197,12 @@
+     pthread_mutex_unlock(&mx);
+ }
+ 
++static char gpu_ds_detail[512];
++static uint64_t gpu_ds_serial,gpu_ds_written,gpu_ds_at;
++void metrics_set_gpu_ds_detail(const char *line){
++    pthread_mutex_lock(&mx);snprintf(gpu_ds_detail,sizeof gpu_ds_detail,"%s",line);
++    gpu_ds_serial++;gpu_ds_at=now_us();pthread_mutex_unlock(&mx);
++}
+ static char gpu_fetch_detail[1536];
+ static uint64_t gpu_fetch_serial,gpu_fetch_written,gpu_fetch_at;
+ void metrics_set_gpu_fetch_detail(const char *line){
+@@ -580,6 +586,10 @@
+         gpu_fetch_written=gpu_fetch_serial;int c=fprintf(plog,"# fb-snapshot-v1 t_s=%.1f %s\n",(gpu_fetch_at-plog_t0)/1e6,gpu_fetch_detail);
+         if(c>0)plog_bytes+=(unsigned long)c;
+     }
++    if(gpu_ds_serial!=gpu_ds_written&&gpu_ds_at>=plog_t0){
++        gpu_ds_written=gpu_ds_serial;int c=fprintf(plog,"# ds-fence-split-v1 t_s=%.1f %s\n",(gpu_ds_at-plog_t0)/1e6,gpu_ds_detail);
++        if(c>0)plog_bytes+=(unsigned long)c;
++    }
+ 	const MetricsSnapshot *p = &snap; const int m = p->machine;
+ 	int n = fprintf(plog, "%.1f,%.1f,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.2f,%.2f,%u,%u,%u,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.0f,%u,%u,%s,%dx%d",   /* (no newline: the renderer breakdown follows) */
+ 	            (now - plog_t0) / 1e6, p->fps, p->frame_ms_avg, p->frame_ms_max, low1_ms, m ? p->low1_fps : -1.0f, p->speed, p->window_fps, p->render_ms, p->present_ms,
+--- a/runtime/core/metrics.h
++++ b/runtime/core/metrics.h
+@@ -112,6 +112,7 @@
+ /* Bounded, static renderer split-reason text from pass_count.h; perf log comment only. */
+ void metrics_set_gpu_pass_detail(const char *line);
+ void metrics_set_gpu_fetch_detail(const char *line);
++void metrics_set_gpu_ds_detail(const char *line);
+ void metrics_perflog_set(int on);   /* the menu's toggle (the caller saves the setting "perf_log") */
+ int metrics_perflog_path(char *buf, int n);   /* "perflog/<file>" of the current file once it exists (0: none yet) */
+ int metrics_costs_wanted(void);   /* the renderer should collect its per-frame costs: the full overlay or the log */

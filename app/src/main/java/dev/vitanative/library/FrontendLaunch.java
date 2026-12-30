@@ -9,6 +9,49 @@ final class FrontendLaunch {
     private static final Pattern EXTENSION = Pattern.compile("\\.(psvita|vita|vitanative)$", Pattern.CASE_INSENSITIVE);
 
     enum Route { WAIT_FOR_CATALOG, CATALOG_UNAVAILABLE, UNSUPPORTED, OPEN }
+    enum NotificationRoute { CATALOG_UNAVAILABLE, TITLE_MISSING, NOT_READY, ALREADY_READY, BUILD, PLAY }
+    static final String EXTERNAL_BUILD_PROFILE = "dev.vitanative.library.external_build_profile";
+    enum ExternalBuildRoute {
+        MISSING_TITLE, READY, QUEUE, RECONNECT, RECORDED_UNAVAILABLE, REVIEW_PREPARED, REVIEW_FULL, UNSUPPORTED;
+        boolean review() { return this == REVIEW_PREPARED || this == REVIEW_FULL; }
+    }
+
+    static boolean requiresBuildReview(boolean currentlyReady, boolean previouslyUnbuiltRequest) {
+        return !currentlyReady || previouslyUnbuiltRequest;
+    }
+
+    static ExternalBuildRoute externalBuildRoute(boolean localTitle, boolean ready, boolean pending,
+                                                 boolean disconnected, boolean recordedUnavailable,
+                                                 boolean prepared, boolean full) {
+        if (disconnected) return ExternalBuildRoute.RECONNECT;
+        if (pending) return ExternalBuildRoute.QUEUE;
+        if (ready) return ExternalBuildRoute.READY;
+        if (!localTitle) return ExternalBuildRoute.MISSING_TITLE;
+        if (recordedUnavailable) return ExternalBuildRoute.RECORDED_UNAVAILABLE;
+        if (prepared) return ExternalBuildRoute.REVIEW_PREPARED;
+        return full ? ExternalBuildRoute.REVIEW_FULL : ExternalBuildRoute.UNSUPPORTED;
+    }
+
+    record BuildReview(String profile, String title, String version, ExternalBuildRoute route,
+                       String source, String archive, String root, boolean reuseData) {
+        BuildReview {
+            if (profile == null || profile.isBlank() || title == null || !title.equals(titleId(title))
+                    || route == null || !route.review()) throw new IllegalArgumentException("Invalid build review");
+        }
+    }
+
+    /** A Play resolved as ready must never degrade into a build or native setup. */
+    record ReadyReview(String profile, String title, String version) {
+        ReadyReview {
+            if (profile == null || profile.isBlank() || title == null || !title.equals(titleId(title)))
+                throw new IllegalArgumentException("Invalid ready review");
+        }
+        boolean matches(String activeProfile, String liveTitle, String liveVersion) {
+            return profile.equals(activeProfile) && title.equals(liveTitle)
+                    && java.util.Objects.equals(version, liveVersion);
+        }
+    }
+
     private FrontendLaunch() {}
 
     static String titleId(String supplied) {
@@ -26,6 +69,16 @@ final class FrontendLaunch {
         if (installed) return Route.OPEN;
         if (!catalogLoaded) return catalogFailed ? Route.CATALOG_UNAVAILABLE : Route.WAIT_FOR_CATALOG;
         return buildPath ? Route.OPEN : Route.UNSUPPORTED;
+    }
+
+    // Notification actions are resolved only after a fresh scan. A stale Play
+    // action must not start a new build, and a stale Build Now must not launch a game.
+    static NotificationRoute notificationRoute(boolean catalogAvailable, boolean titleFound,
+                                                boolean installed, boolean play) {
+        if (!catalogAvailable) return NotificationRoute.CATALOG_UNAVAILABLE;
+        if (!titleFound) return NotificationRoute.TITLE_MISSING;
+        if (play) return installed ? NotificationRoute.PLAY : NotificationRoute.NOT_READY;
+        return installed ? NotificationRoute.ALREADY_READY : NotificationRoute.BUILD;
     }
 
     record Shortcut(String id) {

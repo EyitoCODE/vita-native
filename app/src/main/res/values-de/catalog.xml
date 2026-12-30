@@ -1,0 +1,11 @@
+<resources>
+    <plurals name="catalog_games">
+        <item quantity="one">%1$d Spiel</item>
+        <item quantity="other">%1$d Spiele</item>
+    </plurals>
+    <string name="catalog_welcome">Willkommen bei Vita Native!</string>
+    <string name="catalog_empty_hint">Tippe in der Symbolleiste auf +, um ein Spiel hinzuzufügen oder einen Ordner zu durchsuchen.</string>
+    <string name="catalog_add_title">Spiel hinzufügen</string>
+    <string name="catalog_add">Spiel hinzufügen</string>
+    <string name="catalog_game_information">Spielinformationen</string>
+</resources>

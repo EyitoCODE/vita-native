@@ -57,7 +57,7 @@ public final class PlainVitaSelfTest {
             require(!Files.exists(empty), "no encrypted output created");
         } finally {
             try (var files = Files.walk(root)) {
-                for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
+                for (var file : files.sorted(Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) Files.delete(file);
             }
         }
         System.out.println("Vita3K plaintext-wrapper acceptance and private extract tests passed.");

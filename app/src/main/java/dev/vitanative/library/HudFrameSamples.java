@@ -8,14 +8,20 @@ final class HudFrameSamples {
     static final long HITCH_NS = 50_000_000L;
     static final long LONG_STALL_NS = 500_000_000L;
     private static final long RATE_WINDOW_NS = 1_000_000_000L;
-    private long seen, segmentStart;
+    private long seen, segmentStart, segment;
+    interface TimedInterval { void accept(long endNs,long durationNs,long segment); }
     private long overwritten, hitches, longStalls;
 
     void discontinuity() {
         seen = segmentStart = 0;
+        segment++;
     }
 
     void sample(long flips, long[] ring, LongConsumer interval) {
+        sampleTimed(flips,ring,(end,ns,part)->interval.accept(ns));
+    }
+
+    void sampleTimed(long flips,long[] ring,TimedInterval interval) {
         if (flips <= 0 || ring.length != RING_SIZE) {
             discontinuity();
             return;
@@ -23,23 +29,26 @@ final class HudFrameSamples {
         if (seen == 0 || flips < seen) {
             // The newest available flip sets a baseline for this observation segment.
             segmentStart = seen = flips;
+            segment++;
             return;
         }
         long first = Math.max(seen + 1, flips - (RING_SIZE - 2));
         if (first > seen + 1) {
             overwritten += first - (seen + 1);
             segmentStart = first - 1;
+            segment++;
         }
         for (long i = first; i <= flips; i++) {
             long a = stamp(ring, i - 1), b = stamp(ring, i);
             if (a <= 0 || b <= a) {
                 segmentStart = i;
+                segment++;
                 continue;
             }
             long ns = b - a;
             if (ns >= HITCH_NS) hitches++;
             if (ns > LONG_STALL_NS) longStalls++;
-            interval.accept(ns);
+            interval.accept(b,ns,segment);
         }
         seen = flips;
     }

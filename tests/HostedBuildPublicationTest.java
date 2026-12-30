@@ -22,8 +22,8 @@ public final class HostedBuildPublicationTest {
             Path stage = work.resolve("new-modules");
             Path stamp = root.resolve("app0.id");
             Path save = root.resolve("save-sentinel");
-            Files.writeString(stamp, "old identity");
-            Files.writeString(save, "original save");
+            FixtureFiles.write(stamp, "old identity");
+            FixtureFiles.write(save, "original save");
             if (hadPrevious) createModule(modules, "old");
             if (stop != 2) createModule(stage, "new");
             try {
@@ -32,7 +32,7 @@ public final class HostedBuildPublicationTest {
                 }, () -> {
                     if (Files.exists(modules)) throw new AssertionError("Stale module visible before data swap");
                     if (stop == 0) throw new IOException("Data install failed");
-                    Files.writeString(stamp, "new identity");
+                    FixtureFiles.write(stamp, "new identity");
                     if (stop == 1) throw new IOException("Stopped after data install");
                 });
                 if (stop != 3) throw new AssertionError("Expected failure");
@@ -55,7 +55,7 @@ public final class HostedBuildPublicationTest {
                 Path newStage = retry.resolve("modules");
                 createModule(newStage, "retry");
                 HostedBuild.publishUnreadyModules(newStage, modules, retry.resolve("previous-modules"),
-                        () -> {}, () -> Files.writeString(stamp, "new identity"));
+                        () -> {}, () -> FixtureFiles.write(stamp, "new identity"));
                 expect(modules.resolve(HostedBuild.MODULE), "retry");
             }
             HostedBuild.remove(work);
@@ -69,11 +69,11 @@ public final class HostedBuildPublicationTest {
 
     private static void createModule(Path dir, String value) throws IOException {
         Files.createDirectory(dir);
-        Files.writeString(dir.resolve(HostedBuild.MODULE), value);
-        for (String image : HostedBuild.IMAGES) Files.writeString(dir.resolve(image), value);
+        FixtureFiles.write(dir.resolve(HostedBuild.MODULE), value);
+        for (String image : HostedBuild.IMAGES) FixtureFiles.write(dir.resolve(image), value);
     }
 
     private static void expect(Path path, String value) throws IOException {
-        if (!Files.readString(path).equals(value)) throw new AssertionError("Unexpected " + path.getFileName());
+        if (!FixtureFiles.read(path).equals(value)) throw new AssertionError("Unexpected " + path.getFileName());
     }
 }

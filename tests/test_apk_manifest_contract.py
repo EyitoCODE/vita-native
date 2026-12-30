@@ -34,14 +34,19 @@ class ApkManifestContractTest(unittest.TestCase):
         return next(node for node in root.find("application") if node.get(NS + "name") == name)
 
     def test_builder_legacy_and_plain_variants(self):
-        self.assertEqual(len(self.verified(self.fixture())), 10)
+        plain_names = {APP + name for name in ("LibraryActivity", "UpdateApkProvider",
+                                               "DriverZipProvider", "QuickSettingsProvider")}
+        hosted_names = plain_names | {APP + "GameRestartActivity", GAME + "SetupActivity", GAME + "NativActivity"}
+        builder_names = hosted_names | {APP + "AndroidBuildActivity", APP + "AndroidBuildService",
+                                        APP + "PatchPlayActivity", GAME + "PatchedNativActivity"}
+        self.assertEqual(self.verified(self.fixture()), builder_names)
         base = APP[:-1]
         release = self.fixture(package=base, debug=False)
-        self.assertEqual(len(self.verified(release, package=base, debug=False)), 10)
+        self.assertEqual(self.verified(release, package=base, debug=False), builder_names)
         legacy = self.fixture(builder=False)
-        self.assertEqual(len(self.verified(legacy, builder=False)), 6)
+        self.assertEqual(self.verified(legacy, builder=False), hosted_names)
         plain = self.fixture(builder=False, hosted=False)
-        self.assertEqual(len(self.verified(plain, hosted=False, builder=False, debug=False)), 3)
+        self.assertEqual(self.verified(plain, hosted=False, builder=False, debug=False), plain_names)
 
     def test_wrong_process_missing_component_and_exposed_activity_fail(self):
         for name, prop, value, error in [
@@ -49,12 +54,16 @@ class ApkManifestContractTest(unittest.TestCase):
             (GAME + "PatchedNativActivity", "exported", "true", "exported=false"),
             (GAME + "NativActivity", "process", ":patchgame", "expected process"),
             (APP + "UpdateApkProvider", "authorities", "dev.vitanative.library.updates", "update-provider"),
+            (APP + "DriverZipProvider", "authorities", "dev.vitanative.library.driver-zips", "driver ZIP provider"),
+            (APP + "DriverZipProvider", "grantUriPermissions", "false", "driver ZIP provider"),
+            (APP + "DriverZipProvider", "exported", "true", "exported=false"),
             (APP + "QuickSettingsProvider", "authorities", "dev.vitanative.library.quick-settings", "quick-settings-provider"),
             (APP + "QuickSettingsProvider", "grantUriPermissions", "true", "quick-settings-provider"),
             (APP + "QuickSettingsProvider", "exported", "true", "exported=false"),
             (APP + "GameRestartActivity", "exported", "true", "exported=false"),
             (APP + "GameRestartActivity", "excludeFromRecents", "false", "out of Recents"),
             (APP + "AndroidBuildService", "foregroundServiceType", "mediaPlayback", "dataSync"),
+            (APP + "AndroidBuildService", "stopWithTask", "true", "continue when the library task is removed"),
         ]:
             with self.subTest(name=name, attribute=prop):
                 root = self.fixture()
@@ -75,6 +84,12 @@ class ApkManifestContractTest(unittest.TestCase):
         root.remove(next(node for node in root.findall("uses-permission")
                          if node.get(NS + "name") == "android.permission.FOREGROUND_SERVICE_DATA_SYNC"))
         with self.assertRaisesRegex(ValueError, "permission set"):
+            self.verified(root)
+
+    def test_usage_access_is_not_restored(self):
+        root = self.fixture()
+        ET.SubElement(root, "uses-permission", {NS + "name": "android.permission.PACKAGE_USAGE_STATS"})
+        with self.assertRaisesRegex(ValueError, "usage access"):
             self.verified(root)
 
     def test_binary_manifest_dump_parsing(self):

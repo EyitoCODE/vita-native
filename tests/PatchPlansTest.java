@@ -350,7 +350,8 @@ public final class PatchPlansTest {
             Path data = launch.saveData().getParent().getParent();
             check(config.environment().get("NATIV_DATA").equals(data.toString()), "isolated native working root");
             check(config.environment().get("RECOMP_FS").equals(data.resolve("fs").toString()), "isolated file system");
-            check(config.environment().get("VITANATIVE_GAME_MODULE").equals(sealed.resolve(module).toString()), "exact compiled module");
+            // The launcher canonicalizes the private root, including Windows drive/path casing.
+            check(config.environment().get("VITANATIVE_GAME_MODULE").equals(sealed.toRealPath().resolve(module).toString()), "exact compiled module");
             check(!config.environment().containsKey("RECOMP_GAME_OPTIONS"), "do not enable online patched settings");
             Path copied = data.resolve("fs/app0/assets.bin");
             check(Files.readString(copied).equals("stock bytes"), "staged exact verified copy");
@@ -390,7 +391,11 @@ public final class PatchPlansTest {
                 try { launch.prepare(() -> {}); }
                 catch (InterruptedException cancelled) { throw new IOException(cancelled); }
             }, "descriptor is invalid");
-            check(Files.readString(stockSave).equals("stock"), "invalid descriptor never touched stock saves");
+            // The explicit stock openSession() above migrates legacy saves under the title lock.
+            Path migrated = new HostedSaves(root.toFile(), TITLE).location().resolve(stockSave.getFileName());
+            check(Files.notExists(stockSave, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    && Files.readString(migrated).equals("stock"),
+                    "stock migration preserved the sentinel and an invalid patch left it intact");
         }
         Files.move(sealed, artifacts);
         Files.writeString(artifacts.resolve("game.img"), "modified image");

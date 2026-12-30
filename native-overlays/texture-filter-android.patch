@@ -1,0 +1,264 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -422,6 +422,10 @@
+  * enable_depth_clip = false would ask the driver for a clamp it doesn't have (SDL checks that only in debug mode). All of
+  * Nativ's pipelines go through this -- Dear ImGui's too (build.py renames its call) */
+ static int vk_depth_clip;
++#ifdef __ANDROID__
++static int vk_sampler_aniso_limit = 1;
++static float vk_sampler_lod_limit;
++#endif
+ static uint32_t vk_vendor_id;   /* the device's, from the Android probe below; 0: unknown, and on desktop (tex_caps.h) */
+ SDL_GPUGraphicsPipeline *gfx_pipeline_create(SDL_GPUDevice *device, const SDL_GPUGraphicsPipelineCreateInfo *info) {
+ 	SDL_GPUGraphicsPipelineCreateInfo ci = *info;
+@@ -433,6 +437,7 @@
+  * loader SDL will use (a custom driver's included) */
+ static void vk_caps_probe(VkCapsInfo *c) {
+ 	memset(c, 0, sizeof *c);
++	vk_sampler_aniso_limit = 1; vk_sampler_lod_limit = 0;
+ 	if (!SDL_Vulkan_LoadLibrary(NULL)) { fprintf(stderr, "    gpu: Vulkan capability probe: %s\n", SDL_GetError()); return; }
+ 	PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+ 	PFN_vkCreateInstance create = gipa ? (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance") : 0;
+@@ -449,6 +454,14 @@
+ 	if ((r == VK_SUCCESS || r == VK_INCOMPLETE) && ndev) {
+ 		VkPhysicalDeviceProperties pp; vkGetPhysicalDeviceProperties(dev, &pp);
+ 		VkPhysicalDeviceFeatures f; vkGetPhysicalDeviceFeatures(dev, &f);
++		/* A single enumerated physical device on the already-selected Vulkan
++		 * loader gives a conservative cap. Ambiguous/probe-failed stays at 1x. */
++		if (r == VK_SUCCESS && ndev == 1) {
++			const float a = pp.limits.maxSamplerAnisotropy, bias = pp.limits.maxSamplerLodBias;
++			if (f.samplerAnisotropy && isfinite(a))
++				vk_sampler_aniso_limit = a >= 16 ? 16 : a >= 8 ? 8 : a >= 4 ? 4 : a >= 2 ? 2 : 1;
++			if (isfinite(bias) && bias > 0) vk_sampler_lod_limit = bias;
++		}
+ 		_Static_assert(sizeof f == sizeof c->features, "VkPhysicalDeviceFeatures");
+ 		memcpy(c->features, &f, sizeof f);
+ 		c->vendor_id = pp.vendorID;
+@@ -1267,7 +1280,7 @@
+ 
+ /* ---------------------------------------------------------------- textures */
+ typedef struct { uint32_t addr, format, width, height, palette; int layout; int stale, bc;   /* palette: a P4/P8 texture's (GfxTexture.palette): the same indices under another palette are another texture */
+- uint64_t used, checked_frame; SDL_GPUTexture *tex; SDL_GPUSampler *samp[4][2][3][3];
++ uint64_t used, checked_frame; SDL_GPUTexture *tex; SDL_GPUSampler *samp[2][4][2][3][3]; /* first index: anisotropic or ordinary binding */
+ 	const void *view_src; uint64_t view_gen; int view_depth; SDL_GPUTextureFormat vfmt; int vfilt, vlinear;   /* a view (see target_view): built from this render target / depth entry at that generation; vfmt: its texture's format (RECOMP_GPU_VIEW_FAST's view_format), vfilt: linear-filtered; vlinear: of an sRGB target -- samples give decoded values, as the target itself does */
+ 	/* change detection (see get_texture): the guest bytes the decode reads, [addr, addr+span); a
+ 	 * content hash per host page of them; the guest write clock when the pages were last checked
+@@ -1375,33 +1388,94 @@
+  * Every linearly minified texture gets it; point-sampled ones (UI, lookup tables) stay exact. A change
+  * of setting rebuilds the samplers between scenes (gfx_gpu_begin_scene). gfxreplay: off unless asked,
+  * so replays compare against the software path exactly. */
+-static int aniso_cur = -1;
+-static int aniso_want(void) {
++static int aniso_cur = -1, texture_mode_cur = -1;
++static float texture_lod_cur;
++/* 0 is the unchanged upstream mode; 1 original, 2 point, 3 bilinear,
++ * 4 trilinear, 5..8 requested AF 2/4/8/16. No new desktop preferences. */
++static int texture_mode_want(void) {
++#ifdef __ANDROID__
++	const char *e = getenv("VITANATIVE_TEXTURE_FILTER");
++	if (e && *e) {
++		if (!strcmp(e, "nearest")) return 2;
++		if (!strcmp(e, "bilinear")) return 3;
++		if (!strcmp(e, "trilinear")) return 4;
++		if (!strcmp(e, "2")) return 5;
++		if (!strcmp(e, "4")) return 6;
++		if (!strcmp(e, "8")) return 7;
++		if (!strcmp(e, "16")) return 8;
++		return 1;
++	}
++#endif
++	return 0;
++}
++static float texture_lod_want(void) {
++#ifdef __ANDROID__
++	const char *e = getenv("VITANATIVE_TEXTURE_LOD_QUARTERS");
++	if (e && *e && vk_sampler_lod_limit > 0) {
++		char *end = NULL; long n = strtol(e, &end, 10);
++		if (end && !*end && n >= -8 && n <= 8) return (float)n * 0.25f;
++	}
++#endif
++	return 0;
++}
++static float texture_lod_adjust(float original) {
++#ifdef __ANDROID__
++	if (texture_lod_cur != 0 && vk_sampler_lod_limit > 0)
++		return fminf(vk_sampler_lod_limit, fmaxf(-vk_sampler_lod_limit, original + texture_lod_cur));
++#endif
++	return original;
++}
++static int aniso_want(int mode) {
+ 	extern int settings_int(const char *, int);
+-	const char *e = getenv("RECOMP_ANISO"); int n = e ? atoi(e) : settings_int("anisotropy", DEFAULT_ANISOTROPY);
+-	return n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
+-}
+-static SDL_GPUSampler *tex_sampler(TexEntry *e, int minf, int magf, int addru, int addrv, int miplin) {
+-	int trilinear = (minf & 3) == 2 || miplin;   /* SCE_GXM_TEXTURE_FILTER_MIPMAP_LINEAR or the mip filter (gfx.h GFX_TEX_MIP_LINEAR): blend the two nearest levels */
+-	int mi = minf ? (trilinear ? 2 : 1) : trilinear ? 3 : 0;   /* the cache key keeps the mip mode too (it didn't: a texture sampled first with nearest mips kept that sampler for its trilinear draws) */
++	const char *e = getenv("RECOMP_ANISO");
++	int n = mode >= 5 ? 1 << (mode - 4) : mode > 0 ? 1 : e ? atoi(e) : settings_int("anisotropy", DEFAULT_ANISOTROPY);
++	n = n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
++#ifdef __ANDROID__
++	static int told = -1;
++	if (n > vk_sampler_aniso_limit) {
++		if (told != n) { told = n; fprintf(stderr, "    gpu: requested AF %dx capped at %dx by Vulkan capability probe\n", n, vk_sampler_aniso_limit); }
++		n = vk_sampler_aniso_limit;
++	}
++#endif
++	return n;
++}
++static SDL_GPUSampler *tex_sampler(TexEntry *e, int minf, int magf, int addru, int addrv, int miplin, int eligible) {
++	int trilinear = (minf & 3) == 2 || miplin;
++	if (eligible) {
++		if (texture_mode_cur == 2) minf = magf = trilinear = 0;
++		else if (texture_mode_cur == 3 || texture_mode_cur == 4) {
++			minf = magf = 1; trilinear = texture_mode_cur == 4 && e->levels > 1;
++		}
++	}
++	int af = minf && aniso_cur > 1 && (texture_mode_cur == 0 || (eligible && e->levels > 1));
++	int mi = minf ? (trilinear ? 2 : 1) : trilinear ? 3 : 0;
+ 	minf = minf ? 1 : 0; magf = magf ? 1 : 0;
+ 	SDL_GPUSamplerAddressMode mu = gxm_addr_mode(addru), mv = gxm_addr_mode(addrv);
+ 	int iu = (int)mu, iv = (int)mv;
+-	if (e->samp[mi][magf][iu][iv]) return e->samp[mi][magf][iu][iv];
++	if (e->samp[af][mi][magf][iu][iv]) return e->samp[af][mi][magf][iu][iv];
+ 	SDL_GPUSamplerCreateInfo ci = {0};
+ 	ci.min_filter = minf ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+ 	ci.mag_filter = magf ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+ 	ci.mipmap_mode = trilinear ? SDL_GPU_SAMPLERMIPMAPMODE_LINEAR : SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+ 	ci.address_mode_u = mu; ci.address_mode_v = mv; ci.address_mode_w = mu;
+ 	ci.max_lod = 1000.0f;
+-	if (minf && aniso_cur > 1) {   /* with trilinear mips: Apple GPUs filter anisotropically only between levels (with nearest mips, 16x changed no pixel of a replay), and blending levels removes the mip bands the Vita's nearest-mip sampling shows on floors */
++	if (af) {
+ 		ci.enable_anisotropy = true; ci.max_anisotropy = (float)aniso_cur; ci.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+ 	}
+-	return e->samp[mi][magf][iu][iv] = SDL_CreateGPUSampler(gpu(), &ci);
++	SDL_GPUSampler *sampler = SDL_CreateGPUSampler(gpu(), &ci);
++#ifdef __ANDROID__
++	if (!sampler && af) {
++		static int said; if (!said++) fprintf(stderr, "    gpu: Vulkan rejected anisotropy; retrying original mip/filter mode\n");
++		ci.enable_anisotropy = false; ci.max_anisotropy = 1.0f;
++		ci.mipmap_mode = trilinear ? SDL_GPU_SAMPLERMIPMAPMODE_LINEAR : SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
++		sampler = SDL_CreateGPUSampler(gpu(), &ci);
++	}
++#endif
++	return e->samp[af][mi][magf][iu][iv] = sampler;
+ }
+ static void views_release_samplers(void);   /* below, with the views */
+ static void tex_release_samplers(TexEntry *e) {
+-	for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (e->samp[a][b][c][d]) { SDL_ReleaseGPUSampler(gpu(), e->samp[a][b][c][d]); e->samp[a][b][c][d] = 0; }
++	for (int af = 0; af < 2; af++) for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (e->samp[af][a][b][c][d]) { SDL_ReleaseGPUSampler(gpu(), e->samp[af][a][b][c][d]); e->samp[af][a][b][c][d] = 0; }
+ }
+ /* (address, format, width, height) cache: re-decodes/re-uploads when the guest overwrites a
+  * texture's bytes in place (see get_texture's change detection) or its layout changes */
+@@ -3787,9 +3861,11 @@
+       if (!req) req = automatic;
+       if (req && req != rscale && gpu()) { batch_flush("render scale change"); apply_render_scale(req); }
+ 	  else if (gpu() && want_rscale_x(rscale) != rscale_x) { batch_flush("aspect change"); apply_render_scale(rscale); } }   /* the aspect ratio setting moved: the targets' width with it */
+-	{ int a = aniso_want(); if (a != aniso_cur && gpu()) {   /* the anisotropy setting (first scene, or changed): samplers rebuilt */
+-		if (aniso_cur >= 0) { batch_flush("anisotropy change"); for (int i = 0; i < ntextures; i++) tex_release_samplers(&textures[i]); views_release_samplers(); }
+-		aniso_cur = a; } }
++	{ int mode = texture_mode_want(), a = aniso_want(mode);
++	  if ((a != aniso_cur || mode != texture_mode_cur) && gpu()) {
++		if (aniso_cur >= 0) { batch_flush("texture filtering change"); for (int i = 0; i < ntextures; i++) tex_release_samplers(&textures[i]); views_release_samplers(); }
++		aniso_cur = a; texture_mode_cur = mode; }
++	  texture_lod_cur = texture_lod_want(); }
+ 	if (!gpu()) {   /* no device (creation failed, or several replays racing for one): every scene renders on the software path -- say so once, a silent switch mis-measured GPU parity for an afternoon */
+ 		static int said; if (!said) { said = 1; fprintf(stderr, "gpu: no GPU device -- rendering on the software path\n"); }
+ 		scene_soft = 1;   /* so gfx_gpu_end_scene ends it: left 0, the scene was never flushed and a RECOMP_REPLAY_DRAWS dump of it lacked every draw (gfxbisect.py's software side read 6.92% for Shovel Knight's 0.00) */
+@@ -4677,10 +4753,11 @@
+ /* the texture's binding when it reads a render target's memory: a view (returned), the target's
+  * own colour texture (*exact set, 0 returned: the exact U8U8U8U8 case), or 0 with every overlapping
+  * target synced to guest memory for the ordinary decode (no view known for the pair, or disabled) */
+-static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
+-	*exact = 0;
++static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact, int *protected_target) {
++	*exact = 0; *protected_target = 0;
+ 	int snap = 0;   /* the scene's own pixels under the draw: as the scene began (same_region_read) */
+ 	int scene_read = scene_region_read(tex);
++	if (scene_read != SCENE_READ_NONE) *protected_target = 1;
+ 	if (scene_read == SCENE_READ_SNAPSHOT) {
+ 		if (scene_snap) snap = 1;
+ 		else if (!scene_entry->self_read) { scene_entry->self_read = 1; fprintf(stderr, "    gpu: target %#x %ux%u read under its own draw (texture %#x %ux%u, draw bounds %d,%d-%d,%d): its scenes start from guest memory\n", scene_entry->addr, scene_entry->width, scene_entry->height, tex->data, tex->width, tex->height, cur_bx0, cur_by0, cur_bx1, cur_by1); }
+@@ -4691,13 +4768,19 @@
+ 		TargetEntry *te2 = &targets[ti]; if (!te2->color) continue;
+ 		GfxTarget tg = target_entry_as_gfx(te2);
+ 		uint32_t thi = te2->addr + (uint32_t)gfx_target_bpp(&tg) * te2->width * te2->height;
++		/* Also protect a target's CPU-decoded reinterpretation, not only GPU views. */
++		if (xhi < tex->data || thi < te2->addr || (tex->data < thi && xhi > te2->addr)) *protected_target = 1;
+ 		if (tex->data < te2->addr || tex->data >= thi) continue;
+ 		if (!best || te2->gen > best->gen) best = te2;
+ 		te2->sampled = 1;
+ 	}
+ 	const int x8u24 = (tex->format & 0xff000000u) == 0x15000000u;
+ 	for (int i = 0; i < MAXDEPTHG; i++) {   /* the newest depth surface starting at the texture (an X8U24 one: or in its first two sample rows, the next sample of an MSAA surface's pixel -- Killzone reads its 4X pass's depth at +0 and +4) */
+-		DepthEntry *de = &depthsg[i]; if (!de->tex || (de->key != tex->data && !(x8u24 && tex->data > de->key && tex->data - de->key < 8u * de->ds_stride))) continue;
++		DepthEntry *de = &depthsg[i];
++		if (de->tex && de->key && (uint64_t)tex->data < (uint64_t)de->key + 4ull * de->ds_stride * de->h &&
++		    (uint64_t)xhi > de->key) *protected_target = 1;
++		if (!de->tex || (de->key != tex->data && !(x8u24 && tex->data > de->key && tex->data - de->key < 8u * de->ds_stride))) continue;
++		*protected_target = 1;
+ 		if (!dbest || de->gen > dbest->gen) dbest = de;
+ 	}
+ 	int d16 = dbest && dbest->fmt == 0x02444000u;   /* a D16 surface, read back as a U16 texture (Unit 13's shadow atlas) */
+@@ -4805,6 +4888,7 @@
+ /* a draw's texture `tex` on a stage's unit `unit` (sampler slot `slot` of program `prog`, for the trace) as a
+  * binding: render-to-texture first (target_view), else the decoded texture, else a dummy; the units the shader
+  * must sRGB-decode / re-encode and those bound at the render scale (snap_fetch) are or-ed into the masks */
++static uint32_t texture_lod_units; /* eligible mipmapped ordinary fragment bindings for this draw */
+ static uint8_t unit_sx[16], unit_sy[16];   /* the scale of the target (or view) each of the draw's fragment units samples (0: none) -- snap_fetch's block, tex_srgb word 3 */
+ static uint32_t snap_scale(uint32_t snap_mask) {   /* the block snap_fetch steps in: its snapped units' target's scale (one word for the draw: they should agree), else any bound target's, else the render scale */
+ 	int pick = -1;
+@@ -4849,9 +4933,9 @@
+ 	 * texture sampled directly; otherwise the target is synced to guest memory (in its
+ 	 * declared format, as gfx_soft.c stores it) and the texture decoded from there like
+ 	 * any other, so every reinterpretation reads the real bytes. */
+-	TargetEntry *src_target = 0; uint64_t tb0 = us_now();
++	TargetEntry *src_target = 0; int protected_target = 0; uint64_t tb0 = us_now();
+ 	if (fsr_on() && tex && mv_main_entry && mv_lit && (const void *)scene_entry != mv_lit && (const void *)scene_entry != mv_main_entry && mv_ord > mv_lit_last_ord && tex->data == ((const TargetEntry *)mv_lit)->addr) fsr_run((TargetEntry *)mv_lit);   /* (M4: before the first draw that reads the frame FSR works on, past the scenes that draw it) */
+-	TexEntry *te = (tex && tex->data) ? target_view(tex, &src_target) : 0;   /* render-to-texture: a view, the target itself, or guest memory (see target_view) */
++	TexEntry *te = (tex && tex->data) ? target_view(tex, &src_target, &protected_target) : 0;   /* render-to-texture: a view, the target itself, or guest memory (see target_view) */
+ 	if (src_target) target_sync_for_gpu(src_target);   /* its newest content may be in guest memory (a software-fallback draw, a replay's restored page): the texture must hold it before being sampled -- sampled stale it was Metal's uninitialised fill, a whole magenta frame */
+ 	if (!te && !src_target && tex && tex->data) te = get_texture(tex);
+ 	if (mv_main_entry && !mv_scene_said && mv_scene_log() && ((const void *)src_target == mv_main_entry || (te && te->view_src == mv_main_entry))) {
+@@ -4875,8 +4959,22 @@
+ 	 * texel a block): no filtering across a layer's edge, so a face's eye and mouth layers meet the face with no hairline */
+ 	static int sp_near = -1; if (sp_near < 0) sp_near = getenv("RECOMP_GPU_SPRITE_NEAREST") != 0;
+ 	const int mnf = tex && g_sprite_clamp && sp_near ? 0 : tex ? tex->min_filter : 0, mgf = tex && g_sprite_clamp && sp_near ? 0 : tex ? tex->mag_filter : 0;
+-	b->sampler = te ? tex_sampler(te, mnf, mgf, um, vm, (int)GFX_TEX_MIP_LINEAR(tex->format))
+-	                : tex_sampler(&textures[0], tex ? tex->min_filter : 0, tex ? tex->mag_filter : 0, tex ? (tex->u_mode & 15) : 2, tex ? (tex->v_mode & 15) : 2, tex ? (int)GFX_TEX_MIP_LINEAR(tex->format) : 0);
++	int eligible = 0;
++#ifdef __ANDROID__
++	if ((texture_mode_cur > 1 || texture_lod_cur != 0) && tex && tex->data && te && te->tex &&
++	    !src_target && !te->view_src && !protected_target && !te->rep && !g_sprite_clamp &&
++	    stage[0] == 'f' && ((tex->u_mode >> 4) & 3) != 3 &&
++	    (tex->min_filter || tex->mag_filter)) {
++		/* Conservative ordinary colour whitelist; point-sampled data, cube maps,
++		 * vertex samples, wide/integer/depth formats, LUT-like RGB and sprites stay exact. */
++		uint32_t base = tex->format >> 24;
++		eligible = base == 0x0c || base == 0x02 || base == 0x04 || base == 0x05 ||
++		           (base >= 0x80 && base <= 0x83) || (base >= 0x85 && base <= 0x87);
++		if (eligible && te->levels > 1 && unit >= 0 && unit < 16) texture_lod_units |= 1u << unit;
++	}
++#endif
++	b->sampler = te ? tex_sampler(te, mnf, mgf, um, vm, (int)GFX_TEX_MIP_LINEAR(tex->format), eligible)
++	                : tex_sampler(&textures[0], tex ? tex->min_filter : 0, tex ? tex->mag_filter : 0, tex ? (tex->u_mode & 15) : 2, tex ? (tex->v_mode & 15) : 2, tex ? (int)GFX_TEX_MIP_LINEAR(tex->format) : 0, 0);
+ }
+ /* ---------------------------------------------------------------- the draw batch
+  * A scene's draws go to the GPU together: gfx_gpu_draw packs each draw's vertex records and indices
+@@ -6865,7 +6963,7 @@
+ 	}
+ 	t_setup += us_now() - tr0;
+ 	uint32_t srgb_dec = 0, srgb_enc = 0;   /* UsseDrawUniforms.tex_srgb: units the shader decodes / re-encodes (usse_spirv.c srgb_fixup) */
+-	memset(unit_sx, 0, sizeof unit_sx); memset(unit_sy, 0, sizeof unit_sy);
++	memset(unit_sx, 0, sizeof unit_sx); memset(unit_sy, 0, sizeof unit_sy); texture_lod_units = 0;
+ 	uint32_t scaled_units = 0;             /* tex_srgb word 2: units bound to a texture at the render scale (a view, the target itself) -- snap_fetch */
+ 	g_sprite_clamp = pipe->nsmp ? sprite_quad(d) : 0;
+ 	if (pipe->nsmp || pipe->fetch) {
+@@ -6969,6 +7067,7 @@
+ 		b->fu.tex_srgb[0] = srgb_dec; b->fu.tex_srgb[1] = srgb_enc; b->fu.tex_srgb[2] = scaled_units;
+ 		for (int u = 0; u < 16; u++) {   /* each unit's texture LOD bias (usse_spirv.c sample_lod) */
+ 			b->fu.lod_bias[u] = d->tex[u].data ? GFX_TEX_LOD_BIAS(d->tex[u].format) : 0.0f;
++			if (texture_lod_units & (1u << u)) b->fu.lod_bias[u] = texture_lod_adjust(b->fu.lod_bias[u]);
+ 			b->vu.lod_bias[u] = d->vtex[u].data ? GFX_TEX_LOD_BIAS(d->vtex[u].format) : 0.0f;
+ 		}
+ 		b->vu.tex_srgb[0] = v_srgb_dec; b->vu.tex_srgb[1] = v_srgb_enc; b->vu.tex_srgb[2] = v_scaled;   /* the vertex stage's own units */ b->vu.tex_srgb[3] = b->fu.tex_srgb[3] = snap_scale(snap_mask);   /* snap_fetch: x | y << 16, the snapped target's scale */

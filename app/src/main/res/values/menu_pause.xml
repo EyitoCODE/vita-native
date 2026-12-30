@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_pause_unavailable">Automatic gameplay and audio pause needs an updated game runtime. Your game may still be running.</string>
+    <string name="menu_pause_native_busy">The native settings menu is not ready. Try again.</string>
+</resources>

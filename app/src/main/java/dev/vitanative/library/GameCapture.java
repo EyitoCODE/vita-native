@@ -34,9 +34,22 @@ public final class GameCapture {
         thread.start();
         worker = new Handler(thread.getLooper());
         indicator = new TextView(owner);
-        indicator.setText("  ● REC · Stop  ");
-        indicator.setTextColor(0xffffffff);
-        indicator.setBackgroundColor(0xddab1838);
+        var visuals=HostedMenuVisuals.read(owner);
+        int density8=Math.round(8*owner.getResources().getDisplayMetrics().density);
+        indicator.setText("REC  /  Stop");
+        indicator.setTextColor(0xFFFFFFFF);
+        indicator.setTextSize(visuals.sp(16));
+        indicator.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        indicator.setGravity(Gravity.CENTER);
+        indicator.setMinHeight(Math.round(48*owner.getResources().getDisplayMetrics().density));
+        indicator.setPadding(2*density8,density8,2*density8,density8);
+        indicator.setContentDescription("Recording silent game clip. Tap to stop.");
+        indicator.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        var background=new android.graphics.drawable.GradientDrawable();
+        background.setColor(0xFF8D1B36);
+        background.setCornerRadius(1.5f*density8);
+        background.setStroke(Math.max(1,density8/4),0xFFFFC4C9);
+        indicator.setBackground(background);
         indicator.setVisibility(View.GONE);
         indicator.setOnClickListener(v -> pause());
         owner.addContentView(indicator,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -54,14 +67,6 @@ public final class GameCapture {
 
     private void message(String text) {
         activity.runOnUiThread(() -> Toast.makeText(activity,text,Toast.LENGTH_SHORT).show());
-    }
-
-    public boolean key(KeyEvent event) {
-        int code = event.getKeyCode();
-        if (!event.isCtrlPressed() || (code != KeyEvent.KEYCODE_F9 && code != KeyEvent.KEYCODE_F10)) return false;
-        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
-            capture(code == KeyEvent.KEYCODE_F10);
-        return true;
     }
 
     public void capture(boolean movie) {

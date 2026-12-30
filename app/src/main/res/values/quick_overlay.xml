@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_overlay_on">On</string>
+    <string name="quick_overlay_off">Off</string>
+    <string name="quick_overlay_accessible">Performance overlay: %1$s. Tap to change detail. Drag to move.</string>
+    <string name="quick_overlay_help">Performance Overlay in the quick menu only toggles visibility for this session. It restores your last visible detail mode, or FPS only if none has been selected. Choose detail, metrics and appearance here; Save keeps changes for this game. Tap the overlay to cycle FPS only, Basic and Full; drag it to move.</string>
+    <string name="quick_overlay_metrics_count">Full overlay metrics: %1$d of %2$d</string>
+    <string name="quick_overlay_all">All</string>
+    <string name="quick_overlay_apply">Apply</string>
+</resources>

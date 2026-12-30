@@ -18,6 +18,19 @@ public final class BuildAttemptTest {
 
         BuildAttempt failure = active.stage(7).finish(BuildAttempt.Outcome.FAILED, BuildFeedback.Cause.TOOL_EXIT, 1);
         require(failure.equals(BuildAttempt.decode(failure.encode())), "Failed step and numeric code lost");
+        var row = BuildQueueHistory.Entry.finished("PCSA00001", "private input",
+                BuildResultPolicy.Kind.PREPARED, failure, false);
+        var recovered = new BuildQueueRecovery.Entry("PCSA00001", BuildQueueRecovery.Kind.PREPARED,
+                BuildQueueRecovery.Stage.ACTIVE, id);
+        require(recovered.completedBy(row), "Prepared recovery record must retire on matching terminal identity");
+        require(!new BuildQueueRecovery.Entry("PCSA00001", BuildQueueRecovery.Kind.PREPARED,
+                BuildQueueRecovery.Stage.WAITING).completedBy(row), "Old history must not erase a new waiting build");
+
+        require(row.correlated(id) && !row.correlated(null) && !row.correlated(java.util.UUID.randomUUID().toString()),
+                "retry must match the failed attempt, not just the title");
+        require(!row.diagnosticLog("").contains("private input") && row.diagnosticLog("").contains("exit 1")
+                && row.diagnosticLog("Queued 100").contains("Queued 100"), "safe expandable build log");
+
         require(!failure.matchesExit(50, 1010, 1100, marker), "Terminal tool failure must not become an interruption");
         require(!active.finish(BuildAttempt.Outcome.CANCELLED, BuildFeedback.Cause.UNKNOWN, 0).failed(),
                 "Cancel must not appear as a failure");

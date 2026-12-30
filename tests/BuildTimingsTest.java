@@ -6,6 +6,21 @@ public final class BuildTimingsTest {
     }
 
     public static void main(String[] args) {
+        int progress = 0;
+        for (int stage = 1; stage <= 8; stage++) {
+            for (int fraction : new int[]{-1, 0, 500, 1000, 1400}) {
+                int next = BuildProgressEstimate.advance(progress, stage, fraction);
+                if (next < progress || next >= 1000) throw new AssertionError("progress before publication");
+                progress = next;
+            }
+        }
+        if (progress != 999 || BuildProgressEstimate.advance(910, 2, 1000) != 910) throw new AssertionError();
+        expects(BuildProgressEstimate.summary(500, 120_000, false, 2), "50% · 1 of 3 · about 2 min left");
+        expects(BuildProgressEstimate.summary(500, 120_000, true, 0), "ETA paused");
+        expects(BuildProgressEstimate.summary(0, 900_000, false, 0), "estimating");
+        if (BuildProgressEstimate.matches(null, null) || BuildProgressEstimate.matches("next", "old")
+                || !BuildProgressEstimate.matches("now", "now")) throw new AssertionError("stale build control");
+
         var timings = new BuildTimings(10, 30);
         timings.mark(BuildTimings.Phase.PREFLIGHT, 32);
         timings.mark(BuildTimings.Phase.FIRMWARE, 40);

@@ -1,0 +1,296 @@
+--- a/runtime/ui/touch_controls.h
++++ b/runtime/ui/touch_controls.h
+@@ -39,6 +39,16 @@
+ 	const char *label;  /* Latin-1 */
+ } OsbCtrl;
+ typedef struct { OsbCtrl c[OSB_N]; float unit; } OsbLayout;
++#ifdef __ANDROID__
++#ifdef __cplusplus
++extern "C" {
++#endif
++void vita_osb_customize(OsbLayout *L,float w,float h);
++int vita_input_value(int index);
++#ifdef __cplusplus
++}
++#endif
++#endif
+ 
+ static inline float osb_minf(float a, float b) { return a < b ? a : b; }
+ static inline float osb_maxf(float a, float b) { return a > b ? a : b; }
+@@ -75,9 +85,13 @@
+ 		const float r = 0.46f * u;
+ 		c[OSB_MENU] = (OsbCtrl){cx - r, sy + 0.4f * u - r, 2.0f * r, 2.0f * r, 1, 0, ""};
+ 	}
++#ifdef __ANDROID__
++    vita_osb_customize(L,w,h);
++#endif
+ }
+ 
+ static inline int osb_inside(const OsbCtrl *c, float x, float y, float grow) {
++    if(c->w<=0||c->h<=0)return 0;
+ 	if (c->round) {
+ 		const float r = c->w * 0.5f + grow, dx = x - (c->x + c->w * 0.5f), dy = y - (c->y + c->h * 0.5f);
+ 		return dx * dx + dy * dy <= r * r;
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -332,9 +332,53 @@
+ static volatile unsigned osb_buttons, osb_held;   /* the Vita buttons they press; which controls a finger holds (1 << OSB_*) */
+ static volatile int osb_stick_on[2]; static volatile uint8_t osb_sv[4]; static volatile float osb_knob[4];
+ static OsbLayout osb_L;
++#ifdef __ANDROID__
++/* Launch-only, profile/title scoped, fixed numeric payload. 101 means use
++ * default OSB position; 0 action means unassigned. */
++static int vita_input[57]={0,11,12,1,100,100,100,0,0,0,100,0,0,1,0,0,
++    15,1,25,50,16,1,75,50,0,0,50,50,0,0,50,50,
++    101,101,101,101,101,101,101,101,101,101,101,101,
++    101,101,101,101,101,101,101,101,101,101,101,101,0};
++static pthread_once_t vita_input_once=PTHREAD_ONCE_INIT;
++static void vita_input_load(void){
++    const char *p=getenv("VITANATIVE_INPUT_V1");if(!p||strlen(p)>512)return;
++    int temp[57];for(int i=0;i<57;i++){
++        char *end;if(*p<'0'||*p>'9')return;long v=strtol(p,&end,10);
++        if(end==p||v<0||v>4095)return;temp[i]=(int)v;
++        if(i<56){if(*end!=',')return;p=end+1;}else if(*end)return;
++    }
++    if(temp[0]>1||temp[1]>16||temp[2]>16||(temp[1]&&temp[1]==temp[2])||temp[3]>1||
++       temp[4]<50||temp[4]>200||temp[5]>100||temp[6]<10||temp[6]>100||
++       (temp[7]&&(temp[7]<75||temp[7]>150))||temp[8]>4||temp[9]>7||temp[10]>100||
++       temp[11]>2||temp[12]>1||temp[13]>1||(temp[14]&&(temp[14]<25||temp[14]>300))||temp[15]>1)return;
++    for(int i=16;i<32;i+=4)if(temp[i]>16||temp[i+1]>1||temp[i+2]>100||temp[i+3]>100||
++        (temp[i]&&(temp[i]==temp[1]||temp[i]==temp[2])))return;
++    for(int i=32;i<56;i+=2)if(temp[i]>101||temp[i+1]>101||((temp[i]==101)!=(temp[i+1]==101)))return;
++    memcpy(vita_input,temp,sizeof temp);
++}
++int vita_input_value(int index){pthread_once(&vita_input_once,vita_input_load);return index>=0&&index<57?vita_input[index]:0;}
++void vita_osb_customize(OsbLayout *L,float w,float h){
++    pthread_once(&vita_input_once,vita_input_load);
++    for(int i=0;i<OSB_N;i++){
++        OsbCtrl *c=&L->c[i];if(vita_input[56]&(1<<i)){c->w=c->h=0;continue;}
++        if(c->w<=0||vita_input[32+2*i]==101)continue;
++        c->x=osb_maxf(0,osb_minf(w-c->w,w*vita_input[32+2*i]/100.f-c->w*.5f));
++        c->y=osb_maxf(0,osb_minf(h-c->h,h*vita_input[33+2*i]/100.f-c->h*.5f));
++    }
++}
++static volatile int vita_zone_down[4];
++static int vita_mouse_free;
++static int vita_mouse_released(void){
++    int mode=vita_input_value(11);
++    return mode==2||(mode==1?vita_mouse_free:!!(SDL_GetModState()&SDL_KMOD_ALT));
++}
++#endif
+ static void osb_reload(void) {
+ 	char b[8]; osb_mode = getenv("RECOMP_OSB") ? osb_mode_parse(getenv("RECOMP_OSB")) : osb_mode_parse(settings_str("osb", "auto", b, sizeof b));
+ 	osb_size = (float)settings_float("osb_size", 1.0);
++#ifdef __ANDROID__
++    if(vita_input_value(7))osb_size=vita_input_value(7)/100.f;
++#endif
+ }
+ static void osb_update(void) {   /* the fingers on them -> the buttons, the sticks, what's drawn pressed */
+ 	unsigned bits = 0, held = 0; int on[2] = {0, 0};
+@@ -879,6 +923,13 @@
+ 	if (port == 1 && mouse_rear_down) ADD(1, mouse_rear_x, mouse_rear_y);
+ 	if (cur_down && cur_mode == port + 1) ADD(2, cur_x[port], cur_y[port]);
+ 	if (cur_down && cur2_on && cur_mode == port + 1) ADD(3, cur2_x[port], cur2_y[port]);   /* (the second cursor: key 3) */
++#ifdef __ANDROID__
++    for(int i=0;i<4;i++)if(vita_zone_down[i]&&vita_input[17+4*i]==port){
++        int x=vita_input[18+4*i]*1919/100;
++        int y=port?REAR_Y0+vita_input[19+4*i]*(REAR_Y1-REAR_Y0)/100:vita_input[19+4*i]*1087/100;
++        ADD(40+i,x,y);
++    }
++#endif
+ 	if (port == 0 && flick_down) ADD(4, flick_x, flick_y);   /* (a right-stick flick's swipe: key 4) */
+ 	if (port == 0 && twist_down) { ADD(5, twist_x[0], twist_y[0]); ADD(6, twist_x[1], twist_y[1]); }   /* (a twist's two fingers: keys 5, 6) */
+ 	for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i] && tp_port[i] == port) ADD(10 + i, tp_x[i], tp_y[i]);
+@@ -892,7 +943,7 @@
+ /* everything gamepad touch holds, let go: the menu opened, or the pad went away */
+ static void gamepad_touch_release(void) {
+ #ifdef __ANDROID__
+-    pad_clear_physical();
++    pad_clear_physical();for(int i=0;i<4;i++)vita_zone_down[i]=0;
+ #endif
+ 	motion_pause();   /* (and the gyro: the next sample starts a fresh interval) */
+ 	for (int i = 0; i < TP_FINGERS; i++) tp_down[i] = 0;
+@@ -994,6 +1045,9 @@
+ 	int w = 0, h = 0; SDL_GetWindowSize(win, &w, &h);
+ 	const float mx = e->tfinger.x * (float)w, my = e->tfinger.y * (float)h;   /* (SDL's finger positions: 0-1 across the window) */
+ 	if (osb_finger(e, mx, my, w, h, OSB_PLATFORM_MENU && !overlay_intro_up())) return;
++#ifdef __ANDROID__
++    if(!vita_input_value(13)&&!rb_held&&!vita_input_value(0))return;
++#endif
+ 	int k = -1, free_k = -1;
+ 	for (int i = 0; i < ST_FINGERS; i++) { if (st_down[i] && st_id[i] == e->tfinger.fingerID) k = i; else if (!st_down[i] && free_k < 0) free_k = i; }
+ 	if (e->type == SDL_EVENT_FINGER_UP || e->type == SDL_EVENT_FINGER_CANCELED) { if (k >= 0) st_down[k] = 0; return; }
+@@ -1001,6 +1055,10 @@
+ 	if (k < 0) {   /* a new finger (a motion of one that landed on the bars is ignored) */
+ 		if (e->type != SDL_EVENT_FINGER_DOWN || free_k < 0 || !mouse_to_touch(mx, my, 0, &tx, &ty)) return;
+ 		k = free_k; st_id[k] = e->tfinger.fingerID; st_port[k] = rb_held;
++#ifdef __ANDROID__
++        if(vita_input_value(0)&&ty>=958)st_port[k]=1;
++        if(!vita_input_value(13)&&!st_port[k])return;
++#endif
+ 	} else if (!mouse_to_touch(mx, my, 1, &tx, &ty)) return;
+ 	st_x[k] = tx; st_y[k] = st_port[k] ? clampi(ty, REAR_Y0, REAR_Y1) : ty;
+ 	st_down[k] = 1;
+@@ -1734,6 +1792,16 @@
+  * that is up, the rest their Vita bits. The PS button's row is the menu's: the event loop opens it before the game sees it. */
+ static void pad_apply_row(SDL_Gamepad *pad, int i, int dn) {
+ 	if (i < 0 || i == PADB_PS) return;
++#ifdef __ANDROID__
++    if(!display_pstv_active()){
++        int mapped=0;
++        for(int z=0;z<4;z++)if(vita_input_value(16+4*z)==i+1){vita_zone_down[z]=dn;mapped=1;}
++        if(mapped)return;
++        if(vita_input_value(1)==i+1){pad_second(pad,0,dn);return;}
++        if(vita_input_value(2)==i+1){pad_second(pad,1,dn);return;}
++        if(i==PADB_L2||i==PADB_R2)return; /* handheld has no guest L2/R2 */
++    }
++#endif
+ 	if (i == PADB_L || i == PADB_R) { pad_main(pad, i == PADB_R, dn); return; }
+ 	if (i == PADB_L2 || i == PADB_R2) { pad_second(pad, i == PADB_R2, dn); return; }
+ 	if (i == PADB_CROSS && (cur_mode || cur_down || cur_cross)) {
+@@ -1768,6 +1836,7 @@
+ #ifdef __ANDROID__
+     /* Leave unrelated direct touch, OSB and mouse contacts intact. */
+     pad_clear_physical();pad_menu_clear();
++    for(int i=0;i<4;i++)vita_zone_down[i]=0;
+     for(int i=0;i<TP_FINGERS;i++)tp_down[i]=0;
+     cur_down=cur_mode=lb_held=rb_held=ltrig_on=rtrig_on=ptrig[0]=ptrig[1]=0;
+     cur2_on=cur_used_l=cur_used_r=cur_cross=cur_trig[0]=cur_trig[1]=trig_touch[0]=trig_touch[1]=0;
+@@ -2168,6 +2237,7 @@
+             }
+             if(e.type==SDL_EVENT_GAMEPAD_ADDED){
+                 if(!pad)pad_choose(&pad);
++                if(pad&&osb_mode==OSB_AUTO)osb_other_input();
+                 continue;
+             }
+             SDL_JoystickID event_pad=0;int fresh_pad_input=0;
+@@ -2258,6 +2328,11 @@
+ 				}
+ 				if (skip) { overlay_intro_skip(); continue; }
+ 			}
++#ifdef __ANDROID__
++            if(vita_input_value(11)==1&&!overlay_is_open()&&!overlay_dialog_active()&&!overlay_android_held()&&
++                e.type==SDL_EVENT_KEY_DOWN&&!e.key.repeat&&(e.key.key==SDLK_LALT||e.key.key==SDLK_RALT))
++                vita_mouse_free=!vita_mouse_free;
++#endif
+ 			/* exclusive while open: the menu gets every key/mouse/gamepad event instead of the game
+ 			 * (which is paused anyway -- display.c) */
+ 			if (overlay_is_open()) { overlay_process_event(&e); continue; }
+@@ -2337,7 +2412,11 @@
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.value > 16000 || e.gaxis.value < -16000))) {
+ 				kbm_auto = 0; snprintf(kbm_why, sizeof kbm_why, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? "pad button %d" : "pad axis %d", e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? e.gbutton.button : e.gaxis.axis);
+ 			}   /* the pad in hand: auto's choice */
+-			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) motion_recenter();   /* R3 (the Vita has no stick clicks): the gyro's heading becomes straight ahead */
++			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK
++#ifdef __ANDROID__
++                &&vita_input_value(1)!=PADB_R3+1&&vita_input_value(2)!=PADB_R3+1
++#endif
++                ) motion_recenter();   /* R3 (the Vita has no stick clicks): the gyro's heading becomes straight ahead */
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+ 				pad_press(pad, e.gbutton.button, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);   /* (PAD-MAP: by the row it is bound to) */
+ 			}
+@@ -2438,7 +2517,13 @@
+ 			if (on != kbm_on) { extern uint64_t display_frames(void); fprintf(stderr, "    input: %s (%s%s, frame %llu)\n", on ? "keyboard and mouse" : "the controller", strcmp(mode, "auto") ? "Play with: " : "", strcmp(mode, "auto") ? mode : kbm_why[0] ? kbm_why : "start", (unsigned long long)display_frames()); }
+ 			if (on && !kbm_on && !said) { said = 1; overlay_toast_titled("Keyboard & mouse", "The mouse looks and aims -- hold [Alt] for the cursor\nControls: [F10]", 6.0); }
+ 			kbm_on = on;
+-			int want = (on || (window_raw_look() && !pstv)) && settings_int("mouse_look", 1) && !overlay_is_open() && !overlay_dialog_active() && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
++			int want = (on || (window_raw_look() && !pstv)) && settings_int("mouse_look", 1) && !overlay_is_open() && !overlay_dialog_active() && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS)
++#ifdef __ANDROID__
++                &&!vita_mouse_released()&&!overlay_android_held()
++#else
++                && !(SDL_GetModState() & SDL_KMOD_ALT)
++#endif
++                ;
+ 			/* SDL's own state, not just ours: the system can drop the capture behind our back (a focus change as
+ 			 * the window opens, say) and rel_on then claimed a capture that wasn't there -- the pointer showed,
+ 			 * left the window and stopped tracking at its edge. Re-applied whenever the two disagree. */
+@@ -2797,23 +2882,39 @@
+ 				float px, py; SDL_GetMouseState(&px, &py);
+ 				mt = mouse_to_touch(px, py, 0, &mtx, &mty);
+ 			}
++#ifdef __ANDROID__
++            overlay_touch_cursor(mt&&vita_input_value(3));
++#else
+ 			overlay_touch_cursor(mt);
++#endif
+ 			overlay_frame(cmd, swap, ww, wh, dt);
+ 			/* the gamepad-touch markers: the bumper cursor, the touchpad's fingers, a right-button rear
+ 			 * touch; the rear panel's rows outlined while rear touch is in play */
+-			OverlayMark mk[TP_FINGERS + ST_FINGERS + 6]; int nm = 0; float rear[4] = {0, 0, 0, 0};
++			OverlayMark mk[TP_FINGERS + ST_FINGERS + 10]; int nm = 0; float rear[4] = {0, 0, 0, 0};
+ 			if (flick_down) { touch_to_point(flick_x, flick_y, &mk[nm].x, &mk[nm].y); mk[nm].rear = 0; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
+ 			if (twist_down) for (int i = 0; i < 2; i++) { touch_to_point(twist_x[i], twist_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = 0; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
+ 			if (cur_mode) { touch_to_point(cur_x[cur_mode - 1], cur_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2; mk[nm].pressed = cur_down; mk[nm].cursor = 1; nm++; }
+ 			if (cur_mode && cur2_on) { touch_to_point(cur2_x[cur_mode - 1], cur2_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2; mk[nm].pressed = cur_down; mk[nm].cursor = 1; nm++; }
+ 			for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i]) { touch_to_point(tp_x[i], tp_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = tp_port[i]; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
+-			for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i]) { touch_to_point(st_x[i], st_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = 1; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }   /* (a rear touch from the screen: the finger isn't where it lands) */
++			for (int i = 0; i < ST_FINGERS; i++) if (st_down[i]
++#ifndef __ANDROID__
++                && st_port[i]
++#endif
++                ) { touch_to_point(st_x[i], st_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = st_port[i]; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }   /* (a rear touch from the screen: the finger isn't where it lands) */
+ 			if (mt) { touch_to_point(mtx, mouse_rear_down ? clampi(mty, REAR_Y0, REAR_Y1) : mty, &mk[nm].x, &mk[nm].y); mk[nm].rear = mouse_rear_down; mk[nm].pressed = touch_down || mouse_rear_down; mk[nm].cursor = 1; nm++; }
+ 			else if (mouse_rear_down) { touch_to_point(mouse_rear_x, mouse_rear_y, &mk[nm].x, &mk[nm].y); mk[nm].rear = 1; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
+ 			int rear_in_play = cur_mode == 2 || rb_held || mouse_rear_down;
+ 			for (int i = 0; i < TP_FINGERS; i++) rear_in_play |= tp_down[i] && tp_port[i];
+ 			for (int i = 0; i < ST_FINGERS; i++) rear_in_play |= st_down[i] && st_port[i];
+ 			if (rear_in_play) { float x0, y0, x1, y1; touch_to_point(0, REAR_Y0, &x0, &y0); touch_to_point(1920, REAR_Y1 + 1, &x1, &y1); rear[0] = x0; rear[1] = y0; rear[2] = x1 - x0; rear[3] = y1 - y0; }
++#ifdef __ANDROID__
++            for(int i=0;i<4;i++)if(vita_zone_down[i]){
++                int port=vita_input[17+4*i],x=vita_input[18+4*i]*1919/100;
++                int y=port?REAR_Y0+vita_input[19+4*i]*(REAR_Y1-REAR_Y0)/100:vita_input[19+4*i]*1087/100;
++                touch_to_point(x,y,&mk[nm].x,&mk[nm].y);mk[nm].rear=port;mk[nm].pressed=1;mk[nm].cursor=0;nm++;
++            }
++            if(!vita_input_value(3)){nm=0;rear[2]=0;overlay_touch_cursor(0);}
++#endif
+ 			overlay_marks(cmd, swap, ww, wh, dt, mk, nm, rear);
+ 		}
+ 		SDL_GPUFence *submitted = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -1559,7 +1559,11 @@
+ 	const ImVec2 ds = ImGui::GetIO().DisplaySize;
+ 	OsbLayout L; osb_layout(&L, ds.x, ds.y, size, OSB_PLATFORM_MENU && !overlay_dialog_active());
+ 	const float u = L.unit, lw = u * 0.045f > 1.5f ? u * 0.045f : 1.5f;
+-	const ImU32 fill = IM_COL32(16, 18, 24, 96), lit = IM_COL32(255, 255, 255, 120), edge = IM_COL32(255, 255, 255, 150), ink = IM_COL32(255, 255, 255, 215);
++    int alpha=100;
++#ifdef __ANDROID__
++    alpha=vita_input_value(6);
++#endif
++	const ImU32 fill = IM_COL32(16, 18, 24, 96*alpha/100), lit = IM_COL32(255, 255, 255, 120*alpha/100), edge = IM_COL32(255, 255, 255, 150*alpha/100), ink = IM_COL32(255, 255, 255, 215*alpha/100);
+ 	ImFont *font = ImGui::GetFont(); const float fs = u * 0.38f;
+ 	auto label = [&](const OsbCtrl &c) {
+ 		const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, c.label);
+@@ -1589,7 +1593,7 @@
+ 			dl->AddCircleFilled(mid, r, fill, 48); dl->AddCircle(mid, r, edge, 48, lw);
+ 			ImVec2 kp = mid;
+ 			if (on) { float dx = knob[2 * k] - mid.x, dy = knob[2 * k + 1] - mid.y; const float d = std::sqrt(dx * dx + dy * dy), lim = r - u * 0.55f; if (d > lim && d > 0) { dx *= lim / d; dy *= lim / d; } kp = ImVec2(mid.x + dx, mid.y + dy); }
+-			dl->AddCircleFilled(kp, u * 0.55f, on ? lit : IM_COL32(255, 255, 255, 60), 32); dl->AddCircle(kp, u * 0.55f, edge, 32, lw);
++			dl->AddCircleFilled(kp, u * 0.55f, on ? lit : IM_COL32(255, 255, 255, 60*alpha/100), 32); dl->AddCircle(kp, u * 0.55f, edge, 32, lw);
+ 		} else if (c.round) {   /* a round button with its icon */
+ 			const float r = c.w * 0.5f, s = u * 0.2f;
+ 			dl->AddCircleFilled(mid, r, on ? lit : fill, 32); dl->AddCircle(mid, r, edge, 32, lw);
+@@ -1700,13 +1704,22 @@
+ 		}
+ 	}
+ 	build_osb(dl);   /* (under the touch markers) */
++#ifdef __ANDROID__
++    if(vita_input_value(3))build_touch_badge(dl);
++#else
+ 	build_touch_badge(dl);
++#endif
+ 	if (g_rear[2] > 0) dl->AddRect(ImVec2(g_rear[0], g_rear[1]), ImVec2(g_rear[0] + g_rear[2], g_rear[1] + g_rear[3]), IM_COL32(255, 170, 60, 140), 0.0f, 2.0f);   /* (rounding 0, thickness 2: ImGui 1.92.8+ argument order -- the old (0, 0, 2.0f) put 2 in `flags`, an ImGui user-error assert) */
+ 	for (int i = 0; i < g_nmarks; i++) {
+ 		const OverlayMark &m = g_marks[i];
+ 		ImU32 col = m.rear ? IM_COL32(255, 170, 60, 230) : IM_COL32(80, 200, 255, 230);   /* rear orange, front blue */
+ 		float r = m.cursor ? 14.f : 10.f;
+-		if (m.pressed) dl->AddCircleFilled(ImVec2(m.x, m.y), r, (col & 0x00ffffff) | IM_COL32(0, 0, 0, 120));
++        int opacity=100;
++#ifdef __ANDROID__
++        r*=vita_input_value(4)/100.f;opacity=vita_input_value(5);
++        col=(col&0x00ffffff)|((ImU32)(230*opacity/100)<<24);
++#endif
++		if (m.pressed) dl->AddCircleFilled(ImVec2(m.x, m.y), r, (col & 0x00ffffff) | IM_COL32(0, 0, 0, 120*opacity/100));
+ 		dl->AddCircle(ImVec2(m.x, m.y), r, col, 0, 2.5f);
+ 		if (m.cursor) { dl->AddLine(ImVec2(m.x - r - 4, m.y), ImVec2(m.x + r + 4, m.y), col, 1.5f); dl->AddLine(ImVec2(m.x, m.y - r - 4), ImVec2(m.x, m.y + r + 4), col, 1.5f); }
+ 	}

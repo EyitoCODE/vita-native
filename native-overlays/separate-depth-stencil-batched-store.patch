@@ -1,0 +1,256 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -3240,7 +3240,7 @@
+ 	SDL_GPUTexture *bits;
+ } DepthEntry;
+ enum { PLANE_Z = 1, PLANE_S = 2, PLANE_BOTH = 3 };
+-static int ds_download(DepthEntry *de, int plane);
++static int ds_download(DepthEntry *de, int planes);
+ static uint64_t ds_bytes(const DepthEntry *d, int plane) {
+ 	return (uint64_t)d->ds_stride * d->h * (plane == PLANE_Z ? 4 : 1);
+ }
+@@ -3288,12 +3288,13 @@
+ }
+ static int ds_sync(DepthEntry *d, int planes) {
+ 	int todo = d->dirty & planes;
+-	for (int p = PLANE_Z; p <= PLANE_S; p <<= 1) if (todo & p) {
+-		if (!ds_download(d, p)) return 0;
+-		d->dirty &= ~p;
+-		ds_track(d, p);
+-	}
+-	return 1;
++	if (!todo) return 1;
++	/* One command buffer and one fence for all dirty planes. Only publish
++	 * bytes actually copied back, even if the second mapping failed. */
++	int copied = ds_download(d, todo) & todo;
++	d->dirty &= ~copied;
++	if (copied) ds_track(d, copied);
++	return copied == todo;
+ }
+ #define MAXDEPTHG 32
+ static DepthEntry depthsg[MAXDEPTHG]; static uint64_t depthg_clock;
+@@ -3530,25 +3531,27 @@
+ 	ready = 1;
+ 	return 1;
+ }
+-/* Caller has submitted pending draws and any users of the previous bytes. */
+-static SDL_GPUTexture *stencil_extract(DepthEntry *de) {
++/* Caller has submitted pending draws and any users of the previous bytes.
++ * Separate allocation/recording from submission so a store of both planes
++ * can include stencil extraction and both copies in the same command. */
++static int stencil_prepare(DepthEntry *de) {
+ 	if (!(de->valid & PLANE_S) || !de->stencil || !de->store) return 0;
+-	if (de->bits && de->extracted == de->sgen) return de->bits;
+ 	if (!de->bits) {
+ 		SDL_GPUTextureCreateInfo ci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+ 			.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+ 			.width = TSX(de, de->w), .height = TSY(de, de->h), .layer_count_or_depth = 1,
+ 			.num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+ 		de->bits = SDL_CreateGPUTexture(gpu(), &ci);
+-		if (!de->bits) return 0;
+-	}
+-	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+-	if (!cmd) return 0;
++	}
++	return de->bits != 0;
++}
++static int stencil_record(SDL_GPUCommandBuffer *cmd, DepthEntry *de) {
++	if (!stencil_prepare(de)) return 0;
+ 	SDL_GPUColorTargetInfo color = { .texture = de->bits, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
+ 	SDL_GPUDepthStencilTargetInfo ds = { .texture = de->tex, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE,
+ 		.stencil_load_op = SDL_GPU_LOADOP_LOAD, .stencil_store_op = SDL_GPU_STOREOP_STORE };
+ 	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &color, 1, &ds);
+-	if (!rp) { SDL_CancelGPUCommandBuffer(cmd); return 0; }
++	if (!rp) return 0;
+ 	for (int b = 0; b < 8; b++) {
+ 		float weight = (1u << b) / 255.f;
+ 		SDL_BindGPUGraphicsPipeline(rp, stencil_bit_pipeline(b));
+@@ -3557,6 +3560,14 @@
+ 		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+ 	}
+ 	SDL_EndGPURenderPass(rp);
++	return 1;
++}
++static SDL_GPUTexture *stencil_extract(DepthEntry *de) {
++	if (!stencil_prepare(de)) return 0;
++	if (de->extracted == de->sgen) return de->bits;
++	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
++	if (!cmd) return 0;
++	if (!stencil_record(cmd, de)) { SDL_CancelGPUCommandBuffer(cmd); return 0; }
+ 	if (!SDL_SubmitGPUCommandBuffer(cmd)) return 0;
+ 	de->extracted = de->sgen;
+ 	return de->bits;
+@@ -4707,8 +4718,9 @@
+ 		if (d && d->dirty) {
+ 			int dirty = d->dirty;
+ 			if (!ds_sync(d, dirty)) fprintf(stderr, "    gpu: deferred separate plane store\n");
+-			if (dirty & PLANE_Z) ds_color_alias(d->key, (uint32_t)ds_bytes(d, PLANE_Z), 1);
+-			if (dirty & PLANE_S) ds_color_alias(d->stencil, (uint32_t)ds_bytes(d, PLANE_S), 1);
++			int copied = dirty & ~d->dirty;
++			if (copied & PLANE_Z) ds_color_alias(d->key, (uint32_t)ds_bytes(d, PLANE_Z), 1);
++			if (copied & PLANE_S) ds_color_alias(d->stencil, (uint32_t)ds_bytes(d, PLANE_S), 1);
+ 		}
+ 		const SsaoCamera *cam = ao_scene && ao_draws >= 30 && scene_entry && scene_depth_entry && scene_depth_entry->tex ? ao_camera() : 0;
+ 		if (cam && ssao_apply(gpu(), scene_entry->color, kind_format(scene_entry->kind), scene_depth_entry->tex, TSX(scene_entry, scene_entry->width), TSY(scene_entry, scene_entry->height), cam)) n_ao++;   /* before anything reads the scene */
+@@ -5072,30 +5084,55 @@
+ 	return -1;
+ }
+ /* the texture's addressing of the target's memory as a source-pixel mapping (ViewU), or 0 when the layouts don't line up */
+-/* Explicit CPU visibility only. Sample the depth aspect through the same
+- * float shader as a texture view, or copy the extracted R8 bytes. Never copy
+- * a combined depth/stencil image directly. Skip guest row padding. */
+-static int ds_download(DepthEntry *de, int plane) {
+-	int z = plane == PLANE_Z, ok = 0;
+-	uint32_t addr = z ? de->key : de->stencil;
++/* Explicit CPU visibility only: two independent color-aspect copies in the
++ * same command and one fence. The store remains synchronous before returning
++ * to guest code. Never copy a combined depth/stencil image directly.
++ * One reusable scratch pair, under the renderer lock, not one per surface.
++ * Keep <=16 MiB of staging; larger stores use temporary allocations. */
++typedef struct {
++	SDL_GPUTexture *z;
++	SDL_GPUTransferBuffer *buf[2];
++	uint32_t w, h;
++} DsStoreScratch;
++static DsStoreScratch ds_store_scratch;
++static void ds_store_release(DsStoreScratch *s) {
++	if (s->z) SDL_ReleaseGPUTexture(gpu(), s->z);
++	for (int k = 0; k < 2; k++) if (s->buf[k]) SDL_ReleaseGPUTransferBuffer(gpu(), s->buf[k]);
++	memset(s, 0, sizeof *s);
++}
++static int ds_download(DepthEntry *de, int planes) {
++	int copied = 0, recorded_s = 0;
+ 	uint32_t w = TSX(de, de->w), h = TSY(de, de->h);
+-	uint64_t size = (uint64_t)w * h * (z ? 4 : 1);
+-	if (!size || size > UINT32_MAX) return 0;
++	uint64_t n = (uint64_t)w * h;
++	if (!n || n > UINT32_MAX / 4u) return 0;
++	DsStoreScratch temp = {0};
++	DsStoreScratch *s = n * 9u <= (16u << 20) ? &ds_store_scratch : &temp;
++	if (s->w != w || s->h != h) { ds_store_release(s); s->w = w; s->h = h; }
+ 	SDL_GPUTextureFormat fmt = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+-	SDL_GPUGraphicsPipeline *pipe = z ? view_pipeline_general(1, fmt) : 0;
+-	SDL_GPUTextureCreateInfo ci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = fmt,
+-		.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+-		.width = w, .height = h, .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+-	SDL_GPUTexture *src = z ? SDL_CreateGPUTexture(gpu(), &ci) : stencil_extract(de);
+-	SDL_GPUTransferBufferCreateInfo ti = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = (Uint32)size };
+-	SDL_GPUTransferBuffer *buf = SDL_CreateGPUTransferBuffer(gpu(), &ti);
+-	if (!buf || !src || (z && !pipe)) goto done;
++	SDL_GPUGraphicsPipeline *pipe = 0;
++	if (planes & PLANE_Z) {
++		pipe = view_pipeline_general(1, fmt);
++		if (!s->z) {
++			SDL_GPUTextureCreateInfo ci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = fmt,
++				.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
++				.width = w, .height = h, .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
++			s->z = SDL_CreateGPUTexture(gpu(), &ci);
++		}
++		if (!s->z || !pipe) goto failed;
++	}
++	if ((planes & PLANE_S) && !stencil_prepare(de)) goto failed;
++	for (int k = 0; k < 2; k++) if ((planes & (1 << k)) && !s->buf[k]) {
++		SDL_GPUTransferBufferCreateInfo ti = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
++			.size = (Uint32)(n * (k ? 1 : 4)) };
++		s->buf[k] = SDL_CreateGPUTransferBuffer(gpu(), &ti);
++		if (!s->buf[k]) goto failed;
++	}
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+-	if (!cmd) goto done;
+-	if (z) {
+-		SDL_GPUColorTargetInfo ct = { .texture = src, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE };
++	if (!cmd) goto failed;
++	if (planes & PLANE_Z) {
++		SDL_GPUColorTargetInfo ct = { .texture = s->z, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE };
+ 		SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, 0);
+-		if (!rp) { SDL_CancelGPUCommandBuffer(cmd); goto done; }
++		if (!rp) { SDL_CancelGPUCommandBuffer(cmd); goto failed; }
+ 		SDL_BindGPUGraphicsPipeline(rp, pipe);
+ 		SDL_GPUTextureSamplerBinding tb = { de->tex, nearest_sampler() };
+ 		SDL_BindGPUFragmentSamplers(rp, 0, &tb, 1);
+@@ -5105,35 +5142,53 @@
+ 		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+ 		SDL_EndGPURenderPass(rp);
+ 	}
++	if ((planes & PLANE_S) && de->extracted != de->sgen) {
++		if (!stencil_record(cmd, de)) { SDL_CancelGPUCommandBuffer(cmd); goto failed; }
++		recorded_s = 1;
++	}
+ 	SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+-	if (!cp) { SDL_CancelGPUCommandBuffer(cmd); goto done; }
+-	SDL_GPUTextureRegion region = { .texture = src, .w = w, .h = h, .d = 1 };
+-	SDL_GPUTextureTransferInfo dst = { .transfer_buffer = buf, .pixels_per_row = w, .rows_per_layer = h };
+-	SDL_DownloadFromGPUTexture(cp, &region, &dst);
++	if (!cp) { SDL_CancelGPUCommandBuffer(cmd); goto failed; }
++	for (int k = 0; k < 2; k++) if (planes & (1 << k)) {
++		SDL_GPUTextureRegion region = { .texture = k ? de->bits : s->z, .w = w, .h = h, .d = 1 };
++		SDL_GPUTextureTransferInfo dst = { .transfer_buffer = s->buf[k], .pixels_per_row = w, .rows_per_layer = h };
++		SDL_DownloadFromGPUTexture(cp, &region, &dst);
++	}
+ 	SDL_EndGPUCopyPass(cp);
+ 	SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+-	if (!f) goto done;
++	if (!f) goto failed;
++	uint64_t t0 = us_now();
+ 	int waited = SDL_WaitForGPUFences(gpu(), true, &f, 1);
++	t_readback_wait += us_now() - t0; n_readback_waits++;
+ 	SDL_ReleaseGPUFence(gpu(), f);
+-	if (!waited) goto done;
+-	const uint8_t *map = SDL_MapGPUTransferBuffer(gpu(), buf, false);
+-	if (!map) goto done;
+-	uint32_t span = (uint32_t)ds_bytes(de, plane);
+-	gwatch_write_begin(addr, span);
+-	for (uint32_t y = 0; y < de->h; y++) for (uint32_t x = 0; x < de->active; x++) {
+-		size_t i = (size_t)y * de->sy * w + x * de->sx;
+-		uint32_t j = y * de->ds_stride + x;
+-		if (z) memcpy(G(addr + 4*j), map + 4*i, 4);
+-		else *G(addr + j) = map[i];
+-	}
+-	gwatch_write_end(addr, span);
+-	SDL_UnmapGPUTransferBuffer(gpu(), buf);
+-	ok = 1;
+-done:
+-	if (buf) SDL_ReleaseGPUTransferBuffer(gpu(), buf);
+-	if (z && src) SDL_ReleaseGPUTexture(gpu(), src);
+-	if (!ok) fprintf(stderr, "    gpu: separate plane download failed: %s\n", SDL_GetError());
+-	return ok;
++	if (!waited) goto failed;
++	/* The command completed; its canonical stencil image is now valid,
++	 * regardless of a later CPU mapping failure. */
++	if (recorded_s) de->extracted = de->sgen;
++	for (int k = 0; k < 2; k++) if (planes & (1 << k)) {
++		const uint8_t *map = SDL_MapGPUTransferBuffer(gpu(), s->buf[k], false);
++		if (!map) continue;
++		uint32_t addr = k ? de->stencil : de->key, bpp = k ? 1u : 4u;
++		gwatch_write_begin(addr, (uint32_t)ds_bytes(de, 1 << k));
++		for (uint32_t y = 0; y < de->h; y++) {
++			uint8_t *row = G(addr + y * de->ds_stride * bpp);
++			const uint8_t *in = map + (size_t)y * de->sy * w * bpp;
++			if (de->sx == 1) memcpy(row, in, (size_t)de->active * bpp);
++			else for (uint32_t x = 0; x < de->active; x++)
++				memcpy(row + x * bpp, in + (size_t)x * de->sx * bpp, bpp);
++		}
++		gwatch_write_end(addr, (uint32_t)ds_bytes(de, 1 << k));
++		SDL_UnmapGPUTransferBuffer(gpu(), s->buf[k]);
++		copied |= 1 << k;
++	}
++	if (s == &temp || copied != planes) ds_store_release(s);
++	if (copied != planes) fprintf(stderr, "    gpu: separate plane download incomplete: %s\n", SDL_GetError());
++	return copied;
++failed:
++	/* SDL defers GPU resource destruction if a command was submitted.
++	 * Do not reuse scratch whose submission/fence status is unknown. */
++	ds_store_release(s);
++	fprintf(stderr, "    gpu: separate plane download failed: %s\n", SDL_GetError());
++	return 0;
+ }
+ static int view_mapping(uint32_t tgt_addr, uint32_t tgt_stride, uint32_t tgt_w, uint32_t tgt_h, int tgt_type, uint32_t tgt_bpp, const GfxTexture *tex, uint32_t tex_bpp, int sx, int sy, ViewU *u) {   /* sx, sy: the source's scale */
+ 	int layout = (tex->u_mode >> 4) & 3;
+@@ -7860,6 +7915,7 @@
+ static void apply_render_scale(int n) {
+ 	batch_flush("render scale change"); readbacks_complete(0, ~0u);
+ 	if (!ds_guest_sync(0, 1ull<<32)) return;
++	ds_store_release(&ds_store_scratch);
+ 	for (int i = 0; i < ntargets; i++) { TargetEntry *e = &targets[i]; if (e->gpu_dirty) { sync_why = "(render scale change)"; target_download_to_guest(e); } target_release(e); }
+ 	ntargets = 0;
+ 	target_release(&scratch_entry); memset(&scratch_entry, 0, sizeof scratch_entry);

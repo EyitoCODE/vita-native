@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="graphics_backend_vulkan">Game renderer: Vulkan only. OpenGL ES is not a fallback.</string>
+    <string name="graphics_vulkan_start_failed">Vulkan could not initialize. Check device compatibility or try the system Vulkan driver.</string>
+    <string name="graphics_vulkan_custom_failed">Custom Vulkan initialization failed. The next game launch uses the system Vulkan driver.</string>
+</resources>

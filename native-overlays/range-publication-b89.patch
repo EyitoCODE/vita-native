@@ -1,0 +1,123 @@
+--- a/runtime/core/main.c
++++ b/runtime/core/main.c
+@@ -70,17 +70,46 @@
+ #define MAX_SEGS 16384   /* (64 before: a game with dozens of on-demand modules, 2-3 segments each, filled it) */
+ static uint32_t seg_lo[MAX_SEGS], seg_hi[MAX_SEGS]; static int nseg;
+ static const char *seg_img[MAX_SEGS];   /* each segment's image file name (GAPS: which image a missed function is in) */
++/* Immutable segment entries are appended by a serialized publisher. Readers
++ * acquire the published count once and never inspect an unpublished slot.
++ * The guest arena is persistent; this is an address-range snapshot, not an
++ * allocation ownership/protection or caller-buffer lifetime guarantee. */
++static pthread_mutex_t segment_publish_lock = PTHREAD_MUTEX_INITIALIZER;
++static int guest_segment_count(void) { return __atomic_load_n(&nseg, __ATOMIC_ACQUIRE); }
++static void guest_publish_segment(const char *path, uint32_t lo, uint32_t hi,
++                                  int ondemand, const char **image_name) {
++    pthread_mutex_lock(&segment_publish_lock);
++    int n = guest_segment_count(), seen = 0;
++    if (dense_guest_layout && ondemand)
++        for (int i = 0; i < n; ++i)
++            if (seg_lo[i] == lo && seg_hi[i] == hi) { seen = 1; break; }
++    if (!seen && n < MAX_SEGS) {
++        const char *b = path;
++        for (const char *q = path; *q; ++q) if (*q == '/' || *q == '\\') b = q + 1;
++        /* Keep a per-load name and sequential non-dense grouping. Interleaved
++         * non-dense metadata still has the existing contiguous-run diagnostic
++         * limitation; dense layout retains per-segment names. */
++        if (dense_guest_layout || !*image_name) *image_name = strdup(b);
++        seg_img[n] = *image_name;
++        seg_lo[n] = lo; seg_hi[n] = hi;
++        __atomic_store_n(&nseg, n + 1, __ATOMIC_RELEASE);
++    }
++    pthread_mutex_unlock(&segment_publish_lock);
++}
+ int guest_mem_ranges(uint32_t lo[], uint32_t hi[], int max) {
+-	int n = 0;
+-	for (int i = 0; i < nseg && n < max - 1; i++) { lo[n] = seg_lo[i]; hi[n] = seg_hi[i]; n++; }
+-	lo[n] = GUEST_HEAP; hi[n] = heap_top; n++;
+-	return n;
++    if (max <= 0) return 0;
++    const int count = guest_segment_count();
++    int n = 0;
++    for (int i = 0; i < count && n < max - 1; i++) { lo[n] = seg_lo[i]; hi[n] = seg_hi[i]; n++; }
++    lo[n] = GUEST_HEAP; hi[n] = __atomic_load_n(&heap_top, __ATOMIC_ACQUIRE); n++;
++    return n;
+ }
+ /* (CHEAT-01) a loaded image's segment, images counted in load order (0: the game's), segments within it (0: its code,
+  * 1: its data); 0 when there's no such one */
+ int guest_image_segment(int image, int seg, uint32_t *lo, uint32_t *hi) {
+ 	int img = -1, k = 0;
+-	for (int i = 0; i < nseg; i++) {
++	const int count = guest_segment_count();
++	for (int i = 0; i < count; i++) {
+ 		if (!i || seg_img[i] != seg_img[i - 1]) { img++; k = 0; } else k++;
+ 		if (img == image && k == seg) { if (lo) *lo = seg_lo[i]; if (hi) *hi = seg_hi[i]; return 1; }
+ 	}
+@@ -88,16 +117,17 @@
+ }
+ /* (CHEAT-01) does a lie in an image's first segment, its code? */
+ int guest_addr_is_code(uint32_t a) {
+-	for (int i = 0; i < nseg; i++)
++	const int count = guest_segment_count();
++	for (int i = 0; i < count; i++)
+ 		if ((!i || seg_img[i] != seg_img[i - 1]) && a >= seg_lo[i] && a < seg_hi[i]) return 1;
+ 	return 0;
+ }
+ uint32_t guest_alloc(uint32_t size, uint32_t align) {
+ 	if (align < 16) align = 16;
+ 	pthread_mutex_lock(&host_lock);
+-	uint32_t a = (heap_top + align - 1) & ~(align - 1);
++	uint32_t a = (__atomic_load_n(&heap_top, __ATOMIC_RELAXED) + align - 1) & ~(align - 1);
+ 	if (a + size > guest_heap_limit || a + size < a) { fprintf(stderr, "guest heap exhausted (%#x)\n", size); exit(3); }
+-	heap_top = a + size;
++	__atomic_store_n(&heap_top, a + size, __ATOMIC_RELEASE);
+ 	pthread_mutex_unlock(&host_lock);
+ 	return a;
+ }
+@@ -389,16 +419,17 @@
+ 		 * Thumb code called or branched to (a branch target carries no Thumb bit; np_matching2's 0x8cee was
+ 		 * recorded as ARM); ARM: the rest -- except after a register BLX, whose target's bit 0 says (seed_thumb) */
+ 		const char *sp = getenv("RECOMP_SEEDS");
++		const int segment_count = guest_segment_count();
+ 		{	/* GAPS-02: counted with its image (a run stops here, so the count says where; the next bootstrap run seeds it) */
+-			const int si = seed_image(addr, seg_lo, seg_hi, nseg); char w[112];
+-			if (seed_addr(addr, seg_lo, seg_hi, nseg)) snprintf(w, sizeof w, "missed function in %s (lr %#x)", si >= 0 && seg_img[si] ? seg_img[si] : "the main program range", c->r[14]);
++			const int si = seed_image(addr, seg_lo, seg_hi, segment_count); char w[112];
++			if (seed_addr(addr, seg_lo, seg_hi, segment_count)) snprintf(w, sizeof w, "missed function in %s (lr %#x)", si >= 0 && seg_img[si] ? seg_img[si] : "the main program range", c->r[14]);
+ 			else snprintf(w, sizeof w, "call outside every loaded image (null or poisoned pointer, lr %#x)", c->r[14]);
+ 			gap(GAP_MISSED_FN, addr & ~1u, w);
+ 		}
+-		FILE *sf = seed_addr(addr, seg_lo, seg_hi, nseg) ? fopen(sp ? sp : "missed_functions.txt", "a") : 0;   /* (seedaddr.h: in a loaded image; a call through a null or poisoned pointer is not a missed function) */
++		FILE *sf = seed_addr(addr, seg_lo, seg_hi, segment_count) ? fopen(sp ? sp : "missed_functions.txt", "a") : 0;   /* (seedaddr.h: in a loaded image; a call through a null or poisoned pointer is not a missed function) */
+ 		if (sf) {   /* the instruction set: seedaddr.h seed_thumb (a register BLX: the target's bit 0) */
+ 			const uint32_t lr = c->r[14];
+-			const uint32_t before = !seed_addr(lr, seg_lo, seg_hi, nseg) ? 0 : (lr & 1) ? RD16((lr & ~1u) - 2) : RD32(lr - 4);
++			const uint32_t before = !seed_addr(lr, seg_lo, seg_hi, segment_count) ? 0 : (lr & 1) ? RD16((lr & ~1u) - 2) : RD32(lr - 4);
+ 			fprintf(sf, "%#x %s\n", addr & ~1u, seed_thumb(addr, lr, before, c->r) ? "thumb" : "arm"); fclose(sf);
+ 		}
+ 		summary("stopped"); exit(2);
+@@ -557,6 +588,7 @@
+ 	char magic[4]; uint32_t n;
+ 	if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "VRIM", 4) || fread(&n, 4, 1, f) != 1) { fprintf(stderr, "%s: not an image\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
+ 	uint32_t l = 0xffffffffu, h_ = 0;
++	const char *image_name = NULL;
+ 	for (uint32_t i = 0; i < n; i++) {
+ 		uint32_t h[3];
+ 		if (fread(h, 4, 3, f) != 3) { fprintf(stderr, "%s: truncated\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
+@@ -570,16 +602,7 @@
+ 		if (h[2] && fread(G(h[0]), 1, h[1], f) != h[1]) { fprintf(stderr, "%s: truncated\n", path); if (ondemand) { fclose(f); return -1; } exit(1); }
+ 		if (!h[2] && ondemand) memset(G(h[0]), 0, h[1]);   /* (a reload starts from a zeroed .bss again) */
+ 		fprintf(stderr, "loaded %#010x %#9x%s\n", h[0], h[1], h[2] ? "" : " (zero)");
+-        int seen = 0;
+-        if (dense_guest_layout && ondemand) {
+-            for (int k = 0; k < nseg; ++k)
+-                if (seg_lo[k] == h[0] && seg_hi[k] == h[0] + h[1]) { seen = 1; break; }
+-        }
+-		if (!seen && nseg < MAX_SEGS) {
+-			const char *b = path; for (const char *q = path; *q; q++) if (*q == '/' || *q == '\\') b = q + 1;
+-			seg_img[nseg] = i && !dense_guest_layout ? seg_img[nseg - 1] : strdup(b);   /* (one name per image file, shared by its segments) */
+-			seg_lo[nseg] = h[0]; seg_hi[nseg] = h[0] + h[1]; nseg++;
+-		}
++		guest_publish_segment(path, h[0], h[0] + h[1], ondemand, &image_name);
+ 		if (h[0] < 0xffe00000u) {   /* (the module's range: its segments, not its imported-variable slots up there) */
+ 			if (h[0] < l) l = h[0];
+ 			if (h[0] + h[1] > h_) h_ = h[0] + h[1];

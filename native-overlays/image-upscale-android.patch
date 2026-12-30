@@ -1,0 +1,217 @@
+--- a/runtime/gfx/post.c
++++ b/runtime/gfx/post.c
+@@ -16,6 +16,12 @@
+ #include "vk_shaders.h"   /* the post shaders' SPIR-V twins, for Vulkan */
+ #include <stdlib.h>
+ #include <string.h>
++#include <math.h>
++#if defined(__ANDROID__) && defined(VITANATIVE_SPATIAL_SHADERS)
++#include "vk_spatial_bicubic.h"
++#include "vk_spatial_easu.h"
++#include "vk_spatial_rcas.h"
++#endif
+ SDL_GPUGraphicsPipeline *gfx_pipeline_create(SDL_GPUDevice *device, const SDL_GPUGraphicsPipelineCreateInfo *info);   /* gfx_gpu.c: depth clip where the GPU has no depthClamp */
+ 
+ int settings_int(const char *key, int def);
+@@ -93,6 +99,31 @@
+  * gate both, but a failed FXAA or CAS shader/pipeline is isolated. */
+ static int broken_common, broken_fxaa, broken_cas_shader;
+ 
++/* The output filter is scoped to this process, not guest texture samplers.
++ * Native/default retains the mip-aware presentation path. Explicit point or
++ * bilinear sampling chooses level zero, including when shrinking the frame. */
++static int post_scale_mode(void) {
++#ifdef __ANDROID__
++	static int mode;
++	if (!mode) {
++		const char *value = getenv("VITANATIVE_SCALE_FILTER");
++		mode = value && value[0] >= '1' && value[0] <= '5' && !value[1] ? value[0] - '0' : 1;
++	}
++	return mode;
++#else
++	return 1;
++#endif
++}
++SDL_GPUFilter post_scale_filter(void) {
++	return post_scale_mode() == 2 ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
++}
++uint32_t post_scale_level(uint32_t levels, float pw, float ph, float dw, float dh) {
++	uint32_t lv = 0;
++	if (post_scale_mode() == 2 || post_scale_mode() == 3) return 0;
++	while (lv + 1 < levels && lv < 30 && ph / (float)(2u << lv) >= dh && pw / (float)(2u << lv) >= dw) lv++;
++	return lv;
++}
++
+ static SDL_GPUShader *shader(SDL_GPUDevice *gpu, const char *entry, SDL_GPUShaderStage stage) {
+ 	SDL_GPUShaderCreateInfo ci = {0};
+ 	if (SDL_GetGPUShaderFormats(gpu) & SDL_GPU_SHADERFORMAT_MSL) { ci.code = (const Uint8 *)post_msl; ci.code_size = sizeof post_msl; ci.entrypoint = entry; ci.format = SDL_GPU_SHADERFORMAT_MSL; }
+@@ -159,8 +190,8 @@
+ 	*t = SDL_CreateGPUTexture(gpu, &ci); *tw = w; *th = h; if (tl) *tl = levels;
+ 	return *t;
+ }
+-static int pass(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *dst, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *p, SDL_GPUTexture *src,
+-                 float vx, float vy, float vw, float vh, float sharp) {
++static int pass_u(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *dst, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *p, SDL_GPUTexture *src,
++                 float vx, float vy, float vw, float vh, const PostU *u) {
+ 	if (!cmd || !dst || !p || !src || !smp || vw < 1 || vh < 1) return 0;
+ 	SDL_GPUColorTargetInfo ct = { .texture = dst, .load_op = load, .store_op = SDL_GPU_STOREOP_STORE, .clear_color = { 0, 0, 0, 1 } };
+ 	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
+@@ -168,12 +199,79 @@
+ 	SDL_GPUViewport v = { vx, vy, vw, vh, 0.0f, 1.0f }; SDL_SetGPUViewport(rp, &v);
+ 	SDL_BindGPUGraphicsPipeline(rp, p);
+ 	SDL_GPUTextureSamplerBinding b = { .texture = src, .sampler = smp }; SDL_BindGPUFragmentSamplers(rp, 0, &b, 1);
+-	PostU u = { { 1.0f / vw, 1.0f / vh }, { vx, vy }, { sharp, 0, 0, 0 } };
+-	SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
++	SDL_PushGPUFragmentUniformData(cmd, 0, u, sizeof *u);
+ 	SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+ 	SDL_EndGPURenderPass(rp);
+ 	return 1;
+ }
++
++static int pass(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *dst, SDL_GPULoadOp load, SDL_GPUGraphicsPipeline *p, SDL_GPUTexture *src,
++                 float vx, float vy, float vw, float vh, float sharp) {
++	if (vw < 1 || vh < 1) return 0;
++	PostU u = { { 1.0f / vw, 1.0f / vh }, { vx, vy }, { sharp, 0, 0, 0 } };
++	return pass_u(cmd, dst, load, p, src, vx, vy, vw, vh, &u);
++}
++
++#if defined(__ANDROID__) && defined(VITANATIVE_SPATIAL_SHADERS)
++/* Compiled only with the matching, independently generated SPIR-V shaders.
++ * Three shader/pipeline slots, independent failure latches. EASU and bicubic
++ * write an output-size texture; RCAS/CAS only sharpen that completed texture. */
++typedef struct {
++	SDL_GPUShader *fs;
++	SDL_GPUGraphicsPipeline *p;
++	SDL_GPUTextureFormat format;
++	int failed;
++} SpatialSlot;
++static SpatialSlot spatial[3];
++static SDL_GPUGraphicsPipeline *spatial_pipeline(SDL_GPUDevice *gpu, int which, SDL_GPUTextureFormat fmt) {
++	SpatialSlot *s = &spatial[which];
++	if (s->failed || !setup_common(gpu)) return NULL;
++	if (!s->fs) {
++		const Uint8 *codes[] = { (const Uint8 *)vk_spatial_bicubic, (const Uint8 *)vk_spatial_easu, (const Uint8 *)vk_spatial_rcas };
++		const size_t sizes[] = { sizeof vk_spatial_bicubic, sizeof vk_spatial_easu, sizeof vk_spatial_rcas };
++		SDL_GPUShaderCreateInfo ci = { .code = codes[which], .code_size = sizes[which], .entrypoint = "main",
++			.format = SDL_GPU_SHADERFORMAT_SPIRV, .stage = SDL_GPU_SHADERSTAGE_FRAGMENT,
++			.num_samplers = 1, .num_uniform_buffers = 1 };
++		s->fs = SDL_CreateGPUShader(gpu, &ci);
++		if (!s->fs) { s->failed = 1; SDL_Log("post: spatial shader %d unavailable (%s)", which, SDL_GetError()); return NULL; }
++	}
++	if (s->format != fmt || (!s->p && s->format == SDL_GPU_TEXTUREFORMAT_INVALID)) {
++		if (s->p) SDL_ReleaseGPUGraphicsPipeline(gpu, s->p);
++		s->p = pipeline(gpu, s->fs, fmt); s->format = fmt;
++		if (!s->p) SDL_Log("post: spatial pipeline %d unavailable (%s)", which, SDL_GetError());
++	}
++	return s->p;
++}
++static int spatial_present(SDL_GPUDevice *gpu, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *cur,
++		uint32_t sw, uint32_t sh, float px, float py, float pw, float ph,
++		SDL_GPUTexture *swap, SDL_GPUTextureFormat swap_fmt, float dx, float dy, float dw, float dh,
++		int mode, float sharp) {
++	/* Respect the same integer source/destination rectangles as the normal
++	 * blit. Never run EASU on downsampling or cropped pixels outside the frame. */
++	if (px < 0 || py < 0 || dx < 0 || dy < 0 || pw < 1 || ph < 1 ||
++			px + pw > (float)sw + 0.01f || py + ph > (float)sh + 0.01f ||
++			dw > 16384 || dh > 16384 || (double)dw * dh > 16777216.0) return 0;
++	uint32_t x = (uint32_t)px, y = (uint32_t)py, w = (uint32_t)pw, h = (uint32_t)ph;
++	uint32_t ox = (uint32_t)dx, oy = (uint32_t)dy, ow = (uint32_t)dw, oh = (uint32_t)dh;
++	if (!w || !h || ow < w || oh < h || (ow == w && oh == h) || x + w > sw || y + h > sh) return 0;
++	SDL_GPUGraphicsPipeline *up = spatial_pipeline(gpu, mode == 5 ? 1 : 0, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
++	if (!up || !ensure(gpu, &out_tex, &out_w, &out_h, NULL, ow, oh, 1)) return 0;
++	PostU u = { { 1.0f / ow, 1.0f / oh }, { 0, 0 }, { (float)x, (float)y, (float)w, (float)h } };
++	if (!pass_u(cmd, out_tex, SDL_GPU_LOADOP_DONT_CARE, up, cur, 0, 0, (float)ow, (float)oh, &u)) return 0;
++	if (sharp > 0) {
++		SDL_GPUGraphicsPipeline *p = mode == 5 ? spatial_pipeline(gpu, 2, swap_fmt)
++			: (setup_cas(gpu, swap_fmt) ? p_cas : NULL);
++		if (p && pass(cmd, swap, SDL_GPU_LOADOP_CLEAR, p, out_tex, (float)ox, (float)oy, (float)ow, (float)oh, sharp)) return 1;
++		static int said; if (!said++) SDL_Log("post: spatial sharpening unavailable; retain scaled frame");
++	}
++	/* Successful scaling is not lost if the optional sharpening pass fails. */
++	SDL_GPUBlitInfo bl = { .source = { .texture = out_tex, .w = ow, .h = oh },
++		.destination = { .texture = swap, .x = ox, .y = oy, .w = ow, .h = oh },
++		.load_op = SDL_GPU_LOADOP_CLEAR, .clear_color = { 0, 0, 0, 1 }, .filter = SDL_GPU_FILTER_NEAREST };
++	SDL_BlitGPUTexture(cmd, &bl);
++	return 1;
++}
++#endif
+ 
+ /* the frame src (sw x sh, `levels` mip levels: window.c gives a frame over twice the window's size a mip
+  * chain to downsample through) presented into the swapchain's rect (dx, dy, dw, dh) from its source
+@@ -202,11 +300,17 @@
+         vita_rcas = v && atof(v) >= 0;
+     }
+     if (vita_rcas && gfx_gpu_fsr_active()) sharp = 0;
+-    if (sharp < 0) sharp = 0; if (sharp > 1) sharp = 1;
++    if (!isfinite(sharp) || sharp < 0) sharp = 0; if (sharp > 1) sharp = 1;
+ 	if (!gpu || !cmd || !src || !swap || !sw || !sh || !levels || dw < 1 || dh < 1) return 0;
+ 	if (aa && !setup_fxaa(gpu)) aa = 0;
+-	if (sharp > 0 && !setup_cas(gpu, swap_fmt)) sharp = 0;
+-	if (!aa && sharp <= 0) return 0;
++	int scale_mode = post_scale_mode();
++	int advanced = (scale_mode == 4 || scale_mode == 5) && dw >= pw && dh >= ph && (dw > pw || dh > ph);
++	/* FSR 1 is a spatial alternative, never a second temporal upscale. */
++	if (scale_mode == 5 && gfx_gpu_fsr_active()) {
++		static int said; if (!said++) SDL_Log("post: FSR 1.0 suppressed while temporal FSR is active");
++		advanced = 0;
++	}
++	if (!aa && sharp <= 0 && !advanced) return 0;
+ 	SDL_GPUTexture *cur = src;
+ 	if (aa) {   /* FXAA at the frame's own resolution, into a copy with the same mip levels. */
+ 		if (ensure(gpu, &aa_tex, &aa_w, &aa_h, &aa_l, sw, sh, levels)
+@@ -217,15 +321,21 @@
+ 			static int said; if (!said++) SDL_Log("post: FXAA target/pass unavailable; use the original frame");
+ 		}
+ 	}
+-	uint32_t lv = 0;   /* the smallest level still at least the size it is drawn at (as window.c's own blit) */
+-	while (lv + 1 < levels && ph / (float)(2u << lv) >= dh && pw / (float)(2u << lv) >= dw) lv++;
++	if (advanced) {
++#if defined(__ANDROID__) && defined(VITANATIVE_SPATIAL_SHADERS)
++		if (spatial_present(gpu, cmd, cur, sw, sh, px, py, pw, ph, swap, swap_fmt, dx, dy, dw, dh, scale_mode, sharp)) return 1;
++#endif
++		static int said; if (!said++) SDL_Log("post: advanced spatial scaling unavailable; use native presentation");
++	}
++	if (sharp > 0 && !setup_cas(gpu, swap_fmt)) sharp = 0;
++	uint32_t lv = post_scale_level(levels, pw, ph, dw, dh);
+ 	/* CAS at output resolution when available; failure leaves a successful
+ 	 * FXAA result usable. Otherwise let the caller perform its normal blit. */
+ 	if (sharp > 0) {
+ 		uint32_t ow = (uint32_t)(dw + 0.5f), oh = (uint32_t)(dh + 0.5f);
+ 		if (ensure(gpu, &out_tex, &out_w, &out_h, NULL, ow, oh, 1)) {
+ 			SDL_GPUBlitInfo bl = { .source = { .texture = cur, .mip_level = lv, .x = (Uint32)px >> lv, .y = (Uint32)py >> lv, .w = (Uint32)pw >> lv, .h = (Uint32)ph >> lv },
+-				.destination = { .texture = out_tex, .w = ow, .h = oh }, .load_op = SDL_GPU_LOADOP_DONT_CARE, .filter = SDL_GPU_FILTER_LINEAR };
++				.destination = { .texture = out_tex, .w = ow, .h = oh }, .load_op = SDL_GPU_LOADOP_DONT_CARE, .filter = post_scale_filter() };
+ 			SDL_BlitGPUTexture(cmd, &bl);
+ 			if (pass(cmd, swap, SDL_GPU_LOADOP_CLEAR, p_cas, out_tex, dx, dy, (float)ow, (float)oh, sharp)) return 1;
+ 		}
+@@ -234,7 +344,7 @@
+ 	if (cur == src) return 0;
+ 	SDL_GPUBlitInfo bl = { .source = { .texture = cur, .mip_level = lv, .x = (Uint32)px >> lv, .y = (Uint32)py >> lv, .w = (Uint32)pw >> lv, .h = (Uint32)ph >> lv },
+ 		.destination = { .texture = swap, .x = (Uint32)dx, .y = (Uint32)dy, .w = (Uint32)dw, .h = (Uint32)dh },
+-		.load_op = SDL_GPU_LOADOP_CLEAR, .clear_color = { 0, 0, 0, 1 }, .filter = SDL_GPU_FILTER_LINEAR };
++		.load_op = SDL_GPU_LOADOP_CLEAR, .clear_color = { 0, 0, 0, 1 }, .filter = post_scale_filter() };
+ 	SDL_BlitGPUTexture(cmd, &bl);
+ 	return 1;
+ }
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -2121,15 +2121,16 @@
+ 			present_rect((float)ww, (float)wh, (float)sw, (float)sh, &px, &py, &pw2, &ph2, &dx, &dy, &dw, &dh);
+ 			/* a frame with mip levels (window_present_gpu): the smallest level still at least the size it is
+ 			 * drawn at, so the last linear step shrinks by under 2x */
+-			uint32_t lv = 0;
+-			if (gsrc) while (lv + 1 < gl && ph2 / (float)(2u << lv) >= dh && pw2 / (float)(2u << lv) >= dw) lv++;
++			extern uint32_t post_scale_level(uint32_t, float, float, float, float);
++			extern SDL_GPUFilter post_scale_filter(void);
++			uint32_t lv = post_scale_level(gsrc ? gl : 1, pw2, ph2, dw, dh);
+ 			/* FXAA and sharpening (post.c), or else the plain scaled blit */
+ 			extern int post_present(SDL_GPUDevice *, SDL_GPUCommandBuffer *, SDL_GPUTexture *, uint32_t, uint32_t, uint32_t, float, float, float, float, SDL_GPUTexture *, SDL_GPUTextureFormat, float, float, float, float);
+ 			if (!post_present(gpu, cmd, gsrc ? gsrc : src_tex, sw, sh, gsrc ? gl : 1, px, py, pw2, ph2, swap, SDL_GetGPUSwapchainTextureFormat(gpu, win), dx, dy, dw, dh)) {
+ 				SDL_GPUBlitInfo blit = {
+ 					.source = { .texture = gsrc ? gsrc : src_tex, .mip_level = lv, .x = (Uint32)px >> lv, .y = (Uint32)py >> lv, .w = (Uint32)pw2 >> lv, .h = (Uint32)ph2 >> lv },
+ 					.destination = { .texture = swap, .x = (Uint32)dx, .y = (Uint32)dy, .w = (Uint32)dw, .h = (Uint32)dh },
+-					.load_op = SDL_GPU_LOADOP_CLEAR, .clear_color = { 0, 0, 0, 1 }, .filter = SDL_GPU_FILTER_LINEAR,
++					.load_op = SDL_GPU_LOADOP_CLEAR, .clear_color = { 0, 0, 0, 1 }, .filter = post_scale_filter(),
+ 				};
+ 				SDL_BlitGPUTexture(cmd, &blit);
+ 			}

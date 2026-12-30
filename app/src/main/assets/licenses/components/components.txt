@@ -1,17 +1,7 @@
-Vita Native 0.13.0
-ZeroFG — frame generation for mobile GPUs
-https://github.com/hy300leosquizz-ctrl/ZeroFG
-Copyright 2026 hy300leosquizz and the ZeroFG contributors
-2d15f6e935aae056fabb57a8fde196475fb92a77, GPL-2.0-or-later option.
-Unmodified core and prebuilt shaders, linked through the Vita Native renderer bridge.
-LSFG-Android da867e918d65289ceb38f75e354b197dc08ffd29
-Android rendering integration modified for Vita Native on 2026-12-13.
-See tools/build_lsfg.sh, tools/lsfg_surface.py, tools/zero_surface.py and tools/android.
-The GPLv3 renderer includes its own license under licenses/lsfg.
-Project Nativ 93bf3631a779ec239e2b83d6b92bc3b54a9053b6
-Modified for split Android runtime and on-device compilation on 2026-12-13.
-See tools/android/runtime_013.sh and tools/package_android_builder.py.
-FFmpeg 7.1.6 is statically linked. Source and relinking steps are in the runtime source bundle.
-The Python runtime includes OpenSSL 3.5.10 (Copyright The OpenSSL Project Authors),
-SQLite 3.53.4 (public domain), liblzma 5.4.6, bzip2 1.0.8, libffi and Expat.
-VitaSDK supplies the identifier database. See adjacent component notices.
+Vita Native 0.15.29 - third-party component notices
+Project Nativ / nativ-SP revision 93bf3631a779ec239e2b83d6b92bc3b54a9053b6 (GPL-2.0-or-later); Android integration, prepared compiler and ordered native patches. Each third-party component retains its own terms. See the project THIRD_PARTY.md and docs/third-party.md for source and license references.
+SDL 3.4.16 (zlib), source-proven ARM64 Android build SHA-256 862d547a5c7365f086a0ea38bd32ea10c281a0b971ad89977504540c1dea1d65. FFmpeg 7.1.1, statically linked LGPL-2.1-or-later configuration (GPL/nonfree disabled), plus zlib 1.3.1. Matching source, configurations, build instructions and suitable relink materials are required for distribution of the exact native binary.
+CPython 3.14.11 and bundled component notices: bzip2 1.0.8, libffi 3.4.4, OpenSSL 3.5.10, SQLite 3.53.4 (public domain), XZ 5.4.6, Zstandard 1.6.0, HACL 8ba599b2, Expat 2.11.0, mpdecimal 2.5.1. Capstone native 5.0.9 (BSD and LLVM notices). PyCryptodome 3.23.0 mixed public-domain/BSD license in each relevant companion; retain exact Python and PyCryptodome notices.
+Selected Android NDK r30 30.0.16248370 toolchain/sysroot files, official NOTICE and NOTICE.toolchain; not blanket redistribution of the full SDK/NDK. Zig 0.15.2 (MIT) bootstrap includes LLVM/Clang/LLD 20.1.2 (Apache-2.0 with LLVM exception; texts included in toolchain notice), zlib 1.3.1 and Zstandard 1.5.2 (separate adjacent BSD notice; not CPython Zstandard 1.6.0).
+Additional components and artwork: Dear ImGui, FidelityFX, HE-VAG coefficients, libatrac9, Monocypher, stb_image/stb_image_write, xxHash, Kenney prompts, credited controller artwork and VitaSDK identifier data. See adjacent notices and controller credit resources.
+Three distinct tool archives are included in this candidate: prepared-builder.zip (7170 entries, SHA-256 df910849a91ab4a1d71f03745119ac4bd85e76582555c808e491dcfd7f7a77b0), firmware-extractor.zip (932 entries, SHA-256 bce9289b381e74503dd19cc08ba85c8462480c445e4138f777ffdfca8340dbb5), and pkg-installer.zip (949 entries, SHA-256 d8d147dbebf99020f44c9b7db6afd29c259bd0b33cc9b2c907d66a9ef51457cf). The dedicated firmware companion is distinct from the compatible game-package companion. Neither is the legacy builder.zip. Only supported user-provided inputs are processed with explicit review and consent; no game or firmware payload or user license/save is supplied. Heritage attribution includes Vita3K (GPL-2.0-or-later), TeamMolecule sceutils (MIT), pkg2zip (Unlicense), and original PFS-derived source (no published upstream license identified). See project THIRD_PARTY.md for additional exact attribution and scope. The license terms and any distribution permission for software are distinct from rights in vendor data and user inputs.

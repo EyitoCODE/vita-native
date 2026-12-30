@@ -65,31 +65,33 @@ final class FirmwareArchive {
     }
 
     static FirmwareArchive fromExtracted(Path folder) throws IOException {
-        FirmwareArchive archive = fromModules(name -> Files.newInputStream(folder.resolve(name)));
+        var present = new java.util.HashSet<String>();
         for (String name : OPTIONAL_374.keySet()) {
-            Path path = folder.resolve(name);
-            if (Files.isRegularFile(path)) {
-                try (InputStream input = Files.newInputStream(path)) {
-                    archive.modules.put(name, StreamReads.read(input, MAX_MODULE_BYTES + 1));
-                }
-            }
+            if (Files.isRegularFile(folder.resolve(name))) present.add(name);
         }
-        validate(archive.modules);
-        return archive;
+        return fromModules(name -> Files.newInputStream(folder.resolve(name)), present);
     }
 
     @FunctionalInterface
     interface ModuleSource { InputStream open(String name) throws IOException; }
 
-    static FirmwareArchive fromModules(ModuleSource source) throws IOException {
+    static FirmwareArchive fromModules(ModuleSource source, java.util.Set<String> available) throws IOException {
         Map<String, byte[]> files = new LinkedHashMap<>();
-        for (String name : SUPPORTED.keySet()) {
-            try (InputStream input = source.open(name)) {
-                files.put(name, StreamReads.read(input, MAX_MODULE_BYTES + 1));
-            }
+        for (String name : SUPPORTED.keySet()) readModule(source, files, name);
+        // An optional module absent from the source stays optional, but a known
+        // prepared module that was supplied must survive linked folder import.
+        for (String name : OPTIONAL_374.keySet()) {
+            if (available.contains(name)) readModule(source, files, name);
         }
         validate(files);
         return new FirmwareArchive(files);
+    }
+
+    private static void readModule(ModuleSource source, Map<String, byte[]> files, String name) throws IOException {
+        try (InputStream input = source.open(name)) {
+            if (input == null) throw new IOException("Android could not open firmware module " + name + ".");
+            files.put(name, StreamReads.read(input, MAX_MODULE_BYTES + 1));
+        }
     }
 
     private static void validate(Map<String, byte[]> files) throws IOException {
@@ -127,6 +129,22 @@ final class FirmwareArchive {
     private final Map<String, byte[]> modules;
 
     private FirmwareArchive(Map<String, byte[]> modules) { this.modules = modules; }
+
+    record OptionalInventory(java.util.List<String> present, java.util.List<String> absent) {}
+
+    /** Names only, after the existing archive reader has validated every supplied module. */
+    OptionalInventory optionalInventory() {
+        return classifyOptionalInventory(modules.keySet());
+    }
+
+    static OptionalInventory classifyOptionalInventory(java.util.Set<String> names) {
+        var present = new java.util.ArrayList<String>();
+        var absent = new java.util.ArrayList<String>();
+        for (String name : new java.util.TreeSet<>(OPTIONAL_374.keySet())) {
+            (names.contains(name) ? present : absent).add(name);
+        }
+        return new OptionalInventory(java.util.List.copyOf(present), java.util.List.copyOf(absent));
+    }
 
     String patchBuildIdentity() {
         var identity = new StringBuilder();

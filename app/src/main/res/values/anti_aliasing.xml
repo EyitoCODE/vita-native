@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aa_title">Anti-aliasing</string>
+    <string name="aa_original">Game original</string>
+    <string name="aa_off">Off (extra post AA)</string>
+    <string name="aa_fxaa">FXAA</string>
+    <string name="aa_help">Game original preserves the guest render-target sample layout with no extra FXAA. Off also disables only extra post AA; guest sampling and independently selected FSR remain intact. FXAA is a full-frame filter and can soften UI or fine detail.</string>
+    <string name="aa_fsr_guard">FXAA automatically yields while the temporal FSR renderer is active. Other post-processing stays separate.</string>
+    <string name="aa_legacy_guard">On legacy FSR-capable titles, FXAA follows the native menu setting to avoid stacking it over temporal FSR. Full automatic protection needs the rebuilt renderer.</string>
+    <string name="aa_external">Standalone builds use their own renderer. Game original is forwarded as no extra post AA.</string>
+    <string name="aa_advanced_title">SMAA and host MSAA</string>
+    <string name="aa_unavailable">Unavailable in this renderer</string>
+    <string name="aa_advanced_warning">SMAA needs a separate edge, blend-weight and neighbourhood pass with suitable lookup data. Host 2x, 4x and 8x MSAA need multisampled colour/depth targets and correct resolve, feedback and guest memory semantics. A GPU sample-count capability alone is not enough. These modes cannot be selected yet; existing guest sample layouts are preserved.</string>
+</resources>

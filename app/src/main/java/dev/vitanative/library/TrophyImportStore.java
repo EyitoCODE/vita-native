@@ -30,6 +30,16 @@ final class TrophyImportStore {
         Path folder = target.getParent();
         if (Files.notExists(folder, LOCAL)) Files.createDirectory(folder);
         if (!Files.isDirectory(folder, LOCAL)) throw new IOException("The local trophy folder is unavailable.");
+        if(reviewed!=null){
+            Path backups=folder.resolve(".import-backups");
+            if(Files.notExists(backups,LOCAL))Files.createDirectory(backups);
+            if(!Files.isDirectory(backups,LOCAL))throw new IOException("Trophy backup folder unavailable; progress was preserved.");
+            Path backup=backups.resolve(target.getFileName()+"-"+java.util.UUID.randomUUID()+".bak");
+            try(var output=FileChannel.open(backup,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LOCAL)){
+                ByteBuffer bytes=ByteBuffer.wrap(reviewed);while(bytes.hasRemaining())output.write(bytes);output.force(true);
+            }
+            if(!Arrays.equals(reviewed,read(backup)))throw new IOException("Could not verify the trophy safety backup.");
+        }
         Path temporary = Files.createTempFile(folder, ".import-trophies-", ".tmp");
         try {
             try (var output = FileChannel.open(temporary, StandardOpenOption.WRITE, LOCAL)) {
@@ -38,6 +48,8 @@ final class TrophyImportStore {
                 output.force(true);
             }
             check.check();
+            if(!Arrays.equals(reviewed,read(target)))throw new IOException("Local trophies changed before publication.");
+            if(!Arrays.equals(merged.nativeBytes(),read(temporary)))throw new IOException("Could not verify the staged trophies.");
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary);

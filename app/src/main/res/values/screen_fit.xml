@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picture_fit_help">Fit keeps proportions and may leave bars. Fill crops to cover the screen. Stretch covers the screen but can distort the image.</string>
+    <string name="picture_fit_legacy">This runtime uses its native picture fit setting. Launcher fit, zoom and position need the rebuilt native renderer.</string>
+    <string name="picture_ratio_help">Original preserves the Vita 960:544 shape. Wider or narrower ratios change the projection only in games with a compatible camera hook; other games change picture shape and may look stretched. Custom dimensions override the preset.</string>
+    <string name="picture_ratio_legacy">Only compatible games with a camera hook can change aspect on this runtime. Custom dimensions override the preset.</string>
+    <string name="picture_custom_active">Using custom aspect ratio %1$d:%2$d. Set custom ratio to Automatic to use the preset.</string>
+    <string name="picture_custom_ratio">Custom aspect ratio</string>
+    <string name="picture_custom_enter">Enter custom ratio…</string>
+    <string name="picture_ratio_width">Width (1–9999)</string>
+    <string name="picture_ratio_height">Height (1–9999)</string>
+    <string name="picture_ratio_invalid">Enter a ratio between 1.324:1 and 4.41:1, with both values from 1 to 9999.</string>
+    <string name="picture_zoom">Picture zoom</string>
+    <string name="picture_horizontal">Horizontal position</string>
+    <string name="picture_vertical">Vertical position</string>
+    <string name="picture_adjust_help">100% zoom and centered positions preserve the selected fit. Zoom is 50–200%; position moves within the available margins or cropped area. Touch follows the visible picture. Render and output resolutions remain independent.</string>
+</resources>

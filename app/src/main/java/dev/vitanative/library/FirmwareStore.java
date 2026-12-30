@@ -37,10 +37,13 @@ final class FirmwareStore {
         archive = context.getFilesDir().toPath().resolve("firmware-3.74.zip");
     }
 
-    boolean ready() { return Files.isRegularFile(archive); }
+    boolean ready() { return Files.isRegularFile(archive,java.nio.file.LinkOption.NOFOLLOW_LINKS); }
+
+    boolean verifiedReady(){if(!ready())return false;try{read();return true;}catch(IOException|RuntimeException invalid){return false;}}
 
     FirmwareArchive read() throws IOException {
-        try (var input = Files.newInputStream(archive)) {
+        if(!ready())throw new IOException("No readable installed firmware archive.");
+        try (var input = Files.newInputStream(archive,java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             return FirmwareArchive.readZip(input);
         }
     }
@@ -54,8 +57,16 @@ final class FirmwareStore {
     }
 
     void download() throws Exception {
+        download(null);
+    }
+
+    // Prepared-only packages can still save the official file. Never publish bytes
+    // to the selected destination until the pinned size and digest both match.
+    void download(Uri destination) throws Exception {
         synchronized (PREPARATION) {
-            if (!AndroidBuildService.supportsPup(context)) throw new IOException("This build needs a firmware ZIP.");
+            if (destination == null && !AndroidBuildService.supportsPup(context))
+                throw new IOException("This build needs a firmware ZIP.");
+            OnlineRequests.require(context);
             var connection = (HttpURLConnection) new URL(DOWNLOAD).openConnection();
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(20_000);
@@ -65,8 +76,32 @@ final class FirmwareStore {
                     throw new IOException("PlayStation’s firmware download failed. Try again or select a downloaded PUP.");
                 }
                 try (var input = connection.getInputStream()) {
-                    unpackPup(input);
+                    if (destination == null) {
+                        unpackPup(input);
+                    } else {
+                        Path temp = Files.createTempFile(context.getCacheDir().toPath(), ".firmware-", ".pup");
+                        try {
+                            copyVerifiedPup(input, temp);
+                            try(var content=Files.newInputStream(temp)){
+                                VerifiedSaveExport.copy(content,PUP_SIZE,new VerifiedSaveExport.Destination(){
+                                    public java.io.OutputStream openForWrite()throws IOException{
+                                        return context.getContentResolver().openOutputStream(destination,"wt");
+                                    }
+                                    public InputStream reopenForRead()throws IOException{
+                                        return context.getContentResolver().openInputStream(destination);
+                                    }
+                                });
+                            }catch(IOException copyFailed){
+                                throw new IOException("The saved official PUP could not be verified. Installed firmware was not changed.",copyFailed);
+                            }
+                        } finally {
+                            Files.deleteIfExists(temp);
+                        }
+                    }
                 }
+            } catch (IOException failed) {
+                OnlineRequests.require(context);
+                throw failed;
             } finally {
                 connection.disconnect();
             }
@@ -74,12 +109,17 @@ final class FirmwareStore {
     }
 
     void importLinked(LibraryFiles files, LibraryFiles.Vita3kSource source) throws Exception {
+        importLinked(files, source, false);
+    }
+
+    void importLinked(LibraryFiles files, LibraryFiles.Vita3kSource source, boolean replace) throws Exception {
         synchronized (PREPARATION) {
-            if (ready() || source == null) return;
+            if(!replace&&verifiedReady())return;
+            if(source==null)throw new IOException("No linked firmware source selected.");
             try {
                 var modules = files.vita3kFirmwareModules(source);
                 if (OFFICIAL_MODULES.keySet().stream().allMatch(name -> modules.containsKey(name + ".elf"))) {
-                    store(FirmwareArchive.fromModules(name -> files.input(modules.get(name))));
+                    store(FirmwareArchive.fromModules(name -> files.input(modules.get(name)), modules.keySet()));
                     return;
                 }
                 if (AndroidBuildService.supportsPup(context) && modules.keySet().containsAll(OFFICIAL_MODULES.keySet())) {
@@ -93,7 +133,7 @@ final class FirmwareStore {
                 try (var input = open(source.firmware())) {
                     accept(input);
                 }
-            }
+            } else throw new IOException("No compatible firmware found in the linked folder.");
         }
     }
 
@@ -117,6 +157,12 @@ final class FirmwareStore {
         try {
             try (var output = Files.newOutputStream(temp)) {
                 firmware.writeZip(output);
+            }
+            // Re-open the exact staged ZIP before replacing any existing firmware.
+            String expected=firmware.patchBuildIdentity();
+            try(var input=Files.newInputStream(temp)){
+                if(!expected.equals(FirmwareArchive.readZip(input).patchBuildIdentity()))
+                    throw new IOException("Staged firmware ZIP failed verification.");
             }
             Files.move(temp, archive, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             new VitaNativeStorage(context).syncFirmware(archive);
@@ -184,7 +230,83 @@ final class FirmwareStore {
         store(FirmwareArchive.fromExtracted(output));
     }
 
+    private static final String LOCAL_RC_COMBINED = "public-firmware-pkg-v1.txt";
+    private static final String REVIEWED_FIRMWARE = "bce9289b381e74503dd19cc08ba85c8462480c445e4138f777ffdfca8340dbb5";
+    private static final String REVIEWED_PKG = "d8d147dbebf99020f44c9b7db6afd29c259bd0b33cc9b2c907d66a9ef51457cf";
+    private static final byte[] COMBINED_MARKER = ("vitanative-public-firmware-pkg-v1\nfirmware "
+            + REVIEWED_FIRMWARE + "\npkg " + REVIEWED_PKG + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+    private static boolean assetPresent(Context context, String name) {
+        InputStream input;
+        try { input = context.getAssets().open(name); }
+        catch (IOException absent) { return false; }
+        try { input.close(); } catch (IOException ignored) { /* Presence alone is decisive. */ }
+        return true;
+    }
+
+    private static boolean combinedMarker(Context context) throws IOException {
+        try (var input = context.getAssets().open(LOCAL_RC_COMBINED)) {
+            return java.util.Arrays.equals(COMBINED_MARKER, StreamReads.read(input, COMBINED_MARKER.length + 1));
+        }
+    }
+
+    /** Separate prepared firmware profile; only the specifically reviewed local RC
+     * pair may coexist. This lightweight capability query never hashes tools on UI. */
+    static boolean supportsPreparedPup(Context context) {
+        if (!PreparedBuildRequest.preparedOnly(context)) return false;
+        try {
+            for (String optional : java.util.List.of("builder.zip", "game-license.txt",
+                    "experimental-builder.txt", "test-game-patches.txt", "qa/gpu-attribution-v1.txt",
+                    "nativ/fractional-render-v1.txt", "nativ/fractional-render-trial-v1.txt",
+                    "private-firmware-pkg-v1.txt", "local-stable121-firmware-pkg-v1.txt", "local-rc-firmware-pkg-v1.txt", "local-stable-firmware-pkg-v1.txt",
+                    "nativ/vulkan-pipeline-cache-v1.txt", "nativ/pipeline-prelaunch-v1.txt"))
+                if (assetPresent(context, optional)) return false;
+            boolean pkg = assetPresent(context, LicensedPkgInput.ASSET);
+            boolean combined = assetPresent(context, LOCAL_RC_COMBINED);
+            if (pkg != combined || combined && !combinedMarker(context)) return false;
+            if (combined) try (var installer = context.getAssets().open(LicensedPkgInput.ASSET)) {
+                if (installer.read() == -1) return false;
+            }
+            try (var version = context.getAssets().open("firmware-pup.txt");
+                 var digest = context.getAssets().open(FirmwareToolArchive.DIGEST);
+                 var companion = context.getAssets().open(FirmwareToolArchive.ASSET)) {
+                String expected = FirmwareToolArchive.digestMarker(digest);
+                return FirmwareToolArchive.versionMarker(version) && expected != null && (!combined || REVIEWED_FIRMWARE.equals(expected))
+                        && companion.read() != -1;
+            }
+        } catch (IOException | RuntimeException missing) { return false; }
+    }
+
+    /** No installer code is opened as an archive or executed by firmware setup.
+     * Validate the exact reviewed signed pair on the worker before any extraction. */
+    private static void verifyCombinedPkg(Context context) throws IOException {
+        if (!assetPresent(context, LOCAL_RC_COMBINED)) return;
+        if (!combinedMarker(context)) throw new IOException("Invalid local RC firmware profile.");
+        try (var input = context.getAssets().open(LicensedPkgInput.ASSET)) {
+            var hash = MessageDigest.getInstance("SHA-256");
+            long total = 0;
+            byte[] buffer = new byte[65536];
+            for (int n; (n = input.read(buffer)) != -1;) {
+                if (n == 0 || (total += n) > (64L << 20)) throw new IOException("Invalid local RC installer companion.");
+                hash.update(buffer, 0, n);
+            }
+            if (total == 0 || !REVIEWED_PKG.equals(hex(hash.digest())))
+                throw new IOException("Unreviewed local RC installer companion.");
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
     void unpackExtractor(Path work) throws IOException {
+        if (PreparedBuildRequest.preparedOnly(context)) {
+            if (!supportsPreparedPup(context)) throw new IOException("The verified firmware toolkit is unavailable.");
+            verifyCombinedPkg(context);
+            try (var digest = context.getAssets().open(FirmwareToolArchive.DIGEST);
+                 var companion = context.getAssets().open(FirmwareToolArchive.ASSET)) {
+                FirmwareToolArchive.extract(companion, FirmwareToolArchive.digestMarker(digest), work);
+            }
+            return; // A prepared installation must never fall back to the classic builder.
+        }
         try (var zip = new ZipInputStream(context.getAssets().open("builder.zip"))) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();

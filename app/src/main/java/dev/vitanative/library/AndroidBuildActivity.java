@@ -33,6 +33,10 @@ import java.nio.file.Path;
 
 /** Collects build inputs and displays service state. The activity can be recreated while the service keeps working. */
 public final class AndroidBuildActivity extends Activity {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppInterfaceLanguage.wrap(base));
+    }
+
     private static final int GAME = 1;
     private static final int FIRMWARE = 2;
     private static final int EXPORT_LOG = 3;
@@ -47,18 +51,33 @@ public final class AndroidBuildActivity extends Activity {
     private GameUpdateReview.Revision reviewedUpdate;
     private boolean checkingUpdate, wasUpdating;
     private BuildStorageReview.Estimate buildSpaceEstimate;
-    private TextView gameDataSpace;
+    private ChecklistRow gameDataSpace;
     private int updateReviewSequence;
     private static final int PROGRESS_MAX = 1000;
     private static final int LOW_BATTERY_PERCENT = 20;
-    private static final int BG = BrandColors.BACKGROUND;
-    private static final int PANEL = BrandColors.PANEL;
-    private static final int OUTLINE = BrandColors.OUTLINE;
-    private static final int ACCENT = BrandColors.ACCENT;
-    private static final int FOCUS = BrandColors.ACTIVE;
-    private static final int FG = BrandColors.TEXT;
-    private static final int MUTED = BrandColors.SUBTLE;
-    private static final int WARN = Color.rgb(236, 186, 104);
+    private LibraryAccessibility accessibility;
+    private LibraryTheme theme;
+    private int BG,PANEL,OUTLINE,ACCENT,FOCUS,FG,MUTED,WARN;
+
+    private int ink(int role){
+        boolean dark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        return accessibility.highContrast()?accessibility.color(role):theme.color(role,dark);
+    }
+
+    private void loadAppearance(){
+        var preferences=new UserProfiles(this).settings().getAll();
+        accessibility=LibraryAccessibility.restore(preferences);
+        theme=LibraryTheme.restore(preferences);
+        BG=ink(BrandColors.BACKGROUND);
+        PANEL=ink(BrandColors.SURFACE);
+        OUTLINE=ink(BrandColors.OUTLINE);
+        ACCENT=ink(BrandColors.ACTIVE);
+        FOCUS=ink(BrandColors.HIGHLIGHT);
+        FG=ink(BrandColors.TEXT);
+        MUTED=ink(BrandColors.SUBTLE);
+        WARN=accessibility.highContrast()?FG:Color.luminance(PANEL)>.4f?0xff8c3400:0xffffda97;
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable update = new Runnable() {
@@ -68,6 +87,8 @@ public final class AndroidBuildActivity extends Activity {
         }
     };
     private HostedBuild target;
+    private String externalBuildProfile;
+    private Bundle settingsRebuild;
     private Uri game;
     private FirmwareStore firmware;
     private boolean preparingFirmware;
@@ -75,14 +96,19 @@ public final class AndroidBuildActivity extends Activity {
     private String firmwareError = "";
     private Uri license;
     private boolean supportsPup;
-    private TextView storageCheck;
-    private TextView gameChecklist, firmwareChecklist, destinationChecklist, checklistResult;
+    private ChecklistRow storageCheck;
+    private ChecklistRow gameChecklist, firmwareChecklist, destinationChecklist;
+    private TextView checklistResult;
+    private TextView compatibilityEdition, compatibilityInput, compatibilityProfile, compatibilityOptional;
+    private FirmwareArchive.OptionalInventory optionalInventory;
+    private boolean checkingOptionalInventory = true; // First check starts in onResume.
+    private int optionalInventoryGeneration;
     private LinearLayout checksCard;
     private BuildPreflight.Destination destination = BuildPreflight.Destination.CHECKING;
     private boolean checkingDestination;
     private long nextDestinationCheck;
-    private TextView batteryCheck;
-    private TextView cpuCheck;
+    private ChecklistRow batteryCheck;
+    private ChecklistRow cpuCheck;
     private long nextCpuRead;
     private boolean cpuSampling;
     private boolean cpuPermissionDenied;
@@ -93,6 +119,7 @@ public final class AndroidBuildActivity extends Activity {
     private String sourceName = "";
     private int gameCheck;
     private boolean checkingGame;
+    private boolean deferredGameCheck;
     private boolean gameRejected;
     private boolean linkedPackage;
     private boolean packageSupport;
@@ -103,7 +130,7 @@ public final class AndroidBuildActivity extends Activity {
     private ProgressBar progressBar;
     private Button buildButton;
     private Button cancelButton;
-    private Button pauseButton;
+    private Button pauseButton, blankScreenButton;
     private Button copyErrorButton;
     private String shareableError = "";
     private BuildAttempt priorAttempt;
@@ -113,7 +140,7 @@ public final class AndroidBuildActivity extends Activity {
     private Button exportLogButton;
     private Button reportButton;
     private Button timingReportButton;
-    private TextView buildFolderSpace;
+    private ChecklistRow buildFolderSpace;
     private TextView status, buildStepDetail;
     private TextView buildTelemetry;
     private ScrollView buildScroll;
@@ -137,6 +164,8 @@ public final class AndroidBuildActivity extends Activity {
         if (titleId == null && saved != null) titleId = saved.getString("title_id");
         target = new HostedBuild(this, titleId, getIntent().getStringExtra("game_name"),
                 getIntent().getStringExtra("game_version"));
+        externalBuildProfile = getIntent().getStringExtra(FrontendLaunch.EXTERNAL_BUILD_PROFILE);
+        settingsRebuild=getIntent().getBundleExtra(SettingsRebuildRequest.EXTRA);
         if (!firmwareOnly) {
             String buildTitle = target.titleId;
             new Thread(() -> {
@@ -158,53 +187,66 @@ public final class AndroidBuildActivity extends Activity {
             game = saved.getParcelable("game");
             license = saved.getParcelable("license");
         }
+        loadAppearance();
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        int padding = dp(20);
-        page.setPadding(padding, padding, padding, padding);
-        page.setBackgroundColor(BG);
+        var config=getResources().getConfiguration();
+        int padding=dp(config.screenWidthDp<650?16:36);
+        page.setPadding(padding,dp(12),padding,padding);
         buildScroll = new ScrollView(this);
         buildScroll.setFillViewport(true);
-        buildScroll.addView(page);
+        var centered=new LinearLayout(this);
+        centered.setOrientation(LinearLayout.VERTICAL);
+        centered.setGravity(android.view.Gravity.TOP|android.view.Gravity.CENTER_HORIZONTAL);
+        if(BG==0xff080f1e)
+            centered.setBackground(new GradientDrawable(GradientDrawable.Orientation.TR_BL,
+                    new int[]{0xff102430,BG,0xff14192f}));
+        else centered.setBackgroundColor(BG);
+        buildScroll.addView(centered,new ScrollView.LayoutParams(-1,-2));
+        centered.addView(page,new LinearLayout.LayoutParams(-1,-2));
+        centered.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int width=r-l, cap=dp(1280), desired=width>cap?cap:-1;
+            if(width>0&&page.getLayoutParams().width!=desired){page.getLayoutParams().width=desired;page.requestLayout();}
+        });
         setContentView(buildScroll);
-        button(page, "Setup help", false, () -> SetupGuide.show(this, firmwareOnly ? 2 : 3));
+        addPageHeader(page);
+        var guide=button(page,"Setup help",false,()->SetupGuide.show(this,firmwareOnly?2:3));
+        guide.requestFocusFromTouch();
         if (firmwareOnly) {
             firmwareCard(page);
             button(page, getString(R.string.back), false, this::finish);
-            importLinkedFirmware();
+            inspectOptionalInventory();
             renderState();
             return;
         }
 
-        TextView title = text(page, getString(R.string.build_title, target.gameName), 24, FG, true);
-        title.setAccessibilityHeading(true);
-        String subtitle = target.titleId
-                + (target.experimental() ? " · Experimental build" : " · On-device native module build");
-        text(page, subtitle, 14, MUTED, false).setPadding(0, dp(4), 0, dp(12));
-
-        nextStep = button(page, getString(R.string.build_jump_game), true, this::jumpToNextStep);
+        nextStep = button(page, getString(R.string.build_jump_game), false, this::jumpToNextStep);
         ((LinearLayout.LayoutParams) nextStep.getLayoutParams()).bottomMargin = dp(12);
         checksCard = card(page);
-        text(checksCard, "Build checklist", 16, FG, true).setAccessibilityHeading(true);
+        gameChecklist = checklistRow(checksCard);
+        firmwareChecklist = checklistRow(checksCard);
+        destinationChecklist = checklistRow(checksCard);
+        storageCheck = checklistRow(checksCard);
+        batteryCheck = checklistRow(checksCard);
+        cpuCheck = checklistRow(checksCard);
+        cpuCheck.setText(getString(R.string.build_cpu_unavailable));
         checklistResult = text(checksCard, "", 14, FG, true);
         checklistResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        gameChecklist = text(checksCard, "", 14, MUTED, false);
-        firmwareChecklist = text(checksCard, "", 14, MUTED, false);
-        destinationChecklist = text(checksCard, "", 14, MUTED, false);
-        storageCheck = text(checksCard, "", 14, MUTED, false);
-        storageCheck.setPadding(0, dp(6), 0, 0);
-        buildFolderSpace = text(checksCard, "", 14, MUTED, false);
-        buildFolderSpace.setPadding(0, dp(4), 0, 0);
-        gameDataSpace = text(checksCard, "", 14, MUTED, false);
-        gameDataSpace.setPadding(0, dp(4), 0, 0);
-        batteryCheck = text(checksCard, "", 14, MUTED, false);
-        batteryCheck.setPadding(0, dp(4), 0, 0);
-        cpuCheck = text(checksCard, getString(R.string.build_cpu_unavailable), 14, MUTED, false);
-        cpuCheck.setPadding(0, dp(4), 0, 0);
+        buildFolderSpace = checklistRow(checksCard);
+        gameDataSpace = checklistRow(checksCard);
         TextView note = text(checksCard,
                 getString(R.string.build_background),
                 13, MUTED, false);
         note.setPadding(0, dp(6), 0, 0);
+
+        LinearLayout compatibilityCard = card(page);
+        text(compatibilityCard, getString(R.string.build_compat_title), 16, FG, true)
+                .setAccessibilityHeading(true);
+        compatibilityEdition = text(compatibilityCard, "", 14, MUTED, false);
+        compatibilityInput = text(compatibilityCard, "", 14, MUTED, false);
+        compatibilityProfile = text(compatibilityCard, "", 14, MUTED, false);
+        compatibilityOptional = text(compatibilityCard, "", 14, MUTED, false);
+        text(compatibilityCard, getString(R.string.build_compat_note), 13, MUTED, false);
 
         gameCard = card(page);
         text(gameCard, getString(R.string.build_setup_game), 16, FG, true).setAccessibilityHeading(true);
@@ -268,15 +310,29 @@ public final class AndroidBuildActivity extends Activity {
         button(buildCard, "Manage build queue", false, () -> AndroidBuildService.showQueue(this));
 
         pauseButton = button(buildCard, getString(R.string.build_pause), false, () -> {
-            if (!AndroidBuildService.togglePause(target.titleId)) {
+            if (AndroidBuildService.storagePaused(target.titleId)) {
+                AndroidBuildService.showQueue(this);
+            } else if (!AndroidBuildService.togglePause(target.titleId)) {
                 android.widget.Toast.makeText(this, R.string.build_pause_failed, android.widget.Toast.LENGTH_SHORT).show();
             }
             renderState();
         });
         pauseButton.setVisibility(View.GONE);
+        blankScreenButton = button(buildCard, getString(R.string.build_blank_screen), false,
+                () -> BuildBlankScreenActivity.open(this, target.titleId));
+        blankScreenButton.setVisibility(View.GONE);
         cancelButton = button(buildCard, getString(R.string.build_cancel), false, () -> {
-            AndroidBuildService.requestCancel(target.titleId);
-            renderState();
+            String id = target.titleId;
+            Object reviewed = AndroidBuildService.cancelHandle(id);
+            if (reviewed == null) { renderState(); return; }
+            new ReviewSheet.Builder(this)
+                    .setTitle("Cancel " + target.titleId + "?")
+                    .setMessage("Temporary files and checkpoints for this build will be cleared. Original game files and any existing playable build stay untouched.")
+                    .setNegativeButton("Keep building", null)
+                    .setPositiveButton("Cancel build", (d, w) -> {
+                        AndroidBuildService.requestCancel(id, reviewed);
+                        renderState();
+                    }).show();
         });
         LinearLayout.LayoutParams cancelMargin = (LinearLayout.LayoutParams) cancelButton.getLayoutParams();
         cancelMargin.topMargin = dp(8);
@@ -298,10 +354,11 @@ public final class AndroidBuildActivity extends Activity {
                 () -> CompatibilityReport.open(this, target.titleId, target.gameName, reportGameVersion(), target));
         reportButton.setVisibility(View.GONE);
 
-        if (saved == null && updatePicker != null && !hasPendingBuild())
+        if (settingsRebuild!=null){game=null;license=null;updatePackage=null;}
+        else if (saved == null && updatePicker != null && !hasPendingBuild())
             updatePackage = getIntent().getParcelableExtra("local_update");
         checkGameFolder();
-        importLinkedFirmware();
+        inspectOptionalInventory();
         renderState();
         if (saved == null && updatePicker != null && getIntent().getBooleanExtra("choose_update", false)
                 && !hasPendingBuild()) pick(GAME_UPDATE);
@@ -309,9 +366,11 @@ public final class AndroidBuildActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if(firmwareOnly)inspectOptionalInventory();
         if (!firmwareOnly) {
-            buildFolderSpace.setText(BuildFolderSpace.summary(this, new VitaNativeStorage(this).location()));
+            buildFolderSpace.setText(BuildFolderSpace.summary(this, new VitaNativeStorage(this).gameLocation(target.titleId)));
             nextDestinationCheck = 0;
+            inspectOptionalInventory();
             if (!hasPendingBuild()) inspectUpdateMetadata();
         }
         handler.post(update);
@@ -366,9 +425,15 @@ public final class AndroidBuildActivity extends Activity {
         firmwareFeedback = text(card, "", 13, MUTED, false);
         firmwareFeedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         firmwareButton = button(card, firmwareAction(), false, () -> pick(FIRMWARE));
+        if(new LibraryFiles(this).vita3kSource()!=null)
+            button(card,"Import linked firmware",false,this::importLinkedFirmware);
+        text(card,"Prepared compatible builds and library access do not require firmware. This classic recompilation route uses verified firmware modules.",
+                13,MUTED,false);
         if (supportsPup) {
             downloadFirmware = button(card, getString(R.string.build_download_firmware), true,
-                    () -> prepareFirmware(firmware::download));
+                    () -> new ReviewSheet.Builder(this).setTitle("Download official PS Vita 3.74?")
+                            .setMessage("Download approximately 134 MB from Sony. The full file and prepared modules are verified before replacing any existing firmware.")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->prepareFirmware(firmware::download)).show());
             button(card, getString(R.string.firmware_sony_support), false, () ->
                     openFirmwareLink(FirmwareLinks.officialPage(getResources().getConfiguration().getLocales().get(0))));
         } else {
@@ -378,10 +443,15 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private void openFirmwareLink(String url) {
+        if (OnlineRequests.disconnected(this)) {
+            new ReviewSheet.Builder(this).setMessage(R.string.online_connection_required)
+                    .setPositiveButton(R.string.cancel, null).show();
+            return;
+        }
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
         } catch (ActivityNotFoundException | SecurityException unavailable) {
-            new AlertDialog.Builder(this).setTitle("Browser unavailable").setMessage(url)
+            new ReviewSheet.Builder(this).setTitle("Browser unavailable").setMessage(url)
                     .setPositiveButton("Copy link", (copy, choice) ->
                             getSystemService(android.content.ClipboardManager.class)
                                     .setPrimaryClip(ClipData.newPlainText("Firmware preparation", url)))
@@ -389,11 +459,11 @@ public final class AndroidBuildActivity extends Activity {
         }
     }
 
-    private void importLinkedFirmware() {
-        if (firmware.ready()) return;
-        LibraryFiles files = new LibraryFiles(this);
-        var source = files.vita3kSource();
-        if (source != null) prepareFirmware(() -> firmware.importLinked(files, source));
+    private void importLinkedFirmware(){
+        LibraryFiles files=new LibraryFiles(this);var source=files.vita3kSource();if(source==null||preparingFirmware)return;
+        new ReviewSheet.Builder(this).setTitle("Import verified firmware from linked folder?")
+                .setMessage("Only compatible local modules are copied. Existing firmware is replaced only after verification; no network download.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->prepareFirmware(()->firmware.importLinked(files,source,true))).show();
     }
 
     @FunctionalInterface
@@ -403,6 +473,9 @@ public final class AndroidBuildActivity extends Activity {
         if (preparingFirmware) return;
         firmwareError = "";
         preparingFirmware = true;
+        optionalInventoryGeneration++;
+        optionalInventory = null;
+        checkingOptionalInventory = false;
         renderState();
         new Thread(() -> {
             String reason;
@@ -419,6 +492,7 @@ public final class AndroidBuildActivity extends Activity {
                 if (isDestroyed() || isFinishing()) return;
                 preparingFirmware = false;
                 firmwareError = result;
+                inspectOptionalInventory();
                 renderState();
             });
         }, "vita-firmware-check").start();
@@ -461,6 +535,7 @@ public final class AndroidBuildActivity extends Activity {
         int check = ++gameCheck;
         Uri folder = game;
         gameRejected = false;
+        deferredGameCheck = false;
         linkedPackage = false;
         sourceName = "";
         boolean usesExistingData = target.hasData();
@@ -501,6 +576,7 @@ public final class AndroidBuildActivity extends Activity {
                 if (isDestroyed() || isFinishing() || check != gameCheck) return;
                 checkingGame = false;
                 linkedPackage = isPackage;
+                deferredGameCheck = deferredValidation;
                 gameRejected = result == null && !deferredValidation;
                 gameCheckMessage = gameRejected ? reason : deferredValidation
                         ? "Could not inspect the ZIP here. Vita Native will check it during import."
@@ -623,8 +699,30 @@ public final class AndroidBuildActivity extends Activity {
         return target.hasData() || game != null && !checkingGame && !gameRejected;
     }
 
+    private boolean settingsRebuildActive(){
+        return settingsRebuild!=null&&SettingsRebuildRequest.matches(this,target,settingsRebuild);
+    }
+
+    private boolean externalBuildCurrent() {
+        if(settingsRebuild!=null&&!settingsRebuildActive()){
+            new ReviewSheet.Builder(this).setTitle(R.string.settings_rebuild_title)
+                    .setMessage(R.string.settings_rebuild_stale).setPositiveButton("OK",(d,w)->finish()).show();
+            return false;
+        }
+        if (externalBuildProfile == null) return true;
+        if (!externalBuildProfile.equals(UserProfiles.activeId(this)) || target.ready()) {
+            new ReviewSheet.Builder(this).setTitle(R.string.frontend_build_title)
+                    .setMessage(target.ready() ? R.string.frontend_build_now_ready : R.string.frontend_build_stale)
+                    .setPositiveButton("OK", (d, which) -> finish()).show();
+            return false;
+        }
+        return true;
+    }
+
     private void confirmBuild() {
-        if (target.ready() && updatePackage == null) {
+        if(settingsRebuild!=null&&target.ready()&&!settingsRebuildActive()){finish();return;}
+        if (!externalBuildCurrent()) return;
+        if (target.ready() && updatePackage == null && settingsRebuild==null) {
             finish();
             return;
         }
@@ -634,11 +732,16 @@ public final class AndroidBuildActivity extends Activity {
         BatteryStatus battery = batteryStatus();
         StringBuilder message = new StringBuilder()
                 .append("Building ").append(target.gameName).append(" (").append(target.titleId)
+                .append(" / ").append(target.gameVersion.isEmpty()
+                        ? getString(R.string.frontend_build_version_unknown) : target.gameVersion)
                 .append(") compiles the native game module on this device.\n\n")
                 .append("• ").append(getString(R.string.build_space_internal_work,
                         Formatter.formatShortFileSize(this, freeBytes))).append("\n")
                 .append("• Time & background: runs in the background and can take several minutes. Do not force-close the app.\n")
                 .append("• Power: keep your device charged while building.");
+        message.append("\n\n").append(getString(R.string.frontend_build_space,
+                Formatter.formatShortFileSize(this, BuildPreflight.REQUIRED_SPACE_BYTES),
+                Formatter.formatShortFileSize(this, freeBytes)));
         message.append("\n\n").append(buildStorageReview(true));
         if (updatePackage != null) message.append("\n\n").append(updateReview(false)).append("\n\n")
                 .append(getString(R.string.build_update_rebuild));
@@ -647,16 +750,21 @@ public final class AndroidBuildActivity extends Activity {
                     .append("% and not charging. Plug in a charger so Android does not stop the build.");
         }
 
-        new AlertDialog.Builder(this)
-                .setTitle("Start on-device build?")
+        boolean upgrading = updatePackage != null && target.hasData();
+        boolean rebuilding=settingsRebuild!=null||upgrading;
+        if(settingsRebuild!=null)message.append("\n\n").append(getString(R.string.settings_rebuild_message));
+        new ReviewSheet.Builder(this)
+                .setTitle(settingsRebuild!=null?getString(R.string.settings_rebuild_title):upgrading ? "Rebuild for game update?" : "Start on-device build?")
                 .setMessage(message.toString())
-                .setNegativeButton(getString(R.string.cancel), null)
-                .setPositiveButton(getString(R.string.start_build), (dialog, which) -> startBuild())
+                .setNegativeButton(rebuilding ? getString(R.string.settings_rebuild_later) : getString(R.string.cancel), null)
+                .setPositiveButton(rebuilding ? getString(R.string.settings_rebuild_now) : getString(R.string.start_build),
+                        (dialog, which) -> startBuild())
                 .show();
     }
 
     // Pass the selected URIs to the foreground service. The build screen only observes and cancels the job.
     private void startBuild() {
+        if (!externalBuildCurrent()) return;
         if (hasPendingBuild() || !checkBeforeSubmitting(getFilesDir().getUsableSpace())) return;
         Intent intent = new Intent(this, AndroidBuildService.class)
                 .putExtra("title_id", target.titleId)
@@ -664,7 +772,10 @@ public final class AndroidBuildActivity extends Activity {
                 .putExtra("game_version", target.gameVersion)
                 .putExtra("game", game)
                 .putExtra("updatePackage", updatePackage)
+                .putExtra(GameUpdateReview.APPROVAL_EXTRA,
+                        GameUpdateReview.approvalToken(target.titleId, reviewedInstalled, reviewedUpdate))
                 .putExtra("license", license);
+        if(settingsRebuild!=null)intent.putExtra(SettingsRebuildRequest.EXTRA,new Bundle(settingsRebuild));
         try {
             startError = "";
             starting = true;
@@ -687,7 +798,7 @@ public final class AndroidBuildActivity extends Activity {
         var clipboard = getSystemService(android.content.ClipboardManager.class);
         if (clipboard == null) return;
         String summary = shareableError;
-        new AlertDialog.Builder(this).setTitle("Preview error summary").setMessage(summary)
+        new ReviewSheet.Builder(this).setTitle("Preview error summary").setMessage(summary)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton("Copy summary", (dialog, which) -> {
                     clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.build_copy_error), summary));
@@ -703,7 +814,7 @@ public final class AndroidBuildActivity extends Activity {
         if (summary.isEmpty()) return;
         var clipboard = getSystemService(android.content.ClipboardManager.class);
         if (clipboard == null) return;
-        new AlertDialog.Builder(this).setTitle(R.string.build_timing_preview)
+        new ReviewSheet.Builder(this).setTitle(R.string.build_timing_preview)
                 .setMessage(getString(R.string.build_timing_preview_body, summary))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.build_timing_copy, (dialog, which) ->
@@ -731,7 +842,7 @@ public final class AndroidBuildActivity extends Activity {
         } catch (IOException error) {
             content = "Could not read build log: " + error.getMessage();
         }
-        new AlertDialog.Builder(this)
+        new ReviewSheet.Builder(this)
                 .setTitle("Build log")
                 .setMessage(content)
                 .setPositiveButton("Close", null)
@@ -769,15 +880,22 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private void renderFirmware(boolean enabled) {
-        boolean ready = firmware.ready();
+        boolean saved = firmware.ready();
+        var state=firmwareStatus();
         firmwareButton.setEnabled(enabled && !preparingFirmware);
-        firmwareButton.setText(ready ? getString(R.string.firmware_change) : firmwareAction());
+        firmwareButton.setText(saved ? getString(R.string.firmware_change) : firmwareAction());
         if (downloadFirmware != null) downloadFirmware.setEnabled(enabled && !preparingFirmware);
         String feedback = preparingFirmware ? getString(R.string.firmware_preparing)
                 : !firmwareError.isEmpty() ? firmwareError
-                : ready ? getString(R.string.firmware_saved) : "";
+                : switch (state) {
+                    case CHECKING -> getString(R.string.build_compat_firmware_checking);
+                    case UNREADABLE -> getString(R.string.build_compat_firmware_unreadable);
+                    case READY -> getString(R.string.firmware_saved);
+                    default -> "";
+                };
         if (!feedback.contentEquals(firmwareFeedback.getText())) firmwareFeedback.setText(feedback);
-        firmwareFeedback.setTextColor(!preparingFirmware && !firmwareError.isEmpty() ? WARN : MUTED);
+        firmwareFeedback.setTextColor(!preparingFirmware
+                && (!firmwareError.isEmpty() || state == BuildPreflight.Firmware.UNREADABLE) ? WARN : MUTED);
         firmwareFeedback.setVisibility(feedback.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
@@ -800,9 +918,12 @@ public final class AndroidBuildActivity extends Activity {
             boolean folder = game != null && android.provider.DocumentsContract.isTreeUri(game) && !linkedPackage;
             nextControl = folder ? gameFolderButton : gameButton;
             label = getText(R.string.build_jump_game);
-        } else if (blocker == BuildPreflight.Blocker.FIRMWARE) {
+        } else if (blocker == BuildPreflight.Blocker.FIRMWARE
+                || blocker == BuildPreflight.Blocker.CHECKING_FIRMWARE
+                || blocker == BuildPreflight.Blocker.UNREADABLE_FIRMWARE) {
             nextSection = firmwareSection;
-            nextControl = downloadFirmware == null ? firmwareButton : downloadFirmware;
+            nextControl = downloadFirmware == null || blocker == BuildPreflight.Blocker.UNREADABLE_FIRMWARE
+                    ? firmwareButton : downloadFirmware;
             label = getText(R.string.build_jump_firmware);
         } else {
             nextSection = checksCard;
@@ -820,15 +941,15 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private BuildPreflight.Firmware firmwareStatus() {
-        if (preparingFirmware) return BuildPreflight.Firmware.PREPARING;
-        return firmware.ready() ? BuildPreflight.Firmware.READY : BuildPreflight.Firmware.MISSING;
+        return BuildPreflight.firmware(preparingFirmware, firmware.ready(), checkingOptionalInventory,
+                optionalInventory != null);
     }
 
     static BuildPreflight.Destination inspectDestination(android.content.Context context, HostedBuild build, boolean hasData) {
         if (GameDataStorage.unavailable(build)) return BuildPreflight.Destination.RECONNECT;
         if (hasData) return BuildPreflight.Destination.READY;
         try {
-            Path direct = GameDataStorage.directRoot(context, new VitaNativeStorage(context).location());
+            Path direct = new VitaNativeStorage(context).gameRoot(build.titleId);
             if (direct == null) return BuildPreflight.Destination.READY;
             Path folder = Files.exists(direct, java.nio.file.LinkOption.NOFOLLOW_LINKS) ? direct : direct.getParent();
             return Files.isDirectory(folder, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isWritable(folder)
@@ -856,16 +977,90 @@ public final class AndroidBuildActivity extends Activity {
     }
 
     private boolean checkBeforeSubmitting(long freeBytes) {
+        if (updatePackage != null) {
+            boolean allowed = !checkingUpdate && (target.hasData()
+                    ? GameUpdateReview.approvalToken(target.titleId, reviewedInstalled, reviewedUpdate) != null
+                    : GameUpdateReview.compare(target.titleId, reviewedInstalled, reviewedUpdate)
+                        == GameUpdateReview.Candidate.REVIEWED);
+            if (!allowed) {
+                new ReviewSheet.Builder(this).setTitle("Update needs a verified revision")
+                        .setMessage(updateReview(false) + "\n\nChoose a readable, matching, newer update. "
+                                + "The existing game and saves have not been replaced.")
+                        .setPositiveButton("OK", null).show();
+                return false;
+            }
+        }
         BuildPreflight.Destination current = inspectDestination(this, target, target.hasData());
         var blocker = BuildPreflight.first(target.canBuild(), gameInputStatus(), firmwareStatus(), current, freeBytes);
         if (blocker == BuildPreflight.Blocker.NONE) return true;
         destination = current;
         renderState();
-        new AlertDialog.Builder(this).setTitle("Build isn't ready").setMessage(blocker.hint)
+        new ReviewSheet.Builder(this).setTitle("Build isn't ready").setMessage(blocker.hint)
                 .setPositiveButton("OK", null).show();
         return false;
     }
 
+    private void inspectOptionalInventory() {
+        if (preparingFirmware) return;
+        int generation = ++optionalInventoryGeneration;
+        optionalInventory = null;
+        checkingOptionalInventory = firmware.ready();
+        if (!checkingOptionalInventory) return;
+        new Thread(() -> {
+            FirmwareArchive.OptionalInventory found = null;
+            try { found = firmware.read().optionalInventory(); }
+            catch (IOException | RuntimeException unavailable) { /* Saved archive could not be verified. */ }
+            var checked = found;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || generation != optionalInventoryGeneration) return;
+                optionalInventory = checked;
+                checkingOptionalInventory = false;
+                renderState();
+            });
+        }, "vita-build-compatibility-inventory").start();
+    }
+
+    private void renderCompatibility(boolean hasData, boolean busy, BuildPreflight.Input input,
+                                     BuildPreflight.Firmware firmwareState) {
+        String title = HostedBuild.validTitle(target.titleId) ? target.titleId
+                : getString(R.string.build_compat_unknown);
+        var installed = reviewedInstalled;
+        String revision = !busy && !checkingUpdate && hasData && installed != null && !installed.recovering()
+                && installed.revision() != null && target.titleId.equals(installed.revision().title())
+                ? installed.revision().version() : "";
+        checklistText(compatibilityEdition, getString(R.string.build_compat_edition, title,
+                revision.isEmpty() ? getString(R.string.build_compat_unknown) : revision));
+
+        checklistText(compatibilityInput, getString(switch (input) {
+            case MISSING -> R.string.build_compat_input_missing;
+            case CHECKING -> R.string.build_compat_input_checking;
+            case NEEDS_ATTENTION -> R.string.build_compat_input_rejected;
+            case READY -> hasData ? R.string.build_compat_input_prepared : deferredGameCheck
+                    ? R.string.build_compat_input_deferred : R.string.build_compat_input_selected;
+        }));
+        int profile = R.string.build_compat_profile_waiting;
+        if (input == BuildPreflight.Input.READY) {
+            if (updatePackage != null) profile = R.string.build_compat_profile_after_import;
+            else if (!target.experimental()) profile = R.string.build_compat_profile_bundled;
+            else profile = hasData ? R.string.build_compat_profile_after_staging : R.string.build_compat_profile_after_import;
+        }
+        checklistText(compatibilityProfile, getString(profile));
+
+        var inventory = optionalInventory;
+        String modules = switch (firmwareState) {
+            case MISSING -> getString(R.string.build_compat_modules_none_saved);
+            case PREPARING, CHECKING -> getString(R.string.build_compat_modules_checking);
+            case UNREADABLE -> getString(R.string.build_compat_modules_unknown);
+            case READY -> getString(R.string.build_compat_modules,
+                            inventory.present().isEmpty() ? getString(R.string.build_compat_none)
+                                    : String.join(", ", inventory.present()),
+                            inventory.absent().isEmpty() ? getString(R.string.build_compat_none)
+                                    : String.join(", ", inventory.absent()));
+        };
+        checklistText(compatibilityOptional, modules);
+    }
+
+    private static void checklistText(ChecklistRow row,String value){row.setText(value);}
     private static void checklistText(TextView view, String value) {
         if (!value.contentEquals(view.getText())) view.setText(value);
     }
@@ -890,9 +1085,10 @@ public final class AndroidBuildActivity extends Activity {
         if (wasUpdating && !busy) inspectUpdateMetadata();
         wasUpdating = busy;
         checklistText(updateReviewRow, updateReview(activeBuild || starting));
-        boolean ready = !busy && updatePackage == null && target.ready();
+        boolean ready = !busy && updatePackage == null && target.ready() && !settingsRebuildActive();
         boolean hasData = target.hasData();
 
+        blankScreenButton.setVisibility(activeBuild ? View.VISIBLE : View.GONE);
         if (activeBuild) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -901,6 +1097,7 @@ public final class AndroidBuildActivity extends Activity {
         sampleDestination(busy, ready, hasData);
         BuildPreflight.Input input = gameInputStatus();
         BuildPreflight.Firmware firmwareState = firmwareStatus();
+        renderCompatibility(hasData, busy, input, firmwareState);
         BuildPreflight.Blocker blocker = BuildPreflight.first(target.canBuild(), input, firmwareState, destination, freeBytes);
         checklistText(gameChecklist, "Game files: " + switch (input) {
             case MISSING -> "Choose a folder or ZIP";
@@ -911,6 +1108,8 @@ public final class AndroidBuildActivity extends Activity {
         checklistText(firmwareChecklist, "Firmware: " + switch (firmwareState) {
             case MISSING -> "Set up firmware";
             case PREPARING -> "Preparing firmware";
+            case CHECKING -> "Checking the saved package";
+            case UNREADABLE -> "Saved package could not be verified";
             case READY -> "Ready";
         });
         checklistText(destinationChecklist, "Build folder: " + switch (destination) {
@@ -960,12 +1159,13 @@ public final class AndroidBuildActivity extends Activity {
         }
         gameButton.setEnabled(!ready && !busy && !hasData);
         if (updatePicker != null) {
-            updatePicker.setEnabled(!busy && (hasGameInput() || updatePackage != null));
+            updatePicker.setEnabled(settingsRebuild==null && !busy && (hasGameInput() || updatePackage != null));
             updatePicker.setText(updatePackage == null ? "Add game update PKG (optional)" : "Update PKG selected · Remove");
         }
         gameFolderButton.setEnabled(!ready && !busy && !hasData);
         buildButton.setText(ready ? getString(R.string.build_return) : queuedBuild ? getString(R.string.build_queued) : busy ? getString(R.string.build_running)
                 : AndroidBuildService.pendingCount() > 0 ? getString(R.string.build_queue)
+                : settingsRebuildActive()?getString(R.string.settings_rebuild_now)
                 : updatePackage != null ? "Build with update" : getString(R.string.build_on_device));
         buildButton.setEnabled(ready || !busy && blocker == BuildPreflight.Blocker.NONE);
 
@@ -989,7 +1189,7 @@ public final class AndroidBuildActivity extends Activity {
             if (!showingProgress) buildScroll.post(() -> buildScroll.smoothScrollTo(0, buildCard.getTop()));
             cancelButton.setVisibility(View.VISIBLE);
             boolean cancelling = activeBuild && AndroidBuildService.cancelled;
-            cancelButton.setEnabled(!cancelling);
+            cancelButton.setEnabled(!cancelling && AndroidBuildService.cancelHandle(target.titleId) != null);
             cancelButton.setText(cancelling ? getString(R.string.build_cancelling) : getString(R.string.build_cancel));
         } else {
             progressBar.setVisibility(View.GONE);
@@ -1105,10 +1305,7 @@ public final class AndroidBuildActivity extends Activity {
     private void renderBuildTelemetry(boolean activeBuild) {
         buildTelemetry.setVisibility(activeBuild ? View.VISIBLE : View.GONE);
         if (!activeBuild) return;
-        long now = SystemClock.elapsedRealtime();
-        String elapsed = android.text.format.DateUtils.formatElapsedTime((now - AndroidBuildService.startedAt) / 1000);
-        String step = android.text.format.DateUtils.formatElapsedTime((now - AndroidBuildService.stageStartedAt) / 1000);
-        String telemetry = getString(R.string.build_elapsed, elapsed, step);
+        String telemetry = AndroidBuildService.progressTiming(this, SystemClock.elapsedRealtime());
         if (!telemetry.contentEquals(buildTelemetry.getText())) buildTelemetry.setText(telemetry);
     }
 
@@ -1130,18 +1327,131 @@ public final class AndroidBuildActivity extends Activity {
         return new BatteryStatus(percent, charging);
     }
 
+    private void addPageHeader(LinearLayout page) {
+        var row=new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        page.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        var back=headerIcon(row,"back",getString(R.string.back));
+        back.setOnClickListener(v->finish());
+        var title=text(row,firmwareOnly?getString(R.string.firmware_setup):"Build checklist",29,FG,true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        title.setAccessibilityHeading(true);
+        title.setLetterSpacing(-.025f);
+        var search=headerIcon(row,"search","Find a build setting");
+        var find=new android.widget.EditText(this);
+        find.setHint("Find a build setting");
+        find.setSingleLine(true);
+        find.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        find.setHintTextColor(MUTED);
+        find.setTextColor(FG);
+        find.setVisibility(View.GONE);
+        page.addView(find,new LinearLayout.LayoutParams(-1,-2));
+        search.setOnClickListener(v->{
+            if(find.getVisibility()==View.VISIBLE){
+                find.setText("");
+                find.setVisibility(View.GONE);
+                search.requestFocus();
+            }else{
+                find.setVisibility(View.VISIBLE);
+                find.requestFocusFromTouch();
+            }
+        });
+        find.setOnEditorActionListener((v,action,event)->{
+            String query=v.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            if(query.isEmpty())return true;
+            for(int i=2;i<page.getChildCount();i++){
+                var match=findText(page.getChildAt(i),query);
+                if(match==null)continue;
+                var rect=new android.graphics.Rect();
+                match.getDrawingRect(rect);
+                buildScroll.offsetDescendantRectToMyCoords(match,rect);
+                buildScroll.smoothScrollTo(0,Math.max(0,rect.top-dp(16)));
+                if(match.isFocusable())match.requestFocusFromTouch();
+                return true;
+            }
+            v.setError("No matching setting");
+            return true;
+        });
+        if(!firmwareOnly){
+            String detail=getString(R.string.build_title,target.gameName)+"  ·  "+target.titleId
+                    +(target.experimental()?" · Experimental build":" · On-device native module build");
+            text(page,detail,14,MUTED,false).setPadding(0,0,0,dp(10));
+        }
+    }
+
+    private static TextView findText(View view,String query){
+        if(view.getVisibility()!=View.VISIBLE)return null;
+        if(view instanceof TextView text && text.getText().toString().toLowerCase(java.util.Locale.ROOT).contains(query))
+            return text;
+        if(view instanceof android.view.ViewGroup group)
+            for(int i=0;i<group.getChildCount();i++){
+                var match=findText(group.getChildAt(i),query);
+                if(match!=null)return match;
+            }
+        return null;
+    }
+
+    private android.widget.ImageButton headerIcon(LinearLayout parent,String icon,String label){
+        var button=new android.widget.ImageButton(this);
+        button.setImageDrawable(ReviewIcons.icon(this,icon,FG,24));
+        button.setContentDescription(label);
+        button.setBackgroundTintList(null);
+        button.setBackground(states(false,true));
+        parent.addView(button,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        return button;
+    }
+
+    private ChecklistRow checklistRow(LinearLayout parent){
+        var row=new ChecklistRow();
+        var params=new LinearLayout.LayoutParams(-1,-2);
+        params.bottomMargin=dp(5);
+        parent.addView(row,params);
+        return row;
+    }
+
+    private final class ChecklistRow extends LinearLayout {
+        private final TextView key,value;
+        private String shown;
+        ChecklistRow(){
+            super(AndroidBuildActivity.this);
+            setGravity(android.view.Gravity.CENTER_VERTICAL);
+            setPadding(dp(16),dp(11),dp(16),dp(11));
+            setBackground(rounded(PANEL,0));
+            setMinimumHeight(dp(53));
+            key=text(this,"",17,FG,true);
+            value=text(this,"",16,FOCUS,true);
+            key.setLayoutParams(new LayoutParams(0,-2,1));
+            value.setLayoutParams(new LayoutParams(-2,-2));
+            key.setPadding(0,0,0,0);
+            value.setPadding(0,0,0,0);
+        }
+        void setText(String content){
+            if(content.equals(shown))return;
+            shown=content;
+            int split=content.indexOf(": ");
+            key.setText(split<0?"":content.substring(0,split));
+            key.setVisibility(split<0?GONE:VISIBLE);
+            value.setText(split<0?content:content.substring(split+2));
+        }
+        void setTextColor(int color){value.setTextColor(color==WARN?WARN:FOCUS);}
+        @Override protected void onMeasure(int w,int h){
+            float width=key.getPaint().measureText(key.getText().toString())
+                    +value.getPaint().measureText(value.getText().toString())+dp(20);
+            boolean stack=width>MeasureSpec.getSize(w)-getPaddingLeft()-getPaddingRight();
+            if(stack!=(getOrientation()==VERTICAL)){
+                setOrientation(stack?VERTICAL:HORIZONTAL);
+                key.setLayoutParams(stack?new LayoutParams(-1,-2):new LayoutParams(0,-2,1));
+                key.setPadding(0,0,0,stack?dp(4):0);
+            }
+            super.onMeasure(w,h);
+        }
+    }
+
     private LinearLayout card(LinearLayout parent) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(14);
-        box.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(PANEL);
-        bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(1), OUTLINE);
-        box.setBackground(bg);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = dp(12);
+        params.bottomMargin = dp(16);
         parent.addView(box, params);
         return box;
     }
@@ -1149,9 +1459,11 @@ public final class AndroidBuildActivity extends Activity {
     private TextView text(LinearLayout parent, String value, float size, int color, boolean bold) {
         TextView text = new TextView(this);
         text.setText(value);
-        text.setTextSize(size);
+        text.setTextSize(accessibility.textSp(Math.max(15,size)));
         text.setTextColor(color);
-        if (bold) text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setTypeface(Typeface.create(Typeface.DEFAULT,bold?(size>20?800:600):500,false));
+        text.setIncludeFontPadding(false);
+        text.setPadding(0,dp(5),0,dp(5));
         parent.addView(text);
         return text;
     }
@@ -1160,27 +1472,50 @@ public final class AndroidBuildActivity extends Activity {
         Button button = new Button(this);
         button.setAllCaps(false);
         button.setText(label);
-        button.setTextColor(FG);
-        button.setTextSize(15);
+        int onPrimary=ink(BrandColors.ON_PRIMARY);
+        button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
+                new int[]{MUTED,primary?onPrimary:FG}));
+        button.setTextSize(accessibility.textSp(17));
+        button.setLetterSpacing(0);
+        button.setTypeface(Typeface.create(Typeface.DEFAULT,600,false));
+        button.setMinHeight(dp(53));
+        button.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);
+        button.setSingleLine(false);
         button.setFocusable(true);
-        StateListDrawable states = new StateListDrawable();
-        GradientDrawable focused = rounded(primary ? FOCUS : ACCENT, OUTLINE);
-        GradientDrawable normal = rounded(primary ? ACCENT : BG, OUTLINE);
-        states.addState(new int[]{android.R.attr.state_focused}, focused);
-        states.addState(new int[]{android.R.attr.state_pressed}, focused);
-        states.addState(new int[]{}, normal);
-        button.setBackground(states);
-        button.setPadding(dp(14), dp(10), dp(14), dp(10));
+        button.setStateListAnimator(null);
+        button.setBackgroundTintList(null);
+        button.setBackground(states(primary,false));
+        String icon=label.equals("Setup help")?"book":label.contains("PKG")?"box":
+                label.contains("folder")?"folder":label.contains("license")?"key":
+                label.contains("firmware")?"download":label.contains("queue")||primary?"queue":"file";
+        button.setCompoundDrawablePadding(dp(13));
+        int tint=primary?onPrimary:MUTED;
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(ReviewIcons.icon(this,icon,tint,23),
+                null,ReviewIcons.icon(this,"right",tint,17),null);
+        button.setPadding(dp(16),dp(11),dp(16),dp(11));
         button.setOnClickListener(view -> action.run());
-        parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        var params=new LinearLayout.LayoutParams(-1,-2);
+        params.bottomMargin=dp(5);
+        parent.addView(button,params);
         return button;
+    }
+
+    private StateListDrawable states(boolean primary,boolean transparent){
+        var states=new StateListDrawable();
+        int fill=primary?ink(BrandColors.PRIMARY):ACCENT;
+        int focus=primary?ink(BrandColors.ON_PRIMARY):FOCUS;
+        states.addState(new int[]{-android.R.attr.state_enabled},rounded(PANEL,0));
+        states.addState(new int[]{android.R.attr.state_focused},rounded(fill,focus));
+        states.addState(new int[]{android.R.attr.state_pressed},rounded(fill,focus));
+        states.addState(new int[0],rounded(primary?fill:transparent?0:PANEL,0));
+        return states;
     }
 
     private GradientDrawable rounded(int fill, int stroke) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(fill);
-        bg.setCornerRadius(dp(10));
-        bg.setStroke(dp(1), stroke);
+        bg.setCornerRadius(dp(11));
+        if(stroke!=0)bg.setStroke(dp(accessibility.focusDp(3)),stroke);
         return bg;
     }
 

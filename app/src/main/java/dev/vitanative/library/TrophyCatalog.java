@@ -33,7 +33,7 @@ final class TrophyCatalog {
     }
 
     record Trophy(String set, int id, String title, String grade, String description, State state,
-            boolean hidden, IconSource artwork) {
+            boolean hidden, IconSource artwork, Long unlockedAtMillis) {
         boolean concealed() { return hidden && state != State.UNLOCKED; }
         String name() { return name(false); }
         String name(boolean reveal) { return concealed() && !reveal ? "Hidden trophy" : title; }
@@ -65,7 +65,7 @@ final class TrophyCatalog {
     record View(List<Trophy> trophies, boolean partial) {}
     private record Definition(boolean hidden, String grade) {}
     private record Text(String name, String detail) {}
-    private record Bits(BitSet flags, boolean readable) {}
+    private record Bits(BitSet flags, boolean readable, long[] ticks) {}
     private record Entry(long offset, int length) {}
 
     private TrophyCatalog() {}
@@ -77,7 +77,7 @@ final class TrophyCatalog {
         partial |= !progressAccessible;
         List<Trophy> result = new ArrayList<>();
         for (String set : sets) {
-            Bits bits = progressAccessible ? readBits(progress.resolve(set + ".dat")) : new Bits(new BitSet(IDS), false);
+            Bits bits = progressAccessible ? readBits(progress.resolve(set + ".dat")) : new Bits(new BitSet(IDS), false,new long[IDS]);
             if (!bits.readable()) partial = true;
             Map<Integer, Definition> definitions = new TreeMap<>();
             Map<Integer, Text> names = new TreeMap<>();
@@ -102,7 +102,8 @@ final class TrophyCatalog {
                         ? "Trophy #" + id : label.name();
                 String grade = def == null ? "" : def.grade();
                 String detail = label == null ? "" : label.detail();
-                result.add(new Trophy(set, id, name, grade, detail, state, secret, icons.get(id)));
+                Long date=state==State.UNLOCKED?unlockDate(bits.ticks()[id]):null;
+                result.add(new Trophy(set,id,name,grade,detail,state,secret,icons.get(id),date));
             }
         }
         return new View(List.copyOf(result), partial);
@@ -149,18 +150,27 @@ final class TrophyCatalog {
 
     private static Bits readBits(Path data) {
         BitSet flags = new BitSet(IDS);
-        if (Files.notExists(data, NO_LINKS)) return new Bits(flags, true);
-        if (!Files.isRegularFile(data, NO_LINKS)) return new Bits(flags, false);
+        if (Files.notExists(data, NO_LINKS)) return new Bits(flags, true,new long[IDS]);
+        if (!Files.isRegularFile(data, NO_LINKS)) return new Bits(flags, false,new long[IDS]);
         try (var input = Files.newInputStream(data, NO_LINKS)) {
             // The native file includes 128 eight-byte timestamps after its 16 little-endian flag bytes.
-            byte[] bytes = StreamReads.read(input, 20 + 8 * IDS);
+            byte[] bytes = StreamReads.read(input, 20 + 8 * IDS + 1);
             if (bytes.length != 20 + 8 * IDS || bytes[0] != 'N' || bytes[1] != 'T'
-                    || bytes[2] != 'R' || bytes[3] != '1') return new Bits(flags, false);
+                    || bytes[2] != 'R' || bytes[3] != '1') return new Bits(flags, false,new long[IDS]);
             for (int id = 0; id < IDS; id++) if ((bytes[4 + id / 8] & (1 << (id % 8))) != 0) flags.set(id);
-            return new Bits(flags, true);
+            long[] ticks=new long[IDS];
+            var values=java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            for(int id=0;id<IDS;id++)ticks[id]=values.getLong(20+8*id);
+            return new Bits(flags,true,ticks);
         } catch (IOException | SecurityException unavailable) {
-            return new Bits(flags, false);
+            return new Bits(flags, false,new long[IDS]);
         }
+    }
+
+    private static Long unlockDate(long ticks){
+        long earliest=Vita3kTrophyMerge.RTC_EPOCH+Vita3kTrophyMerge.MIN_SECONDS*1_000_000L;
+        long latest=Vita3kTrophyMerge.RTC_EPOCH+System.currentTimeMillis()*1000L+999;
+        return ticks>=earliest&&ticks<=latest?(ticks-Vita3kTrophyMerge.RTC_EPOCH)/1000L:null;
     }
 
     private static void readSet(Path path, Map<Integer, Definition> definitions,

@@ -30,7 +30,7 @@ public final class FreeSpaceFilesTest {
             Path legacy = put(game.resolve(".build-890/unknown.o")).getParent();
             Path outside = put(root.resolve("untouched/private.txt"));
             Path malformed = put(game.resolve(".build-901/item")).getParent();
-            Files.writeString(malformed.resolve(".vita-native-work-boot-v1"), "20:1000:unknown");
+            FixtureFiles.write(malformed.resolve(".vita-native-work-boot-v1"), "20:1000:unknown");
             try {
                 Files.createSymbolicLink(stale.resolve("preview-link"), outside.getParent());
                 Files.createSymbolicLink(game.resolve(".build-992"), outside.getParent());
@@ -74,13 +74,44 @@ public final class FreeSpaceFilesTest {
             var single = muramasa.items().stream().filter(i -> i.kind() == FreeSpaceFiles.Kind.GRAPHICS)
                     .findFirst().orElseThrow();
             assert model.clear(single) > 0 && !Files.exists(gfx) && Files.exists(otherGfx);
+            var prepared = put(cache.resolve(FreeSpaceFiles.PREPARED_OBJECTS + "/" + OTHER + "/" + "a".repeat(64) + ".o"));
+            var partial = put(prepared.resolveSibling(".pending"));
+            var own = model.catalog(OTHER).items().stream().filter(i -> i.kind() == FreeSpaceFiles.Kind.COMPILER)
+                    .findFirst().orElseThrow();
+            assert model.catalog(TITLE).items().stream().noneMatch(i -> i.kind() == FreeSpaceFiles.Kind.COMPILER);
+            assert model.clear(own) > 0 && !Files.exists(prepared) && Files.exists(partial) && Files.exists(object);
+            String prefix = ".prepared-build-" + TITLE + "-";
+            var old = put(files.resolve(prefix + "777/staged/modules/test")).getParent().getParent().getParent();
+            var current = put(files.resolve(prefix + "888/current")).getParent();
+            var unmarked = put(files.resolve(prefix + "999/unmarked"));
+            var unknown = put(files.resolve(".prepared-build-123/unmarked"));
+            FreeSpaceFiles.markWorkspace(old, previous);
+            FreeSpaceFiles.markWorkspace(current, now);
+            var interrupted = model.catalog(TITLE).items().stream()
+                    .filter(i -> i.kind() == FreeSpaceFiles.Kind.PREPARED_TEMP).findFirst().orElseThrow();
+            assert interrupted.bytes() > 0 && interrupted.name().equals(prefix + "777");
+            assert model.catalog(OTHER).items().stream().noneMatch(i -> i.kind() == interrupted.kind());
+            try {
+                model.clear(new FreeSpaceFiles.Item(interrupted.kind(), OTHER, "", interrupted.name(), 1));
+                throw new AssertionError("Wrong workspace owner");
+            } catch (java.io.IOException expected) {}
+            var proof = old.resolve(FreeSpaceFiles.BOOT_FILE);
+            var previousProof = Files.readAllBytes(proof);
+            Files.write(proof, new byte[]{0});
+            try {
+                model.clear(interrupted);
+                throw new AssertionError("Invalid boot proof");
+            } catch (java.io.IOException expected) {}
+            Files.write(proof, previousProof);
+            assert model.clear(interrupted) == interrupted.bytes() && !Files.exists(old);
+            assert Files.exists(current) && Files.exists(unmarked) && Files.exists(unknown);
             var pathsStillPresent = model.catalog();
             for (var item : pathsStillPresent.items()) model.clear(item);
             assert !Files.exists(stale) && !Files.exists(patch) && !Files.exists(otherGfx)
                     && !Files.exists(generation) && !Files.exists(object);
             assert Files.exists(active) && Files.exists(legacy) && Files.exists(malformed);
             assert Files.exists(compilerLock) && Files.exists(compilerPending);
-            for (Path path : protectedFiles) assert Files.readString(path).equals("fixture") : path;
+            for (Path path : protectedFiles) assert FixtureFiles.read(path).equals("fixture") : path;
             try {
                 model.clear(new FreeSpaceFiles.Item(FreeSpaceFiles.Kind.STOCK_TEMP, TITLE, "", "../fs", 1));
                 throw new AssertionError("Unrecognized path accepted");
@@ -91,7 +122,7 @@ public final class FreeSpaceFilesTest {
             } catch (java.io.IOException expected) {}
         } finally {
             try (var walk = Files.walk(root)) {
-                for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+                for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).collect(StreamLists.immutable())) Files.deleteIfExists(p);
             }
         }
         System.out.println("Free Space selection, reclaim boundaries, and protected files passed.");
@@ -99,6 +130,6 @@ public final class FreeSpaceFilesTest {
 
     private static Path put(Path file) throws Exception {
         Files.createDirectories(file.getParent());
-        return Files.writeString(file, "fixture");
+        return FixtureFiles.write(file, "fixture");
     }
 }

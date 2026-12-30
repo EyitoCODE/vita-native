@@ -48,7 +48,7 @@ final class BuildStorageReview {
             if (prepared && Files.isSymbolicLink(mount)) {
                 linked = mountedGamePath(mount, build.titleId);
             } else if (work == Work.NEW_COPY) {
-                Path direct = GameDataStorage.directRoot(context, new VitaNativeStorage(context).location());
+                Path direct = new VitaNativeStorage(context).gameRoot(build.titleId);
                 if (direct != null) linked = direct.getParent(); // The selected folder already exists.
             }
             Path existing = linked != null ? linked : mount;
@@ -78,7 +78,7 @@ final class BuildStorageReview {
         }
     }
 
-    private static Path mountedGamePath(Path mount, String title) throws IOException {
+    static Path mountedGamePath(Path mount, String title) throws IOException {
         Path linked = Files.readSymbolicLink(mount);
         Path parent = linked.getParent();
         if (!linked.isAbsolute() || parent == null || parent.getFileName() == null

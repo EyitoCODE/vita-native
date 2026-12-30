@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="worker_auto">Automatisch</string>
+    <string name="worker_serial">Keine Hilfsthreads (nur Aufrufer)</string>
+    <string name="worker_count">%1$d</string>
+    <string name="worker_sync">Synchron</string>
+    <string name="worker_render_async">Nur geordneter Renderer</string>
+    <string name="worker_compile_async">Nur Kompilierung</string>
+    <string name="worker_both_async">Renderer und Kompilierung</string>
+    <string name="worker_total_title">Budget für Rechen-Hilfsthreads</string>
+    <string name="worker_render_title">Render-Hilfsthread-Limit</string>
+    <string name="worker_compile_title">Shader-/Pipeline-Kompilierthreads</string>
+    <string name="worker_async_title">Asynchrone Ausführung</string>
+    <string name="worker_limits_help">Automatisch behält Engine- und Spielvorgaben bei. Ein manuelles Gesamtbudget wird auf Shader-/Pipeline-Kompilierung, Texturdekodierung, Bounds und Software-Fallback verteilt. Einzelne Limits sind Obergrenzen, begrenzt durch verfügbare CPUs und kleinere Spielvorgaben. Gast-, Android-, Treiber-, Audio-, Index- und der einzelne geordnete Renderthread sind nicht enthalten.</string>
+    <string name="worker_async_help">Geordneter Renderer verwendet eine serielle Zeichenwarteschlange; Vulkan-Befehle werden nicht beliebig parallel aufgezeichnet. Asynchrone Shader können Objekte verspätet anzeigen. Synchrone Kompilierung kann ruckeln und verhindert asynchrone Shader-/Pipeline-Vorbereitung. Spielvorgaben haben Vorrang. Gilt beim nächsten Start.</string>
+    <string name="worker_blocked">Eine Spiel- oder Headless-Kompatibilitätsvorgabe verhindert eine asynchrone Anfrage; kompatibler Pfad bleibt aktiv.</string>
+    <string name="worker_sync_warning">Synchrone Shader-Kompilierung kann ruckeln; asynchrone Vorbereitung ist nicht verfügbar.</string>
+    <string name="worker_not_started">nicht gestartet / deaktiviert</string>
+    <string name="worker_plan">Angeforderter Modus: %1$s. Hilfsthread-Budget %2$s; Kompilierung %3$s; Texturdekodierung %4$s; Bounds %5$s; Software-Fallback-Hilfsthreads %6$s.</string>
+    <string name="worker_actual">Gestartete Threads: Kompilierung %1$s; Dekodierung %2$s; Bounds %3$s; Software-Fallback %4$s; geordneter Renderer %5$s. Ohne Aufrufer und andere native Threads.</string>
+    <string name="worker_legacy_status">Messwerte gestarteter Threads benötigen die neue native Laufzeit. Dies sind Startanfragen, keine gemessenen Anzahlen.</string>
+</resources>

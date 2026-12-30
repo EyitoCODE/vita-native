@@ -7,6 +7,10 @@ final class UpdateCheckSchedule {
 
     private UpdateCheckSchedule() {}
 
+    static String installationKey(String versionName, long versionCode) {
+        return versionCode + ":" + String.valueOf(versionName);
+    }
+
     static boolean due(long now, long lastAttempt, long lastSuccess) {
         if (now <= 0) return false;
         // A future timestamp after a clock correction must not suppress updates indefinitely.

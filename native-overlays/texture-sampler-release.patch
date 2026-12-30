@@ -1,0 +1,38 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -2255,7 +2255,7 @@
+ 			tex_bytes -= e->bytes; pack_release(e);
+ 			batch_retire(e->tex, "texture released");   /* its samplers go too: they are only bound with it */
+ 			if (e->tex) SDL_ReleaseGPUTexture(gpu(), e->tex);
+-			for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (e->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), e->samp[a][b][c][d]);
++			tex_release_samplers(e);
+ 			free(e->ph);
+ 		}
+ 		if (trace_sync()) fprintf(stderr, "gpu trace: texture %#x fmt %#x %ux%u u%#x uploaded: new\n", t->data, t->format, t->width, t->height, t->u_mode);
+@@ -4835,7 +4835,7 @@
+ 	else { v = &views[0]; for (int i = 1; i < MAXVIEW; i++) if (views[i].used < v->used) v = &views[i];
+ 		batch_retire(v->tex, "view released");
+ 		if (v->tex) SDL_ReleaseGPUTexture(gpu(), v->tex);
+-		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]); }
++		tex_release_samplers(v); }
+ 	memset(v, 0, sizeof *v); v->addr = tex->data; v->format = tex->format; v->width = tex->width; v->height = tex->height; v->layout = layout; v->used = ++tex_clock; v->vfmt = vfmt; v->sx = (uint8_t)sx; v->sy = (uint8_t)sy;
+ 	SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = vfmt, .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+ 		.width = TSX(v, tex->width), .height = TSY(v, tex->height), .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };   /* the target's scale: a view is the target's pixels */
+@@ -4891,7 +4891,7 @@
+ 		else { v = &views[0]; for (int i = 1; i < MAXVIEW; i++) if (views[i].used < v->used) v = &views[i];
+ 			batch_retire(v->tex, "view released");
+ 			if (v->tex) SDL_ReleaseGPUTexture(gpu(), v->tex);
+-			for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]); }
++			tex_release_samplers(v); }
+ 		memset(v, 0, sizeof *v); v->addr = tex->data; v->format = tex->format; v->width = tex->width; v->height = tex->height; v->levels = n; v->vfmt = fmt; v->sx = best->sx; v->sy = best->sy;
+ 		SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = fmt, .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+ 			.width = TSX(v, tex->width), .height = TSY(v, tex->height), .layer_count_or_depth = 1, .num_levels = (Uint32)n, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+@@ -7470,7 +7470,7 @@
+ 	for (int i = 0; i < nviews; i++) {
+ 		TexEntry *v = &views[i];
+ 		if (v->tex) SDL_ReleaseGPUTexture(gpu(), v->tex);
+-		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]);
++		tex_release_samplers(v);
+ 		memset(v, 0, sizeof *v);
+ 	}
+ 	nviews = 0;

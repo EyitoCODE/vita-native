@@ -91,6 +91,12 @@ def check_firmware_preview(builder, application_id, release_unsigned):
 def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=None, builder=None,
           profile=None, application_id=PRODUCTION_ID, keystore=None, *, rp6_dev=False, release_unsigned=False,
           test_game_patches=False, firmware_preview=False, previous_version_codes=()):
+    # Runtime Java is checked in, while its separately verified native/toolkit inputs
+    # are not supplied by this source checkout. Never relabel a source-only APK as release.
+    if release_unsigned:
+        raise ValueError("Production APK assembly is not provided by this public source checkout; use a separately reviewed release recipe.")
+    if any((muramasa, exporter, sdl, split, builder, profile, firmware_preview, test_game_patches)):
+        raise ValueError("Legacy hosted packaging is unavailable with checked-in runtime Java; use the plain launcher-only debug build, or a separately reviewed matching runtime recipe.")
     version = android_version.source_version(APP / "AndroidManifest.xml", ROOT / "app/build.gradle")
     if release_unsigned:
         android_version.require_newer(version.code, previous_version_codes)
@@ -195,8 +201,12 @@ def build(jdk, platform, tools, muramasa=None, exporter=None, sdl=None, split=No
             builder=bool((muramasa or profile) and builder is not None),
             debuggable=not release_unsigned and title is not None,
         )
+        # The source tree now includes the runtime Java once. Use an argument file,
+        # otherwise Windows CreateProcess can fail on the complete source list.
+        javac_args = tmp / "javac-sources.txt"
+        javac_args.write_text("".join(f'"{path.as_posix()}"\n' for path in (*sources, *sorted(generated.rglob("*.java")))), encoding="utf8")
         run(javac, "--release", "17", "-encoding", "UTF-8", "-cp", android,
-            "-d", classes, *sources, *sorted(generated.rglob("*.java")))
+            "-d", classes, "@" + str(javac_args))
         for component in sorted(registered):
             if not (classes / (component.replace(".", "/") + ".class")).is_file():
                 raise ValueError(f"Packaged manifest component did not compile: {component}")

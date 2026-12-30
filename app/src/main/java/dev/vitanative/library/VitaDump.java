@@ -24,6 +24,11 @@ public final class VitaDump {
     /** Extract into an empty staging directory. Only the caller may promote validated data. */
     public static void extract(InputStream input, Path stage, String title, String expectedId,
                                long byteLimit, LongConsumer progress) throws IOException {
+        extract(input, stage, title, expectedId, byteLimit, progress, ignored -> {});
+    }
+
+    static void extract(InputStream input, Path stage, String title, String expectedId,
+                        long byteLimit, LongConsumer progress, LongConsumer completedFiles) throws IOException {
         if (input == null) throw new IOException("Couldn't open the game archive.");
         Set<String> paths = new HashSet<>();
         TreeMap<String, Long> files = new TreeMap<>();
@@ -73,6 +78,7 @@ public final class VitaDump {
                     }
                 }
                 files.put(relative, length);
+                completedFiles.accept(files.size());
             }
         }
         if (!files.containsKey("eboot.bin") || expectedId != null && !dataId(stage, title, files).equals(expectedId)) {

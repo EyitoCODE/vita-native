@@ -1,0 +1,339 @@
+--- a/runtime/ui/pad_bind.c
++++ b/runtime/ui/pad_bind.c
+@@ -31,6 +31,9 @@
+ 	{"left_stick", SDL_GAMEPAD_BUTTON_LEFT_STICK}, {"right_stick", SDL_GAMEPAD_BUTTON_RIGHT_STICK},
+ 	{"left_shoulder", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {"right_shoulder", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
+ 	{"left_trigger", PAD_TRIGGER_LEFT}, {"right_trigger", PAD_TRIGGER_RIGHT}, {"guide", SDL_GAMEPAD_BUTTON_GUIDE},
++#ifdef __ANDROID__
++    {"touchpad_click",SDL_GAMEPAD_BUTTON_TOUCHPAD},
++#endif
+ };
+ int pad_bind_name_button(const char *name) {
+ 	if (!name) return -1;
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -344,17 +344,17 @@
+ #ifdef __ANDROID__
+ /* Launch-only, profile/title scoped, fixed numeric payload. 101 means use
+  * default OSB position; 0 action means unassigned. */
+-static int vita_input[57]={0,11,12,1,100,100,100,0,0,0,100,0,0,1,0,0,
++static int vita_input[59]={0,11,12,1,100,100,100,0,0,0,100,0,0,1,0,0,
+     15,1,25,50,16,1,75,50,0,0,50,50,0,0,50,50,
+     101,101,101,101,101,101,101,101,101,101,101,101,
+-    101,101,101,101,101,101,101,101,101,101,101,101,0};
++    101,101,101,101,101,101,101,101,101,101,101,101,0,0,100};
+ static pthread_once_t vita_input_once=PTHREAD_ONCE_INIT;
+ static void vita_input_load(void){
+     const char *p=getenv("VITANATIVE_INPUT_V1");if(!p||strlen(p)>512)return;
+-    int temp[57];for(int i=0;i<57;i++){
++    int temp[59];for(int i=0;i<59;i++){
+         char *end;if(*p<'0'||*p>'9')return;long v=strtol(p,&end,10);
+         if(end==p||v<0||v>4095)return;temp[i]=(int)v;
+-        if(i<56){if(*end!=',')return;p=end+1;}else if(*end)return;
++        if(i<58){if(*end!=',')return;p=end+1;}else if(*end)return;
+     }
+     if(temp[0]>1||temp[1]>16||temp[2]>16||(temp[1]&&temp[1]==temp[2])||temp[3]>1||
+        temp[4]<50||temp[4]>200||temp[5]>100||temp[6]<10||temp[6]>100||
+@@ -363,9 +363,10 @@
+     for(int i=16;i<32;i+=4)if(temp[i]>16||temp[i+1]>1||temp[i+2]>100||temp[i+3]>100||
+         (temp[i]&&(temp[i]==temp[1]||temp[i]==temp[2])))return;
+     for(int i=32;i<56;i+=2)if(temp[i]>101||temp[i+1]>101||((temp[i]==101)!=(temp[i+1]==101)))return;
++    if(temp[57]>2||temp[58]<25||temp[58]>200)return;
+     memcpy(vita_input,temp,sizeof temp);
+ }
+-int vita_input_value(int index){pthread_once(&vita_input_once,vita_input_load);return index>=0&&index<57?vita_input[index]:0;}
++int vita_input_value(int index){pthread_once(&vita_input_once,vita_input_load);return index>=0&&index<59?vita_input[index]:0;}
+ void vita_osb_customize(OsbLayout *L,float w,float h){
+     pthread_once(&vita_input_once,vita_input_load);
+     for(int i=0;i<OSB_N;i++){
+@@ -376,7 +377,14 @@
+     }
+ }
+ static volatile int vita_zone_down[4];
+-static int vita_mouse_free;
++static int vita_mouse_free,vita_direct_rear,vita_capture_request;
++JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaToggleDirectTouchPanel(JNIEnv *env,jobject self){
++    (void)env;(void)self;
++    return __atomic_xor_fetch(&vita_direct_rear,1,__ATOMIC_ACQ_REL)?JNI_TRUE:JNI_FALSE;
++}
++JNIEXPORT void JNICALL Java_org_projectnativ_app_NativActivity_vitaRequestCaptureFrame(JNIEnv *env,jobject self){
++    (void)env;(void)self;__atomic_store_n(&vita_capture_request,1,__ATOMIC_RELEASE);
++}
+ /* Device sensors arrive on Android's UI/sensor thread; only SDL's window
+  * thread selects/drains them and feeds the existing guest motion filter. */
+ static pthread_mutex_t vita_sensor_lock=PTHREAD_MUTEX_INITIALIZER;
+@@ -582,7 +590,7 @@
+ }
+ static int pad_code(int n) {
+     static const char *const names[]={"none","south","east","west","north","start","back","dpad_up","dpad_down",
+-       "dpad_left","dpad_right","left_stick","right_stick","left_shoulder","right_shoulder","left_trigger","right_trigger","guide"};
++       "dpad_left","dpad_right","left_stick","right_stick","left_shoulder","right_shoulder","left_trigger","right_trigger","guide","touchpad_click"};
+     return n>0 && n<(int)(sizeof names/sizeof names[0]) ? pad_bind_name_button(names[n]) : -1;
+ }
+ static int pad_profile_read(const char *line,size_t len,unsigned *id,int out[60]) {
+@@ -598,7 +606,7 @@
+     }
+     if(*p||out[0]>1||out[1]<50||out[2]>30||out[3]<50||out[4]>30
+         ||out[5]<1||out[5]>100||out[6]<1||out[6]>100||out[7]>1||out[8]>1)return 0;
+-    for(int i=9;i<60;i++)if(out[i]>17)return 0;
++    for(int i=9;i<60;i++)if(out[i]>18)return 0;
+     for(int i=9;i<60;i+=3)if(out[i+2]&&(!out[i]||out[i]==out[i+2]))return 0;
+     return 1;
+ }
+@@ -1139,7 +1147,7 @@
+ 	const float mx = e->tfinger.x * (float)w, my = e->tfinger.y * (float)h;   /* (SDL's finger positions: 0-1 across the window) */
+ 	if (osb_finger(e, mx, my, w, h, OSB_PLATFORM_MENU && !overlay_intro_up())) return;
+ #ifdef __ANDROID__
+-    if(!vita_input_value(13)&&!rb_held&&!vita_input_value(0))return;
++    if(!vita_input_value(13)&&!rb_held&&!vita_input_value(0)&&!__atomic_load_n(&vita_direct_rear,__ATOMIC_ACQUIRE))return;
+ #endif
+ 	int k = -1, free_k = -1;
+ 	for (int i = 0; i < ST_FINGERS; i++) { if (st_down[i] && st_id[i] == e->tfinger.fingerID) k = i; else if (!st_down[i] && free_k < 0) free_k = i; }
+@@ -1149,7 +1157,7 @@
+ 		if (e->type != SDL_EVENT_FINGER_DOWN || free_k < 0 || !mouse_to_touch(mx, my, 0, &tx, &ty)) return;
+ 		k = free_k; st_id[k] = e->tfinger.fingerID; st_port[k] = rb_held;
+ #ifdef __ANDROID__
+-        if(vita_input_value(0)&&ty>=958)st_port[k]=1;
++        if(__atomic_load_n(&vita_direct_rear,__ATOMIC_ACQUIRE)||(vita_input_value(0)&&ty>=958))st_port[k]=1;
+         if(!vita_input_value(13)&&!st_port[k])return;
+ #endif
+ 	} else if (!mouse_to_touch(mx, my, 1, &tx, &ty)) return;
+@@ -1977,7 +1985,17 @@
+ #endif
+     const char *names[16];const int m=n<16?n:16;
+     for(int i=0;i<m;i++){const char *nm=SDL_GetGamepadNameForID(ids[i]);names[i]=nm?nm:"";}
+-    const int k=device_pick(names,m,pad_want);
++    int k=device_pick(names,m,pad_want);
++#ifdef __ANDROID__
++    if(!*pp&&!pad_want[0]){
++        const char *preferred=getenv("VITANATIVE_BUILTIN_PAD_V1");
++        unsigned id=preferred&&strlen(preferred)==8?(unsigned)strtoul(preferred,0,16):0;
++        for(int i=0;i<m;i++){
++            unsigned candidate=((unsigned)SDL_GetGamepadVendorForID(ids[i])<<16)|SDL_GetGamepadProductForID(ids[i]);
++            if((id&&candidate==id)||strstr(names[i],"Retroid")||strstr(names[i],"retroid")){k=i;break;}
++        }
++    }
++#endif
+     pad_select(pp,k>=0?ids[k]:0);
+     SDL_free(ids);
+ }
+@@ -2270,10 +2288,11 @@
+ #endif
+ 	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
+ 	SDL_Gamepad *pad = 0;
+-	int java_menu_owner = 0;
++	int java_menu_owner = 0, java_hotkey_owner = 0;
+ #ifdef __ANDROID__
+ 	const char *menu_owner=getenv("VITANATIVE_ANDROID_MENU_OWNER");
+ 	java_menu_owner=menu_owner && !strcmp(menu_owner,"1");
++    java_hotkey_owner=getenv("VITANATIVE_HOTKEY_OWNER")&&!strcmp(getenv("VITANATIVE_HOTKEY_OWNER"),"1");
+ 	__atomic_store_n(&vita_menu_owner_active,java_menu_owner,__ATOMIC_RELEASE);
+ #endif
+ 	int pad_back = 0, pad_start = 0, pad_combo_latch = 0, pad_start_solo = 0;   /* (U12c) solo: Start pressed and released with no Select */
+@@ -2474,24 +2493,24 @@
+ 			 * the input to keyboard + mouse */
+ 			if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION || e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) { screen_finger(&e); continue; }
+ 			if ((e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which == SDL_TOUCH_MOUSEID) || ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) && e.button.which == SDL_TOUCH_MOUSEID)) continue;
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F12) { extern void gfxcap_request(void); gfxcap_request(); fprintf(stderr, "capture requested (F12)\n"); }
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F1) metrics_osd_cycle();
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F5) {   /* a marker in the log: "that just happened" for a bug report (a doubled voice line, a glitch) */
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F12 && !java_hotkey_owner) { extern void gfxcap_request(void); gfxcap_request(); fprintf(stderr, "capture requested (F12)\n"); }
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F1 && !java_hotkey_owner) metrics_osd_cycle();
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F5 && !java_hotkey_owner) {   /* a marker in the log: "that just happened" for a bug report (a doubled voice line, a glitch) */
+ 				static int n; n++; extern uint64_t display_frames(void);
+ 				fprintf(stderr, "user mark %d at frame %llu\n", n, (unsigned long long)display_frames());
+ 				{ extern void gfx_gpu_history_save(int mark); gfx_gpu_history_save(n); }   /* and the frames before it (gfx_gpu.c: F5's frame history) */
+ 				char b[48]; snprintf(b, sizeof b, "Mark %d at frame %llu", n, (unsigned long long)display_frames()); overlay_toast_titled("Marked in the log", b, 2.0);
+ 			}
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F6) {   /* a VERIFY build's 60/30 A/B capture (verify.c sets window_f6) */
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F6 && !java_hotkey_owner) {   /* a VERIFY build's 60/30 A/B capture (verify.c sets window_f6) */
+ 				if (window_f6) window_f6(); else fprintf(stderr, "F6: the A/B capture needs the verify build (vitarecomp build <title> verify)\n");
+ 			}
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F9) {   /* a VERIFY build's hand-held count window (verify.c sets window_f9) */
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F9 && !java_hotkey_owner) {   /* a VERIFY build's hand-held count window (verify.c sets window_f9) */
+ 				if (window_f9) window_f9(); else fprintf(stderr, "F9: count windows need the verify build (vitarecomp build <title> verify)\n");
+ 			}
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F8) raw_look_toggle();   /* the experimental raw mouse look (hooks.c) */
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F4) { extern void gfx_gpu_fsr_toggle(void); gfx_gpu_fsr_toggle(); }   /* FSR 3.1 anti-aliasing off and on, live (RECOMP_FSR: gfx_gpu.c) */
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F7) { extern void camera_light_toggle(void); camera_light_toggle(); }   /* the rear camera's lamp (camera.c: Uncharted's hold-it-to-the-light puzzles) */
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F2) { extern void gfx_gpu_render_scale_cycle(void); gfx_gpu_render_scale_cycle(); }   /* the GPU backend's internal resolution, 1x -> 2x -> ... -> 6x, from the next frame */
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F8 && !java_hotkey_owner) raw_look_toggle();   /* the experimental raw mouse look (hooks.c) */
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F4 && !java_hotkey_owner) { extern void gfx_gpu_fsr_toggle(void); gfx_gpu_fsr_toggle(); }   /* FSR 3.1 anti-aliasing off and on, live (RECOMP_FSR: gfx_gpu.c) */
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F7 && !java_hotkey_owner) { extern void camera_light_toggle(void); camera_light_toggle(); }   /* the rear camera's lamp (camera.c: Uncharted's hold-it-to-the-light puzzles) */
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F2 && !java_hotkey_owner) { extern void gfx_gpu_render_scale_cycle(void); gfx_gpu_render_scale_cycle(); }   /* the GPU backend's internal resolution, 1x -> 2x -> ... -> 6x, from the next frame */
+ 			if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_KEY_UP) {   /* the bound keys (kb_binds) */
+ 				int i = kb_find(e.key.key), dn = e.type == SDL_EVENT_KEY_DOWN;
+ 				if (i >= 0) {
+@@ -2520,7 +2539,7 @@
+ 			}   /* the pad in hand: auto's choice */
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK
+ #ifdef __ANDROID__
+-                &&vita_input_value(1)!=PADB_R3+1&&vita_input_value(2)!=PADB_R3+1
++                &&!java_hotkey_owner&&vita_input_value(1)!=PADB_R3+1&&vita_input_value(2)!=PADB_R3+1
+ #endif
+                 ) motion_recenter();   /* R3 (the Vita has no stick clicks): the gyro's heading becomes straight ahead */
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+@@ -2545,8 +2564,15 @@
+ 				if (e.gtouchpad.touchpad == 0 && f >= 0 && f < TP_FINGERS) {
+ 					if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP) tp_down[f] = 0;
+ 					else {
+-						if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN || !tp_down[f]) tp_port[f] = rb_held;   /* the panel is chosen as the finger lands */
+-						float u = e.gtouchpad.x < 0 ? 0 : e.gtouchpad.x > 1 ? 1 : e.gtouchpad.x, v = e.gtouchpad.y < 0 ? 0 : e.gtouchpad.y > 1 ? 1 : e.gtouchpad.y;
++                        float u=e.gtouchpad.x<0?0:e.gtouchpad.x>1?1:e.gtouchpad.x, v=e.gtouchpad.y<0?0:e.gtouchpad.y>1?1:e.gtouchpad.y;
++#ifdef __ANDROID__
++                        int mode=vita_input_value(57);float sens=vita_input_value(58)/100.f;
++                        if(e.type==SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN||!tp_down[f])tp_port[f]=mode==2?(u>=.5f):mode==1?1:rb_held;
++                        if(mode==2)u=tp_port[f]?2*(u-.5f):2*u;
++                        u=fmaxf(0,fminf(1,.5f+(u-.5f)*sens));v=fmaxf(0,fminf(1,.5f+(v-.5f)*sens));
++#else
++						if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN || !tp_down[f]) tp_port[f] = rb_held;
++#endif
+ 						tp_x[f] = clampi((int)(u * 1920.f), 0, 1919);
+ 						tp_y[f] = tp_port[f] ? clampi(REAR_Y0 + (int)(v * (REAR_Y1 - REAR_Y0 + 1)), REAR_Y0, REAR_Y1) : clampi((int)(v * 1088.f), 0, 1087);
+ 						tp_down[f] = 1;
+@@ -2870,6 +2896,9 @@
+ 		}
+ #ifdef __ANDROID__
+         vita_rumble_tick(pad);
++        if(__atomic_exchange_n(&vita_capture_request,0,__ATOMIC_ACQ_REL)){
++            extern void gfxcap_request(void);gfxcap_request();
++        }
+ #endif
+ 		if (vita_park_window()) { SDL_Delay(4); continue; }
+         if (overlay_wants_quit()) {
+@@ -2886,7 +2915,26 @@
+ 		if (self_paced) {   /* no vsync wait paces this loop: a present once the game has a new frame, else once a refresh (menus, the overlay); spinning presented ~1200 times a second and slowed the game */
+ 			const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win));
+ 			const uint64_t period = (uint64_t)(1e6 / (dm && dm->refresh_rate > 1 ? dm->refresh_rate : 60.0f));
+-			while (!__atomic_load_n(&gnew, __ATOMIC_ACQUIRE) && !__atomic_load_n(&new_frame, __ATOMIC_ACQUIRE) && now_us() - last_paced_us < period) SDL_DelayPrecise(250000);
++            int input_pending=0;
++#ifdef __ANDROID__
++            uint64_t last_input_pump=0;
++#endif
++			while (!__atomic_load_n(&gnew, __ATOMIC_ACQUIRE) && !__atomic_load_n(&new_frame, __ATOMIC_ACQUIRE) && now_us() - last_paced_us < period) {
++#ifdef __ANDROID__
++                uint64_t now_input=now_us();
++                if(now_input-last_input_pump>=1000){SDL_PumpEvents();last_input_pump=now_input;}
++                if(SDL_HasEvents(SDL_EVENT_GAMEPAD_AXIS_MOTION,SDL_EVENT_GAMEPAD_BUTTON_UP)
++                   ||SDL_HasEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP)
++                   ||SDL_HasEvents(SDL_EVENT_FINGER_DOWN,SDL_EVENT_FINGER_MOTION)
++                   ||SDL_HasEvents(SDL_EVENT_MOUSE_MOTION,SDL_EVENT_MOUSE_BUTTON_UP)){
++                    input_pending=1;break;
++                }
++#endif
++                SDL_DelayPrecise(250000);
++            }
++            /* Process available input immediately without submitting an
++             * extra frame or waiting until the next presentation tick. */
++            if(input_pending)continue;
+ 			last_paced_us = now_us();
+ 		}
+ 		uint64_t t_blit0 = now_us();
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -739,8 +739,16 @@
+ 	}
+ 	ImGui::EndTable();
+ }
++static bool hosted_hotkeys() {
++#ifdef __ANDROID__
++    const char *owner=getenv("VITANATIVE_HOTKEY_OWNER");
++    return owner&&!strcmp(owner,"1");
++#else
++    return false;
++#endif
++}
+ static int shortcuts_count(void) { return (int)(sizeof g_shortcuts / sizeof g_shortcuts[0]); }
+-static void shortcuts_row(int i, const char **a, const char **k, const char **p) { *a = ui_tr(g_shortcuts[i][0]); *k = ui_tr(g_shortcuts[i][1]); *p = ui_tr(g_shortcuts[i][2]); }   /* (U12b) key names fall through ui_tr */
++static void shortcuts_row(int i, const char **a, const char **k, const char **p) { *a = ui_tr(g_shortcuts[i][0]); *k = hosted_hotkeys() ? "-" : ui_tr(g_shortcuts[i][1]); *p = hosted_hotkeys() ? "-" : ui_tr(g_shortcuts[i][2]); }   /* (U12b) key names fall through ui_tr */
+ static void controls_row_tr(int i, const char **a, const char **k, const char **p) { window_controls_row(i, a, k, p); *a = ui_tr(*a); *k = ui_tr(*k); *p = ui_tr(*p); }   /* (MAP-UI: catalog ids) */
+ static int player_pad_type(void); static bool steam_deck(void);   /* (below: the pad in hand, for its own button names) */
+ static void page_controls(void) {
+@@ -1136,8 +1144,8 @@
+ static void menu_game(void) {
+ 	if (ImGui::MenuItem(g_paused ? ui_tr("header.resume") : ui_tr("header.pause"))) overlay_set_paused(!g_paused);
+ 	ImGui::TextUnformatted("%s", ui_tr("game.volume")); ImGui::SameLine(); volume_slider();
+-	if (ImGui::MenuItem(ui_tr("bar.capture"), "F12")) g_want_capture = true;
+-	if (ImGui::MenuItem(ui_tr("bar.full_menu"), "F10")) overlay_open();
++	if (ImGui::MenuItem(ui_tr("bar.capture"), hosted_hotkeys()?nullptr:"F12")) g_want_capture = true;
++	if (ImGui::MenuItem(ui_tr("bar.full_menu"), hosted_hotkeys()?nullptr:"F10")) overlay_open();
+ 	ImGui::Separator();
+ 	if (ImGui::MenuItem(quit_label())) g_want_quit = true;
+ }
+@@ -1148,7 +1156,7 @@
+ 		ImGui::Separator();
+ 		int mw = scale_for_window();
+ 		if (mw) { char l[48]; std::snprintf(l, sizeof l, ui_tr("bar.match_window"), mw); if (ImGui::MenuItem(l)) gfx_gpu_render_scale_request(mw); }
+-		if (ImGui::MenuItem(ui_tr("bar.cycle"), "F2")) gfx_gpu_render_scale_cycle();
++		if (ImGui::MenuItem(ui_tr("bar.cycle"), hosted_hotkeys()?nullptr:"F2")) gfx_gpu_render_scale_cycle();
+ 		ImGui::EndMenu();
+ 	}
+ 	if (ImGui::BeginMenu(ui_tr("display.fit"))) {
+@@ -1178,7 +1186,7 @@
+ 		int lvl = metrics_osd_level();
+ 		for (int i = 0; i < 3; i++) if (ImGui::MenuItem(names[i], nullptr, lvl == i)) set_osd(i);
+ 		ImGui::Separator();
+-		if (ImGui::MenuItem(ui_tr("bar.cycle"), "F1")) metrics_osd_cycle();
++		if (ImGui::MenuItem(ui_tr("bar.cycle"), hosted_hotkeys()?nullptr:"F1")) metrics_osd_cycle();
+ 		ImGui::EndMenu();
+ 	}
+ }
+@@ -1198,7 +1206,7 @@
+ 	ImGui::TextDisabled("%s", ui_tr("ctrl.gyro_sens"));
+ 	ImGui::SetNextItemWidth(170 * g_ui_scale);
+ 	if (ui::slider_float("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2fx")) set_gyro_sens(P.gyro_sens);
+-	if (ImGui::MenuItem(ui_tr("ctrl.recentre_btn"), "R3")) motion_recenter();
++	if (ImGui::MenuItem(ui_tr("ctrl.recentre_btn"), hosted_hotkeys()?nullptr:"R3")) motion_recenter();
+ 	ImGui::Separator();
+ 	if (ImGui::MenuItem(ui_tr("bar.controls_ref"))) open_page(TAB_CONTROLS);   /* (the full menu: pauses) */
+ }
+--- a/runtime/ui/pad_family.h
++++ b/runtime/ui/pad_family.h
+@@ -13,7 +13,10 @@
+ #ifndef RECOMP_PAD_FAMILY_H
+ #define RECOMP_PAD_FAMILY_H
+ 
+-enum { PAD_FAM_PS, PAD_FAM_XBOX, PAD_FAM_DECK, PAD_FAM_SWITCH, PAD_FAM_N };
++#ifdef __ANDROID__
++#include <stdlib.h>
++#endif
++enum { PAD_FAM_PS, PAD_FAM_XBOX, PAD_FAM_DECK, PAD_FAM_SWITCH, PAD_FAM_GENERIC, PAD_FAM_TEXT, PAD_FAM_N };
+ 
+ typedef struct {
+ 	const char *select;   /* south face button: Dear ImGui's activate */
+@@ -27,6 +30,14 @@
+ /* the family of a pad of SDL gamepad type `type` (SDL_GamepadType's value); deck: Steam says this is a Steam Deck. With no
+  * pad (type < 0) the PlayStation names: the Vita's own */
+ static inline int pad_family(int type, int deck) {
++#ifdef __ANDROID__
++    const char *manual=getenv("VITANATIVE_CONTROLLER_ICON_FAMILY");
++    if(manual&&manual[0]&&!manual[1]){
++        switch(manual[0]){case '0':return PAD_FAM_PS;case '1':return PAD_FAM_XBOX;case '2':return PAD_FAM_SWITCH;
++            case '4':return PAD_FAM_GENERIC;case '5':return PAD_FAM_TEXT;default:break;}
++    }
++    if(type==0||type<0)return PAD_FAM_GENERIC;
++#endif
+ 	if (deck) return PAD_FAM_DECK;
+ 	switch (type) {
+ 	case 2: case 3: return PAD_FAM_XBOX;                 /* SDL_GAMEPAD_TYPE_XBOX360, _XBOXONE */
+@@ -42,6 +53,8 @@
+ 		{"A", "B", "X", "Y", "LB", "RB", "Menu", "View"},
+ 		{"A", "B", "X", "Y", "L1", "R1", "Menu", "View"},
+ 		{"B", "A", "Y", "X", "L", "R", "+", "-"},
++        {"South","East","West","North","L1","R1","Start","Select"},
++        {"South button","East button","West button","North button","Left shoulder","Right shoulder","Start","Select"},
+ 	};
+ 	return &names[fam >= 0 && fam < PAD_FAM_N ? fam : PAD_FAM_PS];
+ }
+--- a/runtime/ui/pad_rows.h
++++ b/runtime/ui/pad_rows.h
+@@ -65,7 +65,8 @@
+ 	if (!strcmp(name, "right_trigger")) return xb ? "RT" : sw ? "ZR" : "R2";
+ 	if (!strcmp(name, "left_stick")) return xb || sw ? "LS" : "L3";
+ 	if (!strcmp(name, "right_stick")) return xb || sw ? "RS" : "R3";
+-	if (!strcmp(name, "guide")) return xb ? "Xbox" : sw ? "Home" : deck ? "Steam" : "PS";
++	if (!strcmp(name, "guide")) return xb ? "Xbox" : sw ? "Home" : deck ? "Steam" : fam==PAD_FAM_GENERIC||fam==PAD_FAM_TEXT?"Guide":"PS";
++    if(!strcmp(name,"touchpad_click"))return "Touchpad click";
+ 	if (!strcmp(name, "dpad_up")) return "btn.dpad_up";
+ 	if (!strcmp(name, "dpad_down")) return "btn.dpad_down";
+ 	if (!strcmp(name, "dpad_left")) return "btn.dpad_left";

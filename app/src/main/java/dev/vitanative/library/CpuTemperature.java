@@ -11,13 +11,17 @@ import java.util.regex.Pattern;
 final class CpuTemperature {
     private static final Pattern CPU = Pattern.compile("(?:cpu|cpuss)(?:[-_]\\d+)*|cpu[-_]thermal|mtktscpu");
 
-    static float read(Path root) {
+    private static final Pattern GPU = Pattern.compile("(?:gpu|gpuss|kgsl|mali)(?:[-_]\\d+)*|gpu[-_]thermal|mtktsgpu");
+
+    static float read(Path root) { return readNamed(root, CPU); }
+    static float readGpu(Path root) { return readNamed(root, GPU); }
+    private static float readNamed(Path root, Pattern sensor) {
         float hottest = Float.NEGATIVE_INFINITY;
         try (var zones = Files.newDirectoryStream(root, "thermal_zone*")) {
             for (Path zone : zones) {
                 try {
                     String label = readSmall(zone.resolve("type")).trim().toLowerCase(Locale.ROOT);
-                    if (!CPU.matcher(label).matches()) continue;
+                    if (!sensor.matcher(label).matches()) continue;
                     int milliC = Integer.parseInt(readSmall(zone.resolve("temp")).trim());
                     if (milliC >= 1000 && milliC <= 150_000) hottest = Math.max(hottest, milliC / 1000f);
                 } catch (IOException | NumberFormatException | SecurityException unreadable) {

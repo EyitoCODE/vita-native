@@ -54,7 +54,7 @@ final class SetupLinkedTrophyDefinitions {
     }
 
     Entry unique(String set) {
-        var candidates = entries.stream().filter(row -> row.set().equals(set)).toList();
+        var candidates = entries.stream().filter(row -> row.set().equals(set)).collect(java.util.stream.Collectors.toList());
         return SetupTrophyTarget.unique(candidates);
     }
 

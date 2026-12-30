@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="present_mode_help">Automatic follows a compatible title recommendation or uses FIFO. Mailbox replaces queued images without tearing; Immediate can tear. Actual support is checked when the Vulkan swapchain is created, with FIFO fallback. This does not change guest frame-rate timing.</string>
+    <string name="present_buffer_help">Maximum frames in flight (not the swapchain image count). Automatic uses the title recommendation or one frame. More buffering may improve throughput but adds latency. Applies to native presentation; an optional frame generator has its own output pacing.</string>
+    <string name="present_external">Standalone games use their own presentation support and legacy FIFO default. Frame buffering is available in the hosted runtime.</string>
+    <string name="present_adaptive_unavailable">Adaptive VSync (FIFO relaxed) is unavailable in this SDL build. It requires compatible SDL/Vulkan support; Mailbox is not adaptive VSync.</string>
+    <string name="present_adaptive_fallback">Adaptive VSync is unavailable in this runtime. Using FIFO (VSync).</string>
+    <string name="present_auto">Automatic</string>
+    <string name="present_fifo">FIFO (VSync)</string>
+    <string name="present_mailbox">Mailbox</string>
+    <string name="present_immediate">Immediate</string>
+    <string name="present_adaptive">Adaptive VSync</string>
+    <string name="present_fallback">Requested presentation was unavailable. Using %1$s, up to %2$d frames in flight.</string>
+    <string name="present_status">SDL accepted at startup: %1$s, up to %2$d frames in flight. Surface reports: %3$s. This is not a measured display scanout rate.</string>
+    <string name="present_status_legacy">Actual swapchain mode/buffer status is unavailable on this runtime. Supported modes are checked during native startup; see the renderer log.</string>
+</resources>

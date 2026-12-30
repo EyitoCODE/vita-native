@@ -1,0 +1,130 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -6401,7 +6401,78 @@
+ } VfPlan;
+ static uint32_t hash32(const void *p, size_t n) { const uint8_t *b = p; uint32_t h = 2166136261u; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; } return h; }
+ static uint32_t attr_bytes(uint8_t fmt) { switch (fmt) { case 9: case 10: return 4; case 6: case 3: case 7: case 2: case 8: return 2; default: return 1; } }   /* gfx_soft.c's attr_byte_size */
+-static void vf_plan(const GfxDraw *d, const UsseVertexLayout *vl, int npa, VfPlan *p) {
++/* The vertex fetch layout and per-record stream extents depend only on the
++ * decoded program, PA width, attributes and strides. Cache one exact recipe
++ * (under 2 KiB); never cache guest indices, stream bytes, addresses or bounds.
++ * Match current program hash AND the complete layout bytes: even pointer
++ * reuse, a rare hash collision or re-decode at the same address cannot keep
++ * a stale recipe. The cache owns no GPU resource or guest pointer data. */
++typedef struct {
++    const UsseVertexLayout *vl;
++    UsseVertexLayout layout;
++    uint32_t vhash;
++    int npa, nattr, valid, ok;
++    GfxAttr attr[16]; uint16_t stride[16];
++    UsseVfLayout vf; uint32_t hash;
++    int nst; struct { int s; uint32_t extent; } st[16];
++} VfRecipe;
++static VfRecipe vf_recent;
++static int vf_make_recipe(const GfxDraw *d, const UsseVertexLayout *vl, int npa, VfPlan *p) {
++	GfxVertexPacker pk; gfx_vertex_packer_init(&pk, d, vl, npa);
++	if (pk.slow) return 0;
++	UsseVfLayout *vf = &p->vf; int j = 0;   /* the packer's plan, attribute by attribute, plus the stream each one reads (its j-th slotted attribute) */
++	for (int i = 0; i < d->nattr && j < pk.n; i++) {
++		const GfxAttr *a = &d->attr[i];
++		UsseAttrSlot inferred;
++		if (!gfx_vertex_slot(vl, a, &inferred)) continue;
++		const GfxPackAttr *q = &pk.a[j];
++		if (a->stream >= 16 || q->base != d->stream[a->stream] + a->offset || q->stride != d->stride[a->stream]) return 0;   /* (never: the two walks agree) */
++		vf->a[j] = (UsseVfAttr){ a->stream, a->offset, d->stride[a->stream], q->reg, q->fmt, q->comps, q->kind, q->dcomps, q->rawlen };
++		j++;
++	}
++	if (j != pk.n) return 0;
++	vf->n = pk.n; vf->npa = npa; vf->index_reg = pk.index_reg; vf->instance_reg = pk.instance_reg;
++	for (int k = 0; k < vf->n; k++) {   /* each stream's record extent: the furthest byte an attribute reads */
++		int st = vf->a[k].stream, m;
++		for (m = 0; m < p->nst && p->st[m].s != st; m++);
++		if (m == p->nst) { p->st[p->nst].s = st; p->st[p->nst].bytes = 0; p->nst++; }
++		uint32_t ext = vf->a[k].offset + (vf->a[k].kind == 1 ? vf->a[k].rawlen : vf->a[k].comps * attr_bytes(vf->a[k].fmt));
++		if (ext > p->st[m].bytes) p->st[m].bytes = ext;
++	}
++    return 1;
++}
++static int vf_get_recipe(const GfxDraw *d, const UsseVertexLayout *vl, int npa, uint32_t vhash, VfPlan *p, uint32_t *hash) {
++    /* Invalid attribute counts keep the old path, not an out-of-bounds key. */
++    if (d->nattr < 0 || d->nattr > 16) {
++        if (!vf_make_recipe(d, vl, npa, p)) return 0;
++        *hash = hash32(&p->vf, sizeof p->vf) | 1;
++        return 1;
++    }
++    VfRecipe *r = &vf_recent;
++    if (!(r->valid && r->vl == vl && r->vhash == vhash && r->npa == npa &&
++          !memcmp(&r->layout,vl,sizeof r->layout) &&
++          r->nattr == d->nattr && !memcmp(r->attr, d->attr, (size_t)d->nattr * sizeof d->attr[0]) &&
++          !memcmp(r->stride, d->stride, sizeof r->stride))) {
++        r->valid = 1; r->vl = vl; r->vhash = vhash; r->npa = npa; r->nattr = d->nattr;
++        memcpy(&r->layout,vl,sizeof r->layout);
++        memcpy(r->attr, d->attr, (size_t)d->nattr * sizeof d->attr[0]);
++        memcpy(r->stride, d->stride, sizeof r->stride);
++        r->ok = vf_make_recipe(d, vl, npa, p);
++        if (!r->ok) return 0;
++        memcpy(&r->vf, &p->vf, sizeof r->vf);
++        r->hash = hash32(&r->vf, sizeof r->vf) | 1;
++        r->nst = p->nst;
++        for (int k = 0; k < p->nst; k++) { r->st[k].s = p->st[k].s; r->st[k].extent = p->st[k].bytes; }
++    } else {
++        if (!r->ok) return 0;
++        memcpy(&p->vf, &r->vf, sizeof p->vf);
++        p->nst = r->nst;
++        for (int k = 0; k < p->nst; k++) { p->st[k].s = r->st[k].s; p->st[k].bytes = r->st[k].extent; }
++    }
++    *hash = r->hash;
++    return 1;
++}
++static void vf_plan(const GfxDraw *d, const UsseVertexLayout *vl, int npa, uint32_t vhash, VfPlan *p) {
+ 	memset(p, 0, sizeof *p);
+ 	uint32_t n = d->count; p->ntri = gfx_prim_tris(d->prim, n); p->nidx = 3 * p->ntri;
+ 	if (g_points_draw) { p->ntri = 2 * n; p->nidx = 6 * n; }   /* (a point is two triangles: the CPU packer, each point's record six times) */
+@@ -6410,27 +6481,8 @@
+ 	else for (uint32_t i = 0; i < n; i++) { uint16_t ix; memcpy(&ix, ib + 2 * i, 2); if (ix < lo) lo = ix; if (ix > hi) hi = ix; }
+ 	p->lo = lo; p->hi = hi;
+ 	if (cpu_vfetch() || !p->ntri || g_points_draw) return;
+-	GfxVertexPacker pk; gfx_vertex_packer_init(&pk, d, vl, npa);
+-	if (pk.slow) return;
+-	UsseVfLayout *vf = &p->vf; int j = 0;   /* the packer's plan, attribute by attribute, plus the stream each one reads (its j-th slotted attribute) */
+-	for (int i = 0; i < d->nattr && j < pk.n; i++) {
+-		const GfxAttr *a = &d->attr[i];
+-		UsseAttrSlot inferred;
+-		if (!gfx_vertex_slot(vl, a, &inferred)) continue;
+-		const GfxPackAttr *q = &pk.a[j];
+-		if (a->stream >= 16 || q->base != d->stream[a->stream] + a->offset || q->stride != d->stride[a->stream]) return;   /* (never: the two walks agree) */
+-		vf->a[j] = (UsseVfAttr){ a->stream, a->offset, d->stride[a->stream], q->reg, q->fmt, q->comps, q->kind, q->dcomps, q->rawlen };
+-		j++;
+-	}
+-	if (j != pk.n) return;
+-	vf->n = pk.n; vf->npa = npa; vf->index_reg = pk.index_reg; vf->instance_reg = pk.instance_reg;
+-	for (int k = 0; k < vf->n; k++) {   /* each stream's record extent: the furthest byte an attribute reads */
+-		int st = vf->a[k].stream, m;
+-		for (m = 0; m < p->nst && p->st[m].s != st; m++);
+-		if (m == p->nst) { p->st[p->nst].s = st; p->st[p->nst].bytes = 0; p->nst++; }
+-		uint32_t ext = vf->a[k].offset + (vf->a[k].kind == 1 ? vf->a[k].rawlen : vf->a[k].comps * attr_bytes(vf->a[k].fmt));
+-		if (ext > p->st[m].bytes) p->st[m].bytes = ext;
+-	}
++    uint32_t recipe_hash;
++    if (!vf_get_recipe(d, vl, npa, vhash, p, &recipe_hash)) return;
+ 	uint64_t total = 0;
+ 	for (int m = 0; m < p->nst; m++) {   /* the copy: records lo..hi of the stream, [lo*stride, hi*stride + extent) */
+ 		int st = p->st[m].s; uint32_t stride = d->stride[st];
+@@ -6440,7 +6492,7 @@
+ 		total += bytes; p->words += (uint32_t)((bytes + 3) / 4) + 1;
+ 	}
+ 	if (total > VF_MAX_BYTES || hi - lo + 1 > 4u * p->nidx + 4096 || p->words > VRING_WORDS || p->nidx > IRING_WORDS) return;
+-	p->hash = hash32(vf, sizeof *vf) | 1;   /* (the struct was zeroed: its padding hashes alike) */
++	p->hash = recipe_hash;   /* assign only once this draw passes its dynamic eligibility checks */
+ 	p->gpu = 1;
+ }
+ /* the LDST ring's recent windows, by guest address: a draw whose window holds the same 64 KB as one already placed in
+@@ -7417,7 +7469,7 @@
+ 			if (tx->data >= te->addr && tx->data < te->addr + bpp * te->width * te->height && bpp != tb) { snap_mask |= 1u << i; break; }
+ 		}
+ 	}
+-	VfPlan plan; vf_plan(d, vl, usse_program_pa_words(vp), &plan);   /* the vertex data path (above) picks the vertex shader variant */
++	VfPlan plan; vf_plan(d, vl, usse_program_pa_words(vp), usse_program_hash(vp), &plan);   /* the vertex data path (above) picks the vertex shader variant */
+ 	ShaderEntry *vs = get_shader(d->vprog, vp, 0, vl, 0, vsa_for_smp, -1, vcube_mask, 0, plan.gpu ? &plan.vf : 0, plan.hash);
+ 	if (plan.gpu && (!vs || (!shader_pending(vs) && !vs->ok))) { plan.gpu = 0; vs = get_shader(d->vprog, vp, 0, vl, 0, vsa_for_smp, -1, vcube_mask, 0, 0, 0); }   /* (a layout the fetch prologue refused: the packer's variant, as before) */
+ 	/* fetch mode 1 (no framebuffer read: Vulkan) and a FRAGCOLOR program whose use of the colour it reads is a

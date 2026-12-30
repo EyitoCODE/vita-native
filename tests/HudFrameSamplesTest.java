@@ -88,6 +88,16 @@ public final class HudFrameSamplesTest {
         assert HudPresentation.fps(29.9, Double.NaN, 60).equals("30");
         assert HudPresentation.fps(29.9, 30, 59.9).equals("30 \u2192 60");
         assert HudPresentation.fps(Double.NaN, 0, 0).equals("-");
+        assert HudPresentation.rateText(29.9).equals("30");
+        assert HudPresentation.rateText(0).equals("0");
+        assert HudPresentation.rateText(Double.NaN).equals("-");
+        assert HudPresentation.counterRate(100, 130, 1000) == 30; // generated successful posts
+        assert HudPresentation.counterRate(200, 260, 1000) == 60; // total posts, measured independently
+        assert HudPresentation.counterRate(200, 200, 1000) == 0; // bypassed
+        assert Double.isNaN(HudPresentation.counterRate(200, 5, 1000)); // context reset
+        assert Double.isNaN(HudPresentation.counterRate(-1, 5, 1000)); // first sample
+        assert Double.isNaN(HudPresentation.counterRate(10, 12, 0)); // missing interval
+
         assert HudPresentation.offset(Float.NaN, 1000, 160, false, 10) == 10;
         assert HudPresentation.offset(Float.NaN, 1000, 160, true, 10) == 830;
         assert HudPresentation.offset(0.5f, 1000, 160, true, 10) == 500;

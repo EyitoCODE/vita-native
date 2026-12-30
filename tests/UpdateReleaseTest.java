@@ -38,6 +38,16 @@ public final class UpdateReleaseTest {
         require(UpdateRelease.newest(old.toString(), "0.12.0").version().equals("0.2"), "Recognize build 20");
         old.put(release("0.13.0", false, DIGEST, "github.com"));
         require(UpdateRelease.newest(old.toString(), "0.2") != null, "Accept later releases");
+        String digest="a".repeat(64);
+        UpdateRelease restored=UpdateRelease.cached("0.15.3","Notes",digest,1234,"0.15.2");
+        require(restored!=null&&restored.notes().equals("Notes")&&restored.sha256().equals(digest)
+                &&restored.download().toString().equals("https://github.com/EyitoCODE/vita-native/releases/download/v0.15.3/vita-native-0.15.3.apk"),"Valid cached release");
+        require(UpdateRelease.cached("0.15.3","Notes",digest,1234,"0.15.3")==null
+                &&UpdateRelease.cached("0.15.3-rc.1","Notes",digest,1234,"0.15.2")==null
+                &&UpdateRelease.cached("0.15.3","Notes","invalid",1234,"0.15.2")==null
+                &&UpdateRelease.cached("0.15.3","x".repeat(16002),digest,1234,"0.15.2")==null
+                &&UpdateRelease.cached("0.15.3","Notes",digest,UpdateRelease.MAX_APK_BYTES+1,"0.15.2")==null
+                &&UpdateRelease.cached("https://example.org","Notes",digest,1234,"0.15.2")==null,"Unsafe or outdated cached release rejected");
         System.out.println("Update release selection tests passed.");
     }
 

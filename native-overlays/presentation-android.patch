@@ -1,0 +1,134 @@
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -1573,6 +1573,109 @@
+ }
+ #endif
+ 
++#ifdef __ANDROID__
++/* Values are launcher IDs, not SDL enum numeric values. FIFO_RELAXED must
++ * be implemented by the matching SDL Vulkan backend and public/private
++ * header first; never pass an invented integer to the archived SDL. */
++enum { VP_AUTO, VP_FIFO, VP_MAILBOX, VP_IMMEDIATE, VP_ADAPTIVE };
++static const char *vp_name(int mode) {
++	switch (mode) {
++	case VP_FIFO: return "vsync";
++	case VP_MAILBOX: return "mailbox";
++	case VP_IMMEDIATE: return "immediate";
++	case VP_ADAPTIVE: return "adaptive";
++	default: return "auto";
++	}
++}
++static int vp_parse(const char *name) {
++	if (!name) return VP_AUTO;
++	if (!strcmp(name, "fifo") || !strcmp(name, "vsync")) return VP_FIFO;
++	if (!strcmp(name, "mailbox")) return VP_MAILBOX;
++	if (!strcmp(name, "immediate")) return VP_IMMEDIATE;
++	if (!strcmp(name, "adaptive")) return VP_ADAPTIVE;
++	return VP_AUTO;
++}
++static void android_presentation_report(int requested, int active, int requested_frames, int active_frames, int supported) {
++	JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
++	if (!env) return;
++	jobject activity = (jobject)SDL_GetAndroidActivity();
++	if (!activity) return;
++	jclass cls = (*env)->GetObjectClass(env, activity);
++	jmethodID fn = cls ? (*env)->GetMethodID(env, cls, "onVitaPresentationConfigured", "(IIIII)V") : NULL;
++	if (fn && !(*env)->ExceptionCheck(env))
++		(*env)->CallVoidMethod(env, activity, fn, (jint)requested, (jint)active,
++		                      (jint)requested_frames, (jint)active_frames, (jint)supported);
++	if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
++	if (cls) (*env)->DeleteLocalRef(env, cls);
++	(*env)->DeleteLocalRef(env, activity);
++}
++/* Called once after a successful window claim, before guest entry and the
++ * render-thread fence ring. Auto defaults to FIFO on Android; a validated
++ * title hint may request another mode. Surface capability is queried using
++ * SDL on this actual GPU/window (including a selected custom Vulkan driver).
++ * No mid-frame swapchain recreation and no direct Vulkan ownership escape. */
++static int android_presentation_apply(void) {
++	char saved[16];
++	const char *pe = getenv("RECOMP_PRESENT_MODE");
++	if (!pe) {
++		settings_str("present_mode", "", saved, sizeof saved);
++		if (saved[0]) pe = saved;
++	}
++	int requested = vp_parse(pe), active_mode = VP_FIFO;
++	int supported = 1 << (VP_FIFO - 1); /* SDL guarantees FIFO on a claimed window. */
++	if (SDL_WindowSupportsGPUPresentMode(gpu, win, SDL_GPU_PRESENTMODE_MAILBOX))
++		supported |= 1 << (VP_MAILBOX - 1);
++	if (SDL_WindowSupportsGPUPresentMode(gpu, win, SDL_GPU_PRESENTMODE_IMMEDIATE))
++		supported |= 1 << (VP_IMMEDIATE - 1);
++#ifdef VITANATIVE_SDL_FIFO_RELAXED
++	if (SDL_WindowSupportsGPUPresentMode(gpu, win, SDL_GPU_PRESENTMODE_FIFO_RELAXED))
++		supported |= 1 << (VP_ADAPTIVE - 1);
++#endif
++	if (requested > VP_FIFO && (supported & (1 << (requested - 1)))) {
++		SDL_GPUPresentMode pm = SDL_GPU_PRESENTMODE_VSYNC;
++		if (requested == VP_MAILBOX) pm = SDL_GPU_PRESENTMODE_MAILBOX;
++		else if (requested == VP_IMMEDIATE) pm = SDL_GPU_PRESENTMODE_IMMEDIATE;
++#ifdef VITANATIVE_SDL_FIFO_RELAXED
++		else if (requested == VP_ADAPTIVE) pm = SDL_GPU_PRESENTMODE_FIFO_RELAXED;
++#endif
++		if (SDL_SetGPUSwapchainParameters(gpu, win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, pm)) {
++			active_mode = requested;
++		} else {
++			fprintf(stderr, "    window: presentation %s rejected (%s); restore FIFO\n", vp_name(requested), SDL_GetError());
++			/* A failed mode change may have attempted swapchain recreation.
++			 * Explicitly restore the guaranteed mode, don't assume it's live. */
++			if (!SDL_SetGPUSwapchainParameters(gpu, win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC))
++				return 0;
++		}
++	} else if (requested > VP_FIFO) {
++		fprintf(stderr, "    window: presentation %s unsupported on this surface; use FIFO\n", vp_name(requested));
++	}
++	/* FIFO is the initial mode after SDL_ClaimWindowForGPUDevice. */
++	present_mode_v = vp_name(active_mode);
++	self_paced = active_mode != VP_FIFO; /* avoid repeated-frame busy loops; does not retime guest flips */
++	last_paced_us = 0;
++
++	const char *flight = getenv("RECOMP_FRAMES_IN_FLIGHT");
++	int requested_frames = flight
++		? (flight[0] >= '1' && flight[0] <= '3' && !flight[1] ? flight[0] - '0' : 1)
++		: settings_int("frames_in_flight", 1);
++	if (requested_frames < 1 || requested_frames > 3) requested_frames = 1;
++	int accepted = requested_frames;
++	if (!SDL_SetGPUAllowedFramesInFlight(gpu, (Uint32)accepted)) {
++		fprintf(stderr, "    window: frames in flight %d rejected (%s)\n", accepted, SDL_GetError());
++		/* SDL default 2; if that was rejected, try the one-frame policy.
++		 * Do not feed the pre-acquire fence ring an unconfirmed value. */
++		accepted = accepted == 2 ? 1 : 2;
++		if (!SDL_SetGPUAllowedFramesInFlight(gpu, (Uint32)accepted)) return 0;
++	}
++	frames_in_flight = accepted;
++	fprintf(stderr, "    window: requested %s/%d, accepted %s/%d, supported mask 0x%x\n",
++	        vp_name(requested), requested_frames, present_mode_v, frames_in_flight, supported);
++	android_presentation_report(requested, active_mode, requested_frames, frames_in_flight, supported);
++	return 1;
++}
++#endif
++
+ /* run fn(arg) as the game; with a window, on its own thread while this one shows frames */
+ void window_run(void *(*fn)(void *), void *arg) {
+ 	const char *hl = getenv("RECOMP_HEADLESS");
+@@ -1630,6 +1733,13 @@
+ 			gpu = NULL;
+ 		}
+ 	}
++#ifdef __ANDROID__
++	if (gpu && !android_presentation_apply()) {
++		fprintf(stderr, "    window: unable to restore a valid presentation configuration (%s)\n", SDL_GetError());
++		SDL_ReleaseWindowFromGPUDevice(gpu, win);
++		SDL_DestroyGPUDevice(gpu); gpu = NULL;
++	}
++#else
+ 	if (gpu) {
+ 		/* the swapchain's present mode. On Vulkan, mailbox where the display has it: with vsync (fifo) this loop's submit
+ 		 * waits for the swapchain image on the GPU's one queue, and every scene the game submits after it waits out the
+@@ -1657,6 +1767,7 @@
+ 		if (frames_in_flight < 1) frames_in_flight = 1; if (frames_in_flight > 3) frames_in_flight = 3;
+ 		if (!SDL_SetGPUAllowedFramesInFlight(gpu, (Uint32)frames_in_flight)) { fprintf(stderr, "frames in flight %d refused (%s): SDL's 2\n", frames_in_flight, SDL_GetError()); frames_in_flight = 2; }
+ 	}
++#endif
+ 	if (!gpu) {
+ 		fprintf(stderr, "    window: GPU presentation unavailable\n");
+ #ifdef __ANDROID__

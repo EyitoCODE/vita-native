@@ -1,0 +1,121 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -3233,7 +3233,7 @@
+ 	/* A separate linear DF32_S8 producer. w is the GPU width before scale,
+ 	 * active is the visible guest width. Only stored planes are published. */
+ 	uint32_t stencil, active;
+-	uint8_t store, valid, dirty, published;
++	uint8_t store, valid, dirty, published, stencil_possible;
+ 	uint32_t watch[2];
+ 	uint64_t fingerprint[2], checked[2];
+ 	uint64_t sgen, extracted;
+@@ -3252,12 +3252,18 @@
+ static void ds_invalidate(DepthEntry *d, int planes) {
+ 	d->valid &= ~planes;
+ 	d->dirty &= ~planes;
++	if (planes & PLANE_S) d->stencil_possible = 0xff;
+ }
+ static void ds_updated(DepthEntry *d, int planes, int from_guest) {
+ 	if (!planes) return;
+ 	d->gen = ++write_clock;
+ 	if (planes & PLANE_Z) d->zgen = d->gen;
+-	if (planes & PLANE_S) d->sgen = d->gen;
++	if (planes & PLANE_S) {
++		d->sgen = d->gen;
++		/* Unknown updates (including host helpers) keep all bits. Proven
++		 * clear/preload/draw callers narrow this afterwards. */
++		d->stencil_possible = 0xff;
++	}
+ 	d->valid |= planes;
+ 	if (!from_guest && d->store) d->dirty |= planes;
+ }
+@@ -3344,7 +3350,7 @@
+ 	if (d->bits) SDL_ReleaseGPUTexture(gpu(), d->bits);
+ 	if (d->tex) SDL_ReleaseGPUTexture(gpu(), d->tex); if (d->pre_z) SDL_ReleaseGPUTexture(gpu(), d->pre_z); if (d->pre_s) SDL_ReleaseGPUTexture(gpu(), d->pre_s);
+ 	memset(d, 0, sizeof *d); d->key = key; d->w = t->stride; d->h = t->height; d->sx = (uint8_t)sx; d->sy = (uint8_t)sy; d->ds_stride = t->ds_stride ? t->ds_stride : t->stride; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; d->used = ++depthg_clock; d->gen = d->zgen = ++write_clock;
+-	if (separate) { d->stencil = t->ds_stencil_data; d->active = t->width; d->store = !!t->ds_force_store; }
++	if (separate) { d->stencil = t->ds_stencil_data; d->active = t->width; d->store = !!t->ds_force_store; d->stencil_possible = 0xff; }
+ 	SDL_GPUTextureCreateInfo dci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = depth_attachment(separate ? 2 : 1), .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,   /* SAMPLER: a depth buffer read back as an X8U24 texture is a view of this (target_view) */
+ 		.width = TSX(d, d->w), .height = TSY(d, d->h), .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+ 	d->tex = SDL_CreateGPUTexture(gpu(), &dci);
+@@ -3488,7 +3494,11 @@
+ 	int ok = SDL_SubmitGPUCommandBuffer(cmd);
+ 	SDL_ReleaseGPUTransferBuffer(gpu(), xz); SDL_ReleaseGPUTransferBuffer(gpu(), xs);
+ 	free(z); free(st);
+-	if (ok) { ds_updated(de, planes, 1); ds_track(de, planes); }
++	if (ok) {
++		ds_updated(de, planes, 1);
++		if (want_s) de->stencil_possible = (uint8_t)stbits; /* actual uploaded bytes */
++		ds_track(de, planes);
++	}
+ 	return ok;
+ }
+ 
+@@ -3545,6 +3555,31 @@
+ 	}
+ 	return de->bits != 0;
+ }
++/* Upper bound on bits which may be set in any stencil texel. KEEP and
++ * ZERO cannot add bits; REPLACE adds only reference bits in the write
++ * mask; arithmetic/INVERT/unknown ops may add any writable bit. Union over
++ * all outcomes and both faces, irrespective of tests/coverage. Never clear
++ * a possible bit from a partial draw. */
++static uint8_t stencil_possible_op(uint8_t possible, uint8_t mask, uint8_t ref, uint8_t op) {
++	if (op == 0 || op == 1) return possible;
++	return possible | (op == 2 ? (ref & mask) : mask);
++}
++static uint8_t stencil_possible_draw(uint8_t possible, const GfxDraw *d, int clears, uint8_t clear_value, int writes) {
++	if (clears) possible = clear_value;
++	if (writes) {
++		uint8_t mask = d->stencil_wmask, ref = d->stencil_ref;
++		possible = stencil_possible_op(possible, mask, ref, d->stencil_fail);
++		possible = stencil_possible_op(possible, mask, ref, d->depth_fail);
++		possible = stencil_possible_op(possible, mask, ref, d->depth_pass);
++		if (d->two_sided_stencil) {
++			possible = stencil_possible_op(possible, mask, ref, d->back_stencil_fail);
++			possible = stencil_possible_op(possible, mask, ref, d->back_depth_fail);
++			possible = stencil_possible_op(possible, mask, ref, d->back_depth_pass);
++		}
++	}
++	return possible;
++}
++static uint64_t ds_stencil_bit_draws;
+ static int stencil_record(SDL_GPUCommandBuffer *cmd, DepthEntry *de) {
+ 	if (!stencil_prepare(de)) return 0;
+ 	SDL_GPUColorTargetInfo color = { .texture = de->bits, .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
+@@ -3553,11 +3588,13 @@
+ 	SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &color, 1, &ds);
+ 	if (!rp) return 0;
+ 	for (int b = 0; b < 8; b++) {
++		if (!(de->stencil_possible & (1u << b))) continue; /* impossible bit adds zero */
+ 		float weight = (1u << b) / 255.f;
+ 		SDL_BindGPUGraphicsPipeline(rp, stencil_bit_pipeline(b));
+ 		SDL_SetGPUStencilReference(rp, (Uint8)(1u << b));
+ 		SDL_PushGPUFragmentUniformData(cmd, 0, &weight, sizeof weight);
+ 		SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
++		ds_stencil_bit_draws++;
+ 	}
+ 	SDL_EndGPURenderPass(rp);
+ 	return 1;
+@@ -7821,7 +7858,10 @@
+ 		int swrites = ds_clear || (ds_stencil_ok && d->stencil_wmask && st_writes);
+ 		int planes = (zwrites ? PLANE_Z : 0) | (swrites ? PLANE_S : 0);
+ 		scene_depth_entry->gpu_newer = 1;
++		uint8_t possible = stencil_possible_draw(scene_depth_entry->stencil_possible, d, ds_clear,
++			scene_target.ds_background_stencil, ds_stencil_ok && d->stencil_wmask && st_writes);
+ 		ds_updated(scene_depth_entry, planes, 0);
++		if (scene_depth_entry->stencil && swrites) scene_depth_entry->stencil_possible = possible;
+ 		if (scene_depth_entry->store && (planes & ~scene_depth_entry->published)) {
+ 			ds_publish(scene_depth_entry, planes & ~scene_depth_entry->published);
+ 			scene_depth_entry->published |= planes;
+@@ -8063,6 +8103,10 @@
+ 		        t_total / 1e3, t_setup / 1e3, t_vfetch / 1e3, n_vring_wraps, t_shader / 1e3, n_shader_builds, t_pipe / 1e3, t_vbuf / 1e3, t_bind / 1e3, t_texhash / 1e3, t_texup / 1e3, n_tex_uploads, n_tex_bc, t_tsync / 1e3, t_view / 1e3, t_scene_sync / 1e3, t_pass / 1e3, t_submit / 1e3, ((double)t_total - (double)(t_setup + t_vfetch + t_shader + t_pipe + t_vbuf + t_bind + t_scene_sync + t_pass + t_submit)) / 1e3, t_map / 1e3, t_acq / 1e3);   /* signed: the syncs at present/guest-write time are outside t_total */
+ 		fprintf(stderr, "    gpu readbacks: %u pending, %.2f ms total fence wait (%.2f ms outside renderer lock before present)\n",
+ 		        (unsigned)nreadbacks, t_readback_wait / 1e3, readback_prewait_us / 1e3);
++		{ static uint64_t prev_stencil_draws;
++		  fprintf(stderr, "    gpu separate stencil: %llu bit draws since last stats frame\n",
++		          (unsigned long long)(ds_stencil_bit_draws - prev_stencil_draws));
++		  prev_stencil_draws = ds_stencil_bit_draws; }
+ 		{	uint32_t wf = 0, wm = 0, wp = 0; gwatch_stats(&wf, &wm, &wp);   /* change detection (get_texture): its time is the "hash" bucket above */
+ 			fprintf(stderr, "    gpu visibility: %u queries, %u SET tests answered visible unseen; %u notifications held for their counts (%u completed by the game's wait, %u by the poller)\n", n_vis_queries, n_vis_unknown, n_def, n_def_wait, n_def_poll);
+ 			n_vis_queries = n_vis_unknown = 0; n_def = n_def_wait = n_def_poll = 0;

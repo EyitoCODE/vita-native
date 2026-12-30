@@ -21,9 +21,9 @@ public final class StorageCopyTest {
             Path modules = Files.createDirectory(root.resolve("modules"));
             Path module = modules.resolve(HostedBuild.MODULE);
             Path save = root.resolve("save-sentinel");
-            Files.writeString(module, "private build");
-            for (String image : HostedBuild.IMAGES) Files.writeString(modules.resolve(image), "memory image");
-            Files.writeString(save, "private save");
+            FixtureFiles.write(module, "private build");
+            for (String image : HostedBuild.IMAGES) FixtureFiles.write(modules.resolve(image), "memory image");
+            FixtureFiles.write(save, "private save");
             for (Case scenario : Case.values()) {
                 var provider = new Provider(scenario);
                 try {
@@ -53,10 +53,20 @@ public final class StorageCopyTest {
                 }
                 if (provider.files.size() != 1) throw new AssertionError("Temporary exports were not cleaned up");
                 if (!HostedBuild.complete(modules)) throw new AssertionError("Local build disappeared after export");
-                equal("private build", Files.readString(module));
-                equal("private save", Files.readString(save));
+                equal("private build", FixtureFiles.read(module));
+                equal("private save", FixtureFiles.read(save));
             }
-            System.out.println("Storage copy: 7 provider scenarios passed");
+            Path previous=FixtureFiles.write(root.resolve("automatic-previous.zip"),"previous backup");
+            var guarded=new Provider(Case.SUCCESS);
+            try{
+                StorageCopy.replaceAutomatic(guarded,BACKUP,module,java.util.List.of());
+                throw new AssertionError("Unrecognized automatic destination must not be replaced");
+            }catch(IOException expected){guarded.expect(BACKUP,"previous backup");}
+            StorageCopy.replaceAutomatic(guarded,BACKUP,module,java.util.List.of(previous));
+            guarded.expect(BACKUP,"private build");
+            StorageCopy.replaceAutomatic(guarded,BACKUP,module,java.util.List.of());
+            guarded.expect(BACKUP,"private build");
+            System.out.println("Storage copy: provider and guarded automatic scenarios passed");
         } finally {
             HostedBuild.remove(root);
         }

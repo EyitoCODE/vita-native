@@ -45,7 +45,7 @@ Vita Native uses [Project Nativ](https://github.com/TheLostPantheon/nativ) to re
 
 ### Preview the New Year Update
 
-**v0.15.29 is unreleased.** The [player guides](docs/guides/README.md) preview the candidate. The public source checkout still reflects the earlier v0.15.0 development version. The release notes and [changelog](CHANGELOG.md) distinguish what was checked on each build.
+**v0.15.29 is unreleased.** The [player guides](docs/guides/README.md) preview the candidate. The public source checkout now tracks the reviewable v0.15.29 (build 122) app, test and tool sources. It is not yet a standalone production APK build recipe. The release notes and [changelog](CHANGELOG.md) distinguish what was checked on each build.
 
 <details>
 <summary>Build the public development version from source</summary>

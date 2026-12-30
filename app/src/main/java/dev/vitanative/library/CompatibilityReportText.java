@@ -3,8 +3,8 @@ package dev.vitanative.library;
 /** Fixed fields for the previewed report. No files, URIs, raw logs or device identifiers are collected. */
 final class CompatibilityReportText {
     enum Result {
-        PLAYABLE("Playable"), IN_GAME("Gameplay has issues"),
-        BOOTS("Boots only"), FAILED("Won't build or launch");
+        PERFECT("Perfect"), PLAYABLE("Playable"), IN_GAME("Gameplay has issues"),
+        BOOTS("Boots only"), FAILED("Won't build or launch"), UNTESTED("Untested");
 
         final String label;
         Result(String label) { this.label = label; }
@@ -48,6 +48,13 @@ final class CompatibilityReportText {
 
     static String subject(String title, String name) {
         return "Vita Native compatibility - " + titleId(title) + " - " + line(name);
+    }
+
+    static String localSummary(String title, String name, String gameVersion, String appVersion, long build,
+                               String device, String android, Result result, FailurePhase phase) {
+        return summary(title, name, gameVersion, appVersion, device, android, result, phase)
+                + "\nApp build: " + (build > 0 ? Long.toString(build) : "Unknown")
+                + "\nRegion: " + LibraryRegion.forTitle(title).defaultLabel;
     }
 
     static String summary(String title, String name, String gameVersion, String appVersion,

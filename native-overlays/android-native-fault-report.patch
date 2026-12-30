@@ -1,0 +1,57 @@
+--- a/runtime/platform/platform_posix.c
++++ b/runtime/platform/platform_posix.c
+@@ -25,6 +25,10 @@
+ #include <dirent.h>
+ #include <dlfcn.h>
+ #include <stdio.h>
++#if defined(__ANDROID__) && defined(__aarch64__)
++#include <android/log.h>
++#include <ucontext.h>
++#endif
+ 
+ void *plat_reserve(size_t bytes) {
+ 	void *p = mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+@@ -38,6 +42,33 @@
+ #define MAX_HOOKS 4
+ static PlatFaultHook hooks[MAX_HOOKS]; static int nhooks;
+ static PlatCrashFn crash_fn;
++#if defined(__ANDROID__) && defined(__aarch64__)
++/* Only unhandled fatal faults reach this diagnostic. Do not allocate, format
++ * through stdio, access guest memory, or add handlers on recoverable faults.
++ * Numeric addresses remain local to logcat; the default action still follows. */
++static char *vn_fault_hex(char *p, const char *name, uint64_t value) {
++    static const char digits[] = "0123456789abcdef";
++    while (*name) *p++ = *name++;
++    for (int shift = 60; shift >= 0; shift -= 4) *p++ = digits[(value >> shift) & 15u];
++    return p;
++}
++static void vn_fault_log(int sig, const siginfo_t *si, const ucontext_t *uc) {
++    extern uint8_t *recomp_mem;
++    char buf[384], *p = buf;
++    p = vn_fault_hex(p, "sig=", (uint64_t)sig);
++    p = vn_fault_hex(p, " code=", (uint64_t)(int64_t)si->si_code);
++    p = vn_fault_hex(p, " addr=", (uintptr_t)si->si_addr);
++    p = vn_fault_hex(p, " arena=", (uintptr_t)recomp_mem);
++    p = vn_fault_hex(p, " pc=", uc->uc_mcontext.pc);
++    p = vn_fault_hex(p, " sp=", uc->uc_mcontext.sp);
++    p = vn_fault_hex(p, " fp=", uc->uc_mcontext.regs[29]);
++    p = vn_fault_hex(p, " x0=", uc->uc_mcontext.regs[0]);
++    p = vn_fault_hex(p, " x4=", uc->uc_mcontext.regs[4]);
++    *p = 0;
++    /* Best effort, before the legacy stderr report. No attempt to resume. */
++    __android_log_write(ANDROID_LOG_ERROR, "VitaNativeFault", buf);
++}
++#endif
+ /* one handler for SIGSEGV, SIGBUS (macOS reports a write to a read-only page as SIGBUS, Linux as SIGSEGV) and
+  * SIGILL, on its own stack (a fault from a blown stack still reports) */
+ static void on_signal(int sig, siginfo_t *si, void *uc) {
+@@ -47,6 +78,9 @@
+ 		for (int i = nhooks - 1; i >= 0; i--) if (hooks[i](si->si_addr)) { errno = saved; return; }   /* the access runs again */
+ 		errno = saved;
+ 	}
++#if defined(__ANDROID__) && defined(__aarch64__)
++    if (si && uc) vn_fault_log(sig, si, (const ucontext_t *)uc);
++#endif
+ 	if (crash_fn) crash_fn(sig == SIGILL ? "illegal instruction" : sig == SIGBUS ? "bus error" : "segmentation fault", si->si_addr);
+ 	signal(sig, SIG_DFL);   /* the access re-runs on return and takes the default action */
+ }

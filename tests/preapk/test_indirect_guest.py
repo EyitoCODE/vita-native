@@ -25,7 +25,7 @@ COMPILER = shutil.which("cc")
 NATIVE = os.environ.get("VN_PREAPK_EXPORTER")
 
 
-def fixture_elf():
+def fixture_elf(base=BASE):
     """One executable PT_LOAD, module_start export, and a non-exported Thumb leaf."""
     header = bytearray(0x100)
     header[:7] = b"\x7fELF\x01\x01\x01"
@@ -33,14 +33,14 @@ def fixture_elf():
     struct.pack_into("<II", header, 0x18, 0, 0x34)
     struct.pack_into("<HHH", header, 0x28, 0x34, 0x20, 1)
     body = bytearray(0x180)
-    struct.pack_into("<8I", header, 0x34, 1, len(header), BASE, BASE,
+    struct.pack_into("<8I", header, 0x34, 1, len(header), base, base,
                      len(body), len(body), 5, 0x10)
     body[4:4 + len(b"preapk_fixture")] = b"preapk_fixture"
     struct.pack_into("<II", body, 0x24, 0x80, 0xA0)
     struct.pack_into("<H", body, 0x80, 0x20)
     struct.pack_into("<H", body, 0x86, 1)
-    struct.pack_into("<II", body, 0x98, BASE + 0xB0, BASE + 0xB4)
-    struct.pack_into("<II", body, 0xB0, 0x935CD196, ENTRY | 1)
+    struct.pack_into("<II", body, 0x98, base + 0xB0, base + 0xB4)
+    struct.pack_into("<II", body, 0xB0, 0x935CD196, (base + 0x100) | 1)
     # mov r4,lr; blx r3; mov lr,r4; bx lr. The leaf's address is supplied only at run time.
     struct.pack_into("<4H", body, 0x100, 0x4674, 0x4798, 0x46A6, 0x4770)
     # movs r0, #42; bx lr. No prologue, direct branch, or embedded pointer targets it.

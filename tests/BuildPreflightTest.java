@@ -10,6 +10,9 @@ public final class BuildPreflightTest {
     private static final long ENOUGH = BuildPreflight.REQUIRED_SPACE_BYTES;
 
     public static void main(String[] args) throws Exception {
+        if (BuildPreflight.estimateLow(100, -1) || BuildPreflight.estimateLow(-1, 100)
+                || BuildPreflight.estimateLow(100, 100) || !BuildPreflight.estimateLow(101, 100))
+            throw new AssertionError("Unknown space must remain advisory, known insufficiency detected");
         clean(true, Input.READY, Firmware.READY, Destination.READY, ENOUGH, Blocker.NONE);
         clean(false, Input.READY, Firmware.READY, Destination.READY, ENOUGH, Blocker.BUILDER);
         for (var input : Input.values()) {
@@ -69,7 +72,7 @@ public final class BuildPreflightTest {
                 throw new AssertionError("Tree estimates must not follow an unexpected link");
         } finally {
             try (var paths = java.nio.file.Files.walk(root)) {
-                for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList())
+                for (var path : paths.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList()))
                     java.nio.file.Files.delete(path);
             }
         }

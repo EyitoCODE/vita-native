@@ -1,0 +1,69 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -1622,7 +1622,7 @@
+  * texture's bytes in place (see get_texture's change detection) or its layout changes */
+ /* RECOMP_GPU_PASS_COUNT=1 (pass_count.h, ANDROID-PERF-04): the breaks of an open scene's render pass, printed every 60 presents */
+ static PassCount pass_count;
+-static int pass_count_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PASS_COUNT"); v = e && *e && *e != '0'; } return v; }
++static int pass_count_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PASS_COUNT"); v = e && *e && *e != '0'; } return v || metrics_perflog_on(); }
+ static void pass_count_upload(void);   /* (below, with the batch) */
+ /* a texture decoded from memory a GPU target has since been downloaded over: decode it again */
+ static void textures_invalidate(uint32_t lo, uint32_t hi) {
+@@ -8186,7 +8186,13 @@
+ 	const uint64_t readback_prewait_us = prewait_us;
+ 	if (gpu()) { batch_flush("present"); readbacks_complete_at_present(); vis_complete(0); }   /* normally empty: the scene's end flushed; the CPU reads its readbacks from the next frame on */
+ 	if (gpu() && fence_stats_on()) fence_stats_present();
+-	if (pass_count_on()) { char line[1024]; if (pc_frame(&pass_count, 60, line, sizeof line)) fprintf(stderr, "    %s\n", line); }
++	if (pass_count_on()) {
++		char line[1024];
++		if (pc_frame(&pass_count, 60, line, sizeof line)) {
++			if (metrics_perflog_on()) metrics_set_gpu_pass_detail(line);
++			if (getenv("RECOMP_GPU_PASS_COUNT")) fprintf(stderr, "    %s\n", line);
++		}
++	} else memset(&pass_count, 0, sizeof pass_count); /* no stale interval on later logging enable */
+ 	if (stats) {
+ 		fprintf(stderr, "    gpu stats: frame %llu: %u draws on the GPU (%llu indices), %u on the software path this frame, %u skipped (building), %u readbacks, tables %d shaders %d pipelines", (unsigned long long)gpu_frame_no, n_gpu_draws, (unsigned long long)n_gpu_indices, n_fallback, n_async_skips, n_readbacks, nshaders, npipelines); n_readbacks = 0; n_gpu_indices = 0; if (!hitch_log()) n_async_skips = 0;
+ 		for (int i = 0; i < n_fallback_why; i++) fprintf(stderr, "%s %u %s", i ? "," : ":", fallback_why[i].n, fallback_why[i].why);
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -185,6 +185,17 @@
+     pthread_mutex_unlock(&mx);
+ }
+ #endif
++
++/* Renderer pass reasons: counts and static internal reason labels only.
++ * PassCount is collected on the render thread; no renderer calls under mx. */
++static char gpu_pass_detail[1024];
++static uint64_t gpu_pass_serial, gpu_pass_written, gpu_pass_at;
++void metrics_set_gpu_pass_detail(const char *line) {
++    pthread_mutex_lock(&mx);
++    snprintf(gpu_pass_detail,sizeof gpu_pass_detail,"%s",line);
++    gpu_pass_serial++;gpu_pass_at=now_us();
++    pthread_mutex_unlock(&mx);
++}
+ 
+ /* the overlay menu's Performance page ("show fps"): the same number the title bar and the F1
+  * overlay already show, as a plain double instead of a drawn line */
+@@ -553,6 +564,11 @@
+         }
+     }
+ #endif
++	if(gpu_pass_serial!=gpu_pass_written && gpu_pass_at>=plog_t0) {
++        gpu_pass_written=gpu_pass_serial;
++        int c=fprintf(plog,"# gpu-pass-v1 t_s=%.1f %s\n",(gpu_pass_at-plog_t0)/1e6,gpu_pass_detail);
++        if(c>0)plog_bytes+=(unsigned long)c;
++    }
+ 	const MetricsSnapshot *p = &snap; const int m = p->machine;
+ 	int n = fprintf(plog, "%.1f,%.1f,%.2f,%.2f,%.2f,%.1f,%.2f,%.1f,%.2f,%.2f,%u,%u,%u,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.1f,%.0f,%u,%u,%s,%dx%d",   /* (no newline: the renderer breakdown follows) */
+ 	            (now - plog_t0) / 1e6, p->fps, p->frame_ms_avg, p->frame_ms_max, low1_ms, m ? p->low1_fps : -1.0f, p->speed, p->window_fps, p->render_ms, p->present_ms,
+--- a/runtime/core/metrics.h
++++ b/runtime/core/metrics.h
+@@ -109,6 +109,8 @@
+  * the numbers above, in <game folder>/perflog/perf-<date>-<time>.csv, a new file per run, capped at 8 MB. Only numbers
+  * and the machine's own names (CPU, GPU, renderer, resolution): no game data, no paths. */
+ int metrics_perflog_on(void);
++/* Bounded, static renderer split-reason text from pass_count.h; perf log comment only. */
++void metrics_set_gpu_pass_detail(const char *line);
+ void metrics_perflog_set(int on);   /* the menu's toggle (the caller saves the setting "perf_log") */
+ int metrics_perflog_path(char *buf, int n);   /* "perflog/<file>" of the current file once it exists (0: none yet) */
+ int metrics_costs_wanted(void);   /* the renderer should collect its per-frame costs: the full overlay or the log */

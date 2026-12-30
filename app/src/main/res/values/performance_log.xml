@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="perf_help">Off by default. On next launch, record local performance data even with the FPS overlay off. Reports include complete guest-frame intervals, session FPS statistics and device readings; native shader/pipeline build and wait data is included when available. Export from Capture &amp; diagnostics or Saved performance reports. Up to 12 sessions per profile/game; no automatic deletion.</string>
+    <string name="perf_external">Local performance capture is available for hosted Vita Native sessions only.</string>
+    <string name="perf_saved_reports">Saved performance reports</string>
+    <string name="perf_no_reports">No saved performance reports for this profile and game.</string>
+    <string name="perf_unavailable">Performance recording or export unavailable. Check report storage.</string>
+    <string name="perf_limit">Performance capture reached its storage limit or could not write. The recorded prefix is preserved.</string>
+    <string name="perf_enable_first">Enable Record performance log in Graphics &gt; Advanced, then relaunch the game.</string>
+    <string name="perf_exported">Performance report exported.</string>
+    <string name="perf_export_failed">Could not export the performance report.</string>
+    <string name="perf_trace_insufficient">Collect at least 100 continuous guest frame intervals with performance logging enabled.</string>
+</resources>

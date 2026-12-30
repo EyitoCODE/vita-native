@@ -18,19 +18,21 @@ import java.util.regex.Pattern;
 /** Scope is derived from app-owned roots and exact names, never from a UI-provided path. */
 final class FreeSpaceFiles {
     static final String GENERATION_TITLE = "PCSE00240";
+    static final String PREPARED_OBJECTS = "prepared-objects-v1";
     static final String OBJECT_LOCK = "guest-objects.access.lock";
-    private static final String BOOT_FILE = ".vita-native-work-boot-v1";
+    static final String BOOT_FILE = ".vita-native-work-boot-v1";
     private static final LinkOption[] NOFOLLOW = { LinkOption.NOFOLLOW_LINKS };
     private static final Pattern TITLE = Pattern.compile("PCS[A-I][0-9]{5}");
     private static final Pattern PROFILE = Pattern.compile("[a-z0-9-]{1,64}");
     private static final Pattern STOCK = Pattern.compile("\\.build-[0-9]{1,20}");
     private static final Pattern PATCH = Pattern.compile("\\.patch-build-[0-9]{1,20}");
+    private static final Pattern PREPARED = Pattern.compile("\\.prepared-build-(PCS[A-I][0-9]{5})-[0-9]{1,20}");
     private static final Pattern OBJECT = Pattern.compile("[a-f0-9]{64}\\.o");
     private static final Pattern GENERATION = Pattern.compile("stock-v1\\.(?:bin|pending)");
     private static final int LIMIT = 100_000;
     private static final int DIRECT_LIMIT = 4096;
 
-    enum Kind { STOCK_TEMP, PATCH_TEMP, GRAPHICS, GENERATION, COMPILER }
+    enum Kind { STOCK_TEMP, PATCH_TEMP, PREPARED_TEMP, GRAPHICS, GENERATION, COMPILER }
     record Item(Kind kind, String title, String profile, String name, long bytes) {}
     record Catalog(List<Item> items, int protectedScratch, int unavailable) {
         long bytes() { return items.stream().mapToLong(Item::bytes).sum(); }
@@ -57,7 +59,8 @@ final class FreeSpaceFiles {
     /** Best-effort ownership evidence only; missing markers must never make a workspace eligible. */
     static void markWorkspace(Path work, Boot boot) throws IOException {
         if (!boot.valid() || !Files.isDirectory(work, NOFOLLOW)
-                || !(STOCK.matcher(name(work)).matches() || PATCH.matcher(name(work)).matches())) return;
+                || !(STOCK.matcher(name(work)).matches() || PATCH.matcher(name(work)).matches()
+                        || PREPARED.matcher(name(work)).matches())) return;
         Files.write(work.resolve(BOOT_FILE), (boot.count() + ":" + boot.elapsed() + ":" + boot.id()).getBytes(StandardCharsets.US_ASCII),
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
     }
@@ -68,6 +71,12 @@ final class FreeSpaceFiles {
         if (selectedTitle != null) checked(selectedTitle, TITLE);
         var items = new ArrayList<Item>();
         var status = new int[2];
+        for (Path work : directories(files, PREPARED)) {
+            String title = preparedOwner(name(work));
+            if (selectedTitle != null && !selectedTitle.equals(title)) continue;
+            if (!oldWorkspace(work)) status[0]++;
+            else add(items, status, Kind.PREPARED_TEMP, title, "", name(work), work, null);
+        }
         var stock = dir(files, "games");
         for (Path title : titleDirectories(stock, selectedTitle)) {
             collectWork(items, status, title, Kind.STOCK_TEMP, name(title), "", STOCK);
@@ -83,11 +92,19 @@ final class FreeSpaceFiles {
         }
         if (selectedTitle == null || GENERATION_TITLE.equals(selectedTitle))
             add(items, status, Kind.GENERATION, GENERATION_TITLE, "", "", dir(cache, "guest-generation"), GENERATION);
+        for (Path title : titleDirectories(dir(cache, PREPARED_OBJECTS), selectedTitle))
+            add(items, status, Kind.COMPILER, name(title), "", "", title, OBJECT);
         if (selectedTitle == null)
             add(items, status, Kind.COMPILER, "", "", "", dir(cache, "guest-objects"), OBJECT);
         items.sort(Comparator.comparing(Item::title).thenComparing(Item::kind)
                 .thenComparing(Item::profile).thenComparing(Item::name));
         return new Catalog(List.copyOf(items), status[0], status[1]);
+    }
+
+    private static String preparedOwner(String name) throws IOException {
+        var match = PREPARED.matcher(name);
+        if (!match.matches()) throw new IOException("Invalid prepared workspace.");
+        return match.group(1);
     }
 
     private void collectWork(List<Item> out, int[] status, Path root, Kind kind, String title,
@@ -139,9 +156,15 @@ final class FreeSpaceFiles {
                 filesOnly = GENERATION;
             }
             case COMPILER -> {
-                if (!item.title().isEmpty()) throw new IOException("Unknown cache owner.");
-                path = dir(cache, "guest-objects");
+                path = item.title().isEmpty() ? dir(cache, "guest-objects")
+                        : dir(cache, PREPARED_OBJECTS, checked(item.title(), TITLE));
                 filesOnly = OBJECT;
+            }
+            case PREPARED_TEMP -> {
+                if (!preparedOwner(item.name()).equals(item.title()) || !item.profile().isEmpty())
+                    throw new IOException("Prepared workspace owner changed.");
+                path = dir(files, item.name());
+                if (path != null && !oldWorkspace(path)) throw new IOException("Protected prepared workspace.");
             }
             case STOCK_TEMP, PATCH_TEMP -> {
                 String title = checked(item.title(), TITLE);
@@ -164,7 +187,13 @@ final class FreeSpaceFiles {
 
     private static long clearTree(Path path, Pattern only) throws IOException {
         Tree plan = tree(path, only);
-        for (Path entry : plan.deletionOrder()) Files.deleteIfExists(entry);
+        // Keep workspace ownership evidence until every other child is gone.
+        Path marker = path.resolve(BOOT_FILE);
+        for (Path entry : plan.deletionOrder()) {
+            if (entry.equals(marker)) continue;
+            if (entry.equals(path) && plan.deletionOrder().contains(marker)) Files.deleteIfExists(marker);
+            Files.deleteIfExists(entry);
+        }
         return plan.bytes();
     }
 

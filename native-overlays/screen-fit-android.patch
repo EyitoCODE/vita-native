@@ -1,0 +1,228 @@
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -41,6 +41,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
++#ifdef __ANDROID__
++#include <math.h>
++#include <jni.h>
++#endif
+ #include <unistd.h>
+ #include "rt.h"
+ #include "hle.h"
+@@ -457,6 +461,26 @@
+  * Only for a game whose conf declares such a hook (RECOMP_ASPECT_HOOK=1 in its RUN_ENV): without one the
+  * picture would only be stretched. 1 = native (960:544, 1.765:1). */
+ static volatile uint32_t win_pw, win_ph;   /* the swapchain's size in pixels, as the present loop last saw it */
++#ifdef __ANDROID__
++/* The view layout and fixed-size output surface can have different aspect
++ * ratios. Publish the actual visible view extent as one atomic word. */
++static uint64_t screen_viewport;
++JNIEXPORT void JNICALL Java_dev_vitanative_library_ScreenFit_nativeViewport(JNIEnv *env, jclass cls, jint w, jint h) {
++	(void)env; (void)cls;
++	uint64_t packed = w > 0 && h > 0 && w <= 32768 && h <= 32768
++		? ((uint64_t)(uint32_t)w << 32) | (uint32_t)h : 0;
++	__atomic_store_n(&screen_viewport, packed, __ATOMIC_RELAXED);
++}
++static int screen_fit_enabled(void) {
++	const char *fit = getenv("VITANATIVE_SCREEN_FIT");
++	return fit && (!strcmp(fit, "fit") || !strcmp(fit, "stretch") || !strcmp(fit, "fill"));
++}
++static float screen_view_aspect(float fallback) {
++	uint64_t packed = __atomic_load_n(&screen_viewport, __ATOMIC_RELAXED);
++	uint32_t w = (uint32_t)(packed >> 32), h = (uint32_t)packed;
++	return w && h ? (float)w / h : fallback;
++}
++#endif
+ int window_aspect_supported(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_ASPECT_HOOK"); v = e && *e == '1'; } return v; }
+ float window_aspect_widen(void) {
+ 	if (!window_aspect_supported()) return 1.0f;
+@@ -465,7 +489,7 @@
+ 	const float native = 960.0f / 544.0f;
+ 	float a = !strcmp(b, "21:9") ? 21.0f / 9.0f : !strcmp(b, "32:9") ? 32.0f / 9.0f
+ 	        : !strcmp(b, "16:10") ? 16.0f / 10.0f : !strcmp(b, "3:2") ? 3.0f / 2.0f
+-	        : !strcmp(b, "4:3") ? 4.0f / 3.0f : 0;
++	        : !strcmp(b, "4:3") ? 4.0f / 3.0f : !strcmp(b, "16:9") ? 16.0f / 9.0f : 0;
+ 	static float custom = -1.0f;
+     if (custom < 0) {
+         const char *ratio = getenv("VITA_RATIO");
+@@ -476,11 +500,86 @@
+         b[0] = 0;
+     }
+     int explicit_ratio = a > 0;   /* only an explicit ratio may be narrower than native */
+-	if (!strcmp(b, "window") && win_pw && win_ph) a = (float)win_pw / (float)win_ph;
++	if (!strcmp(b, "window") && win_pw && win_ph) {
++		a = (float)win_pw / (float)win_ph;
++#ifdef __ANDROID__
++		if (screen_fit_enabled()) a = screen_view_aspect(a);
++#endif
++	}
+ 	float k = a > 0 ? a / native : 1.0f;
+ 	if (!explicit_ratio && k < 1.02f) k = 1.0f;
+ 	return k < 0.75f ? 0.75f : k > 2.5f ? 2.5f : k;
+ }
++#ifdef __ANDROID__
++typedef struct {
++	float sx, sy, sw, sh, dx, dy, dw, dh;
++	int valid;
++} ScreenRect;
++/* Both structs are only accessed on the SDL window thread. Events use the
++ * last successfully submitted picture; markers for the current command use
++ * its own geometry. Store fractions, not a particular swapchain resolution. */
++static ScreenRect screen_last, screen_draw;
++static int screen_drawing;
++static const ScreenRect *screen_touch_rect(void) {
++	return screen_drawing ? &screen_draw : &screen_last;
++}
++static int screen_env_int(const char *key, int lo, int hi, int fallback) {
++	const char *v = getenv(key); char *end = NULL;
++	if (!v || !*v) return fallback;
++	long n = strtol(v, &end, 10);
++	return end && !*end && n >= lo && n <= hi ? (int)n : fallback;
++}
++static float screen_picture_aspect(float view_aspect) {
++	const float native = 960.0f / 544.0f;
++	/* Camera hook projection and the displayed shape must agree. Without a
++	 * title hook a requested aspect changes presentation only, not FOV. */
++	if (window_aspect_supported()) return native * window_aspect_widen();
++	const char *v = getenv("VITANATIVE_SCREEN_RATIO");
++	if (!v || !*v || !strcmp(v, "native")) return native;
++	if (!strcmp(v, "window")) return fminf(4.41f, fmaxf(1.324f, view_aspect));
++	char *end = NULL; float r = strtof(v, &end);
++	return end && !*end && isfinite(r) && r >= 1.323f && r <= 4.412f ? r : native;
++}
++static float bound(float v, float lo, float hi) { return fminf(hi, fmaxf(lo, v)); }
++static void screen_adjust_rect(float ww, float wh, float sw, float sh,
++                          float *sx, float *sy, float *sw_out, float *sh_out,
++                          float *dx, float *dy, float *dw, float *dh) {
++	/* Use logical view proportions and convert back to swapchain pixels.
++	 * SDL's surface may be independently fixed to a different buffer size. */
++	float va = screen_view_aspect(ww / wh);
++	float vw = wh * va, vh = wh, aspect = screen_picture_aspect(va);
++	float fw = vw, fh = vh;
++	if (aspect_mode != ASPECT_STRETCH) {
++		float fit = fminf(vw / aspect, vh);
++		if (aspect_mode == ASPECT_FILL) fit = fmaxf(vw / aspect, vh);
++		fw = aspect * fit; fh = fit;
++	}
++	static int zoom = 0, xp, yp;
++	if (!zoom) {
++		zoom = screen_env_int("VITANATIVE_SCREEN_ZOOM", 50, 200, 100);
++		xp = screen_env_int("VITANATIVE_SCREEN_X", -100, 100, 0);
++		yp = screen_env_int("VITANATIVE_SCREEN_Y", -100, 100, 0);
++	}
++	fw *= zoom / 100.0f; fh *= zoom / 100.0f;
++	/* On an axis with extra margin, align within it; on an overfull axis,
++	 * pan across the crop. No hidden negative blit destination or extra gap. */
++	float left = (vw - fw) * 0.5f + fabsf(vw - fw) * xp / 200.0f;
++	float top = (vh - fh) * 0.5f + fabsf(vh - fh) * yp / 200.0f;
++	float l = bound(left, 0, vw), r = bound(left + fw, 0, vw);
++	float t = bound(top, 0, vh), b = bound(top + fh, 0, vh);
++	float x0 = bound(roundf((l - left) / fw * sw), 0, sw - 1);
++	float y0 = bound(roundf((t - top) / fh * sh), 0, sh - 1);
++	float x1 = bound(roundf((r - left) / fw * sw), x0 + 1, sw);
++	float y1 = bound(roundf((b - top) / fh * sh), y0 + 1, sh);
++	float d0 = bound(roundf(l / vw * ww), 0, ww - 1);
++	float e0 = bound(roundf(t / vh * wh), 0, wh - 1);
++	float d1 = bound(roundf(r / vw * ww), d0 + 1, ww);
++	float e1 = bound(roundf(b / vh * wh), e0 + 1, wh);
++	*sx = x0; *sy = y0; *sw_out = x1 - x0; *sh_out = y1 - y0;
++	*dx = d0; *dy = e0; *dw = d1 - d0; *dh = e1 - e0;
++}
++#endif
++
+ /* the visible source sub-rect (sx,sy,sw,sh: fit/stretch show it all; fill crops it, centred, to the
+  * window's own aspect) and where it lands in the window (dx,dy,dw,dh) -- source and window sizes in
+  * any consistent unit (window points for mouse_to_touch's 960x544; actual texture pixels, which may
+@@ -489,6 +588,12 @@
+ static void present_rect(float ww, float wh, float sw, float sh,
+                           float *sx, float *sy, float *sw_out, float *sh_out,
+                           float *dx, float *dy, float *dw, float *dh) {
++#ifdef __ANDROID__
++	if (screen_fit_enabled() && ww >= 1 && wh >= 1 && sw >= 1 && sh >= 1) {
++		screen_adjust_rect(ww, wh, sw, sh, sx, sy, sw_out, sh_out, dx, dy, dw, dh);
++		return;
++	}
++#endif
+ 	switch (aspect_mode) {
+ 	case ASPECT_STRETCH:
+ 		*sx = 0; *sy = 0; *sw_out = sw; *sh_out = sh;
+@@ -516,6 +621,18 @@
+ static int mouse_to_touch(float mx, float my, int clamp, int *tx, int *ty) {
+ 	int w = 0, h = 0; SDL_GetWindowSize(win, &w, &h);
+ 	if (w <= 0 || h <= 0) return 0;
++#ifdef __ANDROID__
++	if (screen_fit_enabled()) {
++		const ScreenRect *rect = screen_touch_rect();
++		if (!rect->valid) return 0;
++		float u = (mx / w - rect->dx) / rect->dw, v = (my / h - rect->dy) / rect->dh;
++		if (!clamp && (u < 0 || u >= 1 || v < 0 || v >= 1)) return 0;
++		u = bound(u, 0, 0.9999f); v = bound(v, 0, 0.9999f);
++		*tx = (int)bound((rect->sx + u * rect->sw) * 1920.f, 0, 1919);
++		*ty = (int)bound((rect->sy + v * rect->sh) * 1088.f, 0, 1087);
++		return 1;
++	}
++#endif
+ 	float sx, sy, sw, sh, dx, dy, dw, dh;
+ 	present_rect((float)w, (float)h, 960.f, 544.f, &sx, &sy, &sw, &sh, &dx, &dy, &dw, &dh);
+ 	float u = (mx - dx) / dw, v = (my - dy) / dh;
+@@ -530,6 +647,15 @@
+  * are the same space) to window points */
+ static void touch_to_point(int tx, int ty, float *x, float *y) {
+ 	int w = 0, h = 0; SDL_GetWindowSize(win, &w, &h);
++#ifdef __ANDROID__
++	if (screen_fit_enabled()) {
++		const ScreenRect *rect = screen_touch_rect();
++		if (!rect->valid || w <= 0 || h <= 0) { *x = -1; *y = -1; return; }
++		*x = (rect->dx + (tx / 1920.f - rect->sx) / rect->sw * rect->dw) * w;
++		*y = (rect->dy + (ty / 1088.f - rect->sy) / rect->sh * rect->dh) * h;
++		return;
++	}
++#endif
+ 	float sx, sy, sw, sh, dx, dy, dw, dh;
+ 	present_rect((float)w, (float)h, 960.f, 544.f, &sx, &sy, &sw, &sh, &dx, &dy, &dw, &dh);
+ 	*x = dx + (tx * 0.5f - sx) / sw * dw; *y = dy + (ty * 0.5f - sy) / sh * dh;
+@@ -1543,6 +1669,9 @@
+ 	 * (gfx_gpu.c) reads "render_scale": the environment doesn't override these two, there being no
+ 	 * scripted test that cares what the window looks like */
+ 	{ char b[16]; settings_str("aspect", "fit", b, sizeof b);
++#ifdef __ANDROID__
++	  if (screen_fit_enabled()) snprintf(b, sizeof b, "%s", getenv("VITANATIVE_SCREEN_FIT"));
++#endif
+ 	  aspect_mode = !strcmp(b, "stretch") ? ASPECT_STRETCH : !strcmp(b, "fill") ? ASPECT_FILL : ASPECT_FIT; }   /* window_set_aspect also saves: read it in directly instead, nothing changed yet */
+ #ifdef __ANDROID__
+ 	SDL_SetWindowFullscreen(win, true);   /* (a device: the whole screen, the system bars hidden -- no window to have) */
+@@ -2113,12 +2242,21 @@
+ 			SDL_EndGPUCopyPass(cp);
+ 		}
+ 		const int has_picture = got_swap && swap && (gsrc || src_tex);
++#ifdef __ANDROID__
++		screen_drawing = 0; screen_draw.valid = 0;
++#endif
+ 		if (has_picture) {
+ 			/* the 960x544-aspect frame inside the (resizable) window, in whichever aspect mode the
+ 			 * overlay's Display page picked (present_rect, above: fit/stretch/fill) */
+ 			uint32_t sw = gsrc ? gw : stw, sh = gsrc ? gh : sth;
+ 			float px, py, pw2, ph2, dx, dy, dw, dh;
+ 			present_rect((float)ww, (float)wh, (float)sw, (float)sh, &px, &py, &pw2, &ph2, &dx, &dy, &dw, &dh);
++#ifdef __ANDROID__
++			if (screen_fit_enabled() && sw && sh && ww && wh && pw2 >= 1 && ph2 >= 1 && dw >= 1 && dh >= 1) {
++				screen_draw = (ScreenRect){ px/sw, py/sh, pw2/sw, ph2/sh, dx/ww, dy/wh, dw/ww, dh/wh, 1 };
++				screen_drawing = 1;
++			}
++#endif
+ 			/* a frame with mip levels (window_present_gpu): the smallest level still at least the size it is
+ 			 * drawn at, so the last linear step shrinks by under 2x */
+ 			extern uint32_t post_scale_level(uint32_t, float, float, float, float);
+@@ -2167,6 +2305,10 @@
+ 			overlay_marks(cmd, swap, ww, wh, dt, mk, nm, rear);
+ 		}
+ 		SDL_GPUFence *submitted = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
++#ifdef __ANDROID__
++		if (submitted && screen_draw.valid) screen_last = screen_draw;
++		screen_drawing = 0;
++#endif
+ 		frame_fence[frame_fi] = submitted; frame_fi = (frame_fi + 1) % 3;   /* vsync via the swapchain paces this loop; the fence is for the poll above, frames_in_flight on */
+ 		if (!submitted && !submit_error_logged) {
+ 			fprintf(stderr, "    window: GPU frame submission failed: %s\n", SDL_GetError());

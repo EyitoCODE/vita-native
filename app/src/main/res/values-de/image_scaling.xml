@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spatial_title">Bildskalierung</string>
+    <string name="spatial_native">Native Ausgabe (automatisch)</string>
+    <string name="spatial_nearest">Nächster Nachbar</string>
+    <string name="spatial_bilinear">Bilinear</string>
+    <string name="spatial_bicubic">Bikubisch</string>
+    <string name="spatial_fsr1">AMD FSR 1.0 (räumlich)</string>
+    <string name="spatial_help">Nativ nutzt den ursprünglichen Ausgabepfad. Nächster Nachbar behält harte Pixelkanten; bilinear glättet sie. Bikubisch und FSR 1.0 vergrößern das fertige Bild. FSR 1.0 ist nicht das temporale FSR 3.1; bei aktivem temporalem FSR wird normal skaliert. Render- und Ausgabeauflösung bleiben unabhängig.</string>
+    <string name="spatial_unavailable">Diese Laufzeit nutzt die native Ausgabe. Nächster Nachbar, bilinear, bikubisch und FSR 1.0 benötigen einen neu erstellten und geprüften nativen Renderer. Gespeicherte Einstellungen bleiben für kompatible Builds erhalten.</string>
+    <string name="spatial_external">Eigenständige Spiele nutzen ihre eigene Ausgabeskalierung.</string>
+    <string name="spatial_sharpen_help">0 % deaktiviert zusätzliches Schärfen. Höhere Werte können Kanten und Rauschen verstärken. CAS wird für normale Skalierung verwendet, FSR 1.0 nutzt RCAS, wenn verfügbar. Temporales FSR-Schärfen hat Vorrang.</string>
+</resources>

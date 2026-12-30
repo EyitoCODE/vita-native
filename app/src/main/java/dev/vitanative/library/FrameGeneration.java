@@ -37,17 +37,28 @@ public final class FrameGeneration {
     private static final int MAX_PENDING = 4;
     private static String engine;
     private static boolean adaptive;
-    private static boolean protectText, conserving;
-    static synchronized void setConserving(boolean enabled) {
-        conserving = enabled;
-        if (owner == null) return;
-        try { NativeBridge.setProtection(protectText, enabled); }
-        catch (UnsatisfiedLinkError olderRenderer) { /* No optional protection API. */ }
+    private static int liveOutputCap=-1;
+    /** Do not assume a launch-time setter is safe while the optional native
+     * renderer's worker is active. A verified separate capability is required. */
+    static synchronized int quickOutputCap(Context c) {
+        if (worker==null || liveOutputCap<0 || !outputLimitAvailable(c)) return -1;
+        try(var in=c.getAssets().open("nativ/fg-live-output-cap-v1.txt")){
+            byte[] bytes=StreamReads.read(in,65);
+            return bytes.length<=64 && "VITANATIVE_FG_LIVE_OUTPUT_CAP_V1".equals(new String(bytes,java.nio.charset.StandardCharsets.US_ASCII).trim())
+                    ?liveOutputCap:-1;
+        }catch(IOException|RuntimeException unavailable){return -1;}
+    }
+    static synchronized boolean requestQuickOutputCap(Context c,int fps) {
+        if(quickOutputCap(c)<0 || !FrameLimitPolicy.validCap(fps))return false;
+        try {
+            if(!NativeBridge.setOutputFpsLimit(fps))return false;
+            liveOutputCap=fps;
+            return true;
+        }catch(UnsatisfiedLinkError|RuntimeException unavailable){return false;}
     }
     private static boolean slotTelemetry;
     static synchronized String engineName() {
         if (worker == null) return "Off";
-        if (conserving) return engine + " (power guard)";
         if (adaptive && NativeBridge.adaptivePaused()) return engine + " (bypass)";
         if (slotTelemetry) {
             try {
@@ -59,10 +70,19 @@ public final class FrameGeneration {
         return engine;
     }
     private static long lastFlip, lastSubmission;
-    private static boolean trackFlips;
-    static synchronized long[] counters() {
-        return worker == null ? null : new long[]{NativeBridge.getGeneratedFrameCount(),
-                NativeBridge.getPostedFrameCount()};
+    private static boolean trackFlips, postedTelemetry;
+    private static long counterSession;
+    record CounterSample(long session, long generated, long posted, boolean generatedPosted) {}
+    static synchronized CounterSample counters() {
+        if (worker == null) return null;
+        try {
+            long total = NativeBridge.getPostedFrameCount();
+            if (postedTelemetry) {
+                try { return new CounterSample(counterSession, NativeBridge.getGeneratedPostedFrameCount(), total, true); }
+                catch (UnsatisfiedLinkError olderRenderer) { postedTelemetry = false; }
+            }
+            return new CounterSample(counterSession, NativeBridge.getGeneratedFrameCount(), total, false);
+        } catch (RuntimeException | LinkageError unavailable) { return null; }
     }
     private record Pending(android.media.Image image, HardwareBuffer buffer) {
         void close() { buffer.close(); image.close(); }
@@ -75,10 +95,27 @@ public final class FrameGeneration {
 
     static boolean zeroAvailable(Context context) {
         try (var marker = context.getAssets().open("nativ/zerofg.txt")) {
-            return marker.read() == '1' && available(context);
-        } catch (IOException absent) {
+            return marker.read() == '1' && available(context)
+                    && context.getPackageManager().hasSystemFeature("android.hardware.vulkan.version", 0x403000);
+        } catch (IOException | RuntimeException absent) {
             return false;
         }
+    }
+
+    static boolean outputLimitAvailable(Context context) {
+        if (!available(context)) return false;
+        try (var marker = context.getAssets().open("nativ/fg-output-cap-v1.txt")) {
+            byte[] bytes = StreamReads.read(marker, 65);
+            return bytes.length <= 64 && "VITANATIVE_FG_OUTPUT_CAP_V1".equals(
+                    new String(bytes, java.nio.charset.StandardCharsets.US_ASCII).trim());
+        } catch (IOException | RuntimeException unavailable) { return false; }
+    }
+
+    private static Surface unsupported(Activity activity, View view, Surface display, int message) {
+        activity.getIntent().removeExtra("vita_lsfg");
+        activity.getIntent().removeExtra("vita_zerofg");
+        view.post(() -> Toast.makeText(activity, message, Toast.LENGTH_LONG).show());
+        return display;
     }
 
     private static Path cache(Context context) {
@@ -135,7 +172,13 @@ public final class FrameGeneration {
     public static synchronized Surface input(View view, Surface display) {
         if (!(view.getContext() instanceof Activity activity)) return display;
         boolean zero = activity.getIntent().getBooleanExtra("vita_zerofg", false);
-        if (!zero && (!activity.getIntent().getBooleanExtra("vita_lsfg", false) || !ready(activity))) return display;
+        boolean lossless = activity.getIntent().getBooleanExtra("vita_lsfg", false);
+        if (!zero && !lossless) return display;
+        if (zero ? !zeroAvailable(activity) : !available(activity) || !ready(activity))
+            return unsupported(activity, view, display, R.string.fg_unavailable_original);
+        int requestedCap = activity.getIntent().getIntExtra("vita_fg_output_cap", 0);
+        if (!FrameLimitPolicy.validCap(requestedCap) || requestedCap > 0 && !outputLimitAvailable(activity))
+            return unsupported(activity, view, display, R.string.fg_cap_unavailable_original);
         if (owner == view && reader != null) return reader.getSurface();
         int w = view.getWidth(), h = view.getHeight();
         if (view instanceof android.view.SurfaceView surface) {
@@ -173,15 +216,24 @@ public final class FrameGeneration {
                     case 5 -> 1.0f;
                     default -> quality ? 1.0f : 0.5f;
                 };
-                result = NativeBridge.initContext(cache(activity).resolve("active").toString(), w, h,
-                    multiplier, flow, !quality, false, false, false,
-                    false, 0, 1, 0, 1, 0, false, false, 0, 0, 0, 0, 0,
-                    false, 0, 0, 1, 0, 0, 0, 0.2f, 2f, 1f, 1);
+                result = NativeBridge.initLosslessInterpolation(cache(activity).resolve("active").toString(), w, h,
+                    multiplier, flow, quality);
             }
             if (result != 0) throw new IllegalStateException("Vulkan initialization " + result);
-            protectText = activity.getIntent().getIntExtra("vita_protect_text", 0) == 2;
-            setConserving(activity.getIntent().getIntExtra("vita_power_guard", 0) == 2
-                    && GraphicsPolicy.constrained(activity));
+            // This setter controls only the interpolation output scheduler.
+            // Unsupported saved limits must not silently become uncapped interpolation.
+            try {
+                boolean accepted=NativeBridge.setOutputFpsLimit(requestedCap);
+                liveOutputCap=accepted?requestedCap:-1;
+                if (!accepted && requestedCap != 0)
+                    throw new IllegalStateException("Frame generation output limit rejected.");
+            } catch (UnsatisfiedLinkError olderRenderer) {
+                liveOutputCap=-1;
+                if (requestedCap != 0) throw olderRenderer;
+            }
+            boolean protectText = activity.getIntent().getIntExtra("vita_protect_text", 0) == 2;
+            try { NativeBridge.setTextProtection(protectText); }
+            catch (UnsatisfiedLinkError olderRenderer) { /* No optional text protection API. */ }
             if (protectText || activity.getIntent().getBooleanExtra("vita_fg_cuts", false)) {
                 try {
                     NativeBridge.setAntiArtifacts(true);
@@ -207,6 +259,8 @@ public final class FrameGeneration {
             worker = new HandlerThread(zero ? "vita-zerofg" : "vita-lsfg");
             engine = (zero ? "ZeroFG" : "LSFG") + " " + multiplier + "× " + (quality ? "Quality" : "Performance");
             slotTelemetry = true;
+            postedTelemetry = true;
+            counterSession++;
             lastFlip = lastSubmission = 0;
             trackFlips = true;
             worker.start();
@@ -216,11 +270,7 @@ public final class FrameGeneration {
         } catch (RuntimeException | LinkageError failure) {
             Log.w(TAG, "Using original game frames", failure);
             stop(view);
-            activity.getIntent().removeExtra("vita_lsfg");
-            activity.getIntent().removeExtra("vita_zerofg");
-            view.post(() -> Toast.makeText(activity, "Frame generation unavailable. Using original frames.",
-                    Toast.LENGTH_LONG).show());
-            return display;
+            return unsupported(activity, view, display, R.string.fg_unavailable_original);
         }
     }
 
@@ -263,6 +313,7 @@ public final class FrameGeneration {
 
     public static synchronized void stop(View view) {
         if (owner != view) return;
+        liveOutputCap=-1;
         if (displays != null && refreshListener != null) displays.unregisterDisplayListener(refreshListener);
         displays = null;
         refreshListener = null;
@@ -270,8 +321,12 @@ public final class FrameGeneration {
         try {
             Log.i(TAG, "Generated " + NativeBridge.getGeneratedFrameCount()
                     + ", posted " + NativeBridge.getPostedFrameCount());
+        } catch (RuntimeException | LinkageError unavailable) {
+            Log.w(TAG, "Renderer counters unavailable", unavailable);
+        }
+        try {
             NativeBridge.destroyContext();
-        } catch (LinkageError unavailable) {
+        } catch (RuntimeException | LinkageError unavailable) {
             Log.w(TAG, "Renderer unavailable", unavailable);
         } finally {
             for (var entry : pending) entry.close();

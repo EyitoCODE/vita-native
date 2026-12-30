@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_rebuild_title">Rebuild game with saved settings?</string>
+    <string name="settings_rebuild_message">Compiler optimization, profile-guided layout or build-time shader changes affect the compiled game. The existing game files and compatible generated sources can be reused. Rebuild Now ends this session and opens the verified build review; save your progress in the game first. Rebuild Later keeps the current playable build.</string>
+    <string name="settings_rebuild_now">Rebuild Now</string>
+    <string name="settings_rebuild_later">Rebuild Later</string>
+    <string name="settings_rebuild_unavailable">Your build settings are saved, but this build cannot currently be safely recompiled. Keep playing the existing build and review the saved settings from the library.</string>
+    <string name="settings_rebuild_stale">The reviewed game, profile or build settings changed. Nothing was rebuilt.</string>
+</resources>

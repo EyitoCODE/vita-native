@@ -1,0 +1,19 @@
+--- a/runtime/gfx/gfx_dispatch.c
++++ b/runtime/gfx/gfx_dispatch.c
+@@ -132,7 +132,15 @@
+  * samples, rows as the depth surface declares them; an old capture (no render target size)
+  * takes the depth stride for both, its rows being whole */
+ static const GfxTarget *scene_dims(const GfxTarget *t, GfxTarget *tmp) {
+-	if (t->data || !t->depth || !t->ds_data || t->width) return t;
++	/* A 1x1 dummy colour descriptor with no backing memory must not size
++	 * a larger depth-only render target. A genuine 1x1 RT can have padded
++	 * depth stride; preserve it. Old captures lack the actual RT size. */
++	const int dummy = t->width == 1 && t->height == 1 &&
++	                  ((t->rt_width && t->rt_height)
++	                   ? (t->rt_width > 1 || t->rt_height > 1 ||
++	                      (!t->scale_mode && (t->ms_x > 1 || t->ms_y > 1)))
++	                   : (!t->rt_width && !t->rt_height && t->ds_stride > 1));
++	if (t->data || !t->depth || !t->ds_data || (t->width && !dummy)) return t;
+ 	*tmp = *t;
+ 	uint32_t sx = t->ms_x && !t->scale_mode ? t->ms_x : 1, sy = t->ms_y && !t->scale_mode ? t->ms_y : 1;
+ 	tmp->width = t->rt_width ? t->rt_width * sx : t->ds_stride;

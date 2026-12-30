@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="post_processing_policy">No additional finished-frame effects or user-imported post-processing shaders. Upscaling, sharpening and supported anti-aliasing remain available.</string>
+    <string name="post_title_scene">This is an existing title-specific 3D scene hook, not a general finished-frame effect. Only compatible game builds expose it.</string>
+    <string name="post_lossless_only">Use your own Steam Lossless Scaling DLL for frame generation only. Its converted interpolation shaders are kept; this does not import custom post-processing effects.</string>
+    <string name="post_lossless_converting">Converting and verifying Lossless Scaling interpolation shaders.</string>
+    <string name="post_lossless_error">Lossless Scaling frame-generation shader import failed</string>
+</resources>

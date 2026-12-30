@@ -1,0 +1,393 @@
+--- a/runtime/core/apputil.c
++++ b/runtime/core/apputil.c
+@@ -209,17 +209,280 @@
+ 	if (fread(p, 1, SLOT_PARAM_SIZE, f)) {}
+ 	fclose(f); return 1;
+ }
+-static int slot_write(uint32_t id, uint32_t param) {   /* param: a guest SceAppUtilSaveDataSlotParam, or 0 to keep the slot's own; stamps the time */
+-	uint8_t p[SLOT_PARAM_SIZE];
+-	if (param) memcpy(p, G(param), SLOT_PARAM_SIZE); else slot_read(id, p);
+-	time_t now = time(0); struct tm tm; localtime_r(&now, &tm);
+-	uint16_t dt[6] = {(uint16_t)(tm.tm_year + 1900), (uint16_t)(tm.tm_mon + 1), (uint16_t)tm.tm_mday, (uint16_t)tm.tm_hour, (uint16_t)tm.tm_min, (uint16_t)tm.tm_sec};
+-	memcpy(p + 0x30c, dt, sizeof dt); memset(p + 0x318, 0, 4);
+-	char dir[1024]; snprintf(dir, sizeof dir, "%s/savedata0", fs_root()); mkdir(dir, 0755);
+-	char m[1024]; slot_marker(id, m, sizeof m);
+-	FILE *f = fopen(m, "wb"); if (!f) return -1;
+-	fwrite(p, 1, SLOT_PARAM_SIZE, f); fclose(f);
+-	return 0;
++/* Host I/O must never report a successful guest save after an actual write error. */
++static uint32_t save_error(int err) {
++    if (err == ENOSPC) return 0x80100643u; /* SCE_APPUTIL_ERROR_SAVEDATA_NO_SPACE_FS */
++#ifdef EDQUOT
++    if (err == EDQUOT) return 0x80100642u; /* SCE_APPUTIL_ERROR_SAVEDATA_NO_SPACE_QUOTA */
++#endif
++    if (err == EACCES || err == EPERM || err == EROFS) return 0x80100605u; /* NO_PERMISSION */
++    return 0x80100600u; /* PARAMETER: existing generic AppUtil failure */
++}
++static int save_mkdir(const char *p) {
++    if (mkdir(p, 0755) == 0) return 0;
++    if (errno != EEXIST) return -1;
++    struct stat st;
++    if (stat(p, &st) != 0) return -1;
++    if (S_ISDIR(st.st_mode)) return 0;
++    errno = ENOTDIR; return -1;
++}
++static int save_root(char *dir, size_t cap) {
++    int n = snprintf(dir, cap, "%s/savedata0", fs_root());
++    if (n < 0 || (size_t)n >= cap) { errno = ENAMETOOLONG; return -1; }
++    return save_mkdir(dir);
++}
++/* Normalize Vita path separators and redundant "."/slashes without allowing a
++ * guest path to leave its trusted savedata0 mount. Validate the whole path
++ * before mkdir so a rejected path cannot cause any directory side effects. */
++static int save_relative(const char *path, char *out, size_t cap, int directory) {
++    if (!path) { errno=EINVAL; return -1; }
++    size_t len=strnlen(path,1024);
++    if (len==1024) { errno=ENAMETOOLONG;return -1; }
++    size_t n=0; const char *p=path;
++    while (*p) {
++        while (*p=='/' || *p=='\\') ++p;
++        const char *q=p;
++        while (*q && *q!='/' && *q!='\\') ++q;
++        size_t k=(size_t)(q-p);
++        if (!k) break;
++        if (k==1 && *p=='.') {if(!directory && !*q){errno=EINVAL;return -1;}p=q;continue;}
++        if (k==2 && p[0]=='.' && p[1]=='.') {errno=EINVAL;return -1;}
++        if (memchr(p,':',k) || k>255 || n+k+1+(n!=0)>cap) {errno=EINVAL;return -1;}
++        if(n)out[n++]='/';
++        memcpy(out+n,p,k);n+=k;p=q;
++    }
++    if (!directory && (!n || (len && (path[len-1]=='/'||path[len-1]=='\\')))) {errno=EINVAL;return -1;}
++    out[n]=0;return 0;
++}
++/* Windows retains its pre-existing trusted-path mechanics; POSIX operations
++ * are confined by held directory descriptors, following only the app-owned
++ * savedata0 mount itself (which may legitimately be a symlink). */
++#ifdef _WIN32
++#define SAVE_STAT(d,n,s) lstat((n),(s))
++#define SAVE_OPEN(d,n,f,m) open((n),(f),(m))
++#define SAVE_RENAME(d,a,b) rename((a),(b))
++#define SAVE_UNLINK(d,n) unlink(n)
++static void save_parent_close(int d) {(void)d;}
++#else
++#define SAVE_STAT(d,n,s) fstatat((d),(n),(s),AT_SYMLINK_NOFOLLOW)
++#define SAVE_OPEN(d,n,f,m) openat((d),(n),(f)|O_CLOEXEC,(m))
++#define SAVE_RENAME(d,a,b) renameat((d),(a),(d),(b))
++#define SAVE_UNLINK(d,n) unlinkat((d),(n),0)
++static void save_parent_close(int d) { if(d>=0) {int e=errno;close(d);errno=e;} }
++#endif
++static int save_locate(const char *root,const char *path,int make,int directory,int *parent,char *leaf,size_t cap) {
++    char relative[1024];
++    if(save_relative(path,relative,sizeof relative,directory)<0)return -1;
++    *parent=-1;
++#ifdef _WIN32
++    int n=snprintf(leaf,cap,"%s/%s",root,relative);
++    if(n<0||(size_t)n>=cap){errno=ENAMETOOLONG;return -1;}
++    if(make)for(char *q=leaf+strlen(root)+1;*q;++q)if(*q=='/'){
++        *q=0;int r=save_mkdir(leaf);*q='/';if(r<0)return -1;
++    }
++    return 0;
++#else
++    int fd=open(root,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
++    if(fd<0)return -1;
++    char *part=relative;
++    for(;;) {
++        char *sep=strchr(part,'/');
++        if(!sep) {
++            const char *name=*part?part:".";
++            if(strlen(name)>=cap){errno=ENAMETOOLONG;save_parent_close(fd);return -1;}
++            strcpy(leaf,name);*parent=fd;return 0;
++        }
++        *sep=0;
++        if(make&&mkdirat(fd,part,0755)<0&&errno!=EEXIST){save_parent_close(fd);return -1;}
++        int next=openat(fd,part,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
++        save_parent_close(fd);if(next<0)return -1;
++        fd=next;part=sep+1;
++    }
++#endif
++}
++static int save_dir_at(int parent,const char *leaf) {
++#ifdef _WIN32
++    (void)parent;return save_mkdir(leaf);
++#else
++    if(mkdirat(parent,leaf,0755)==0)return 0;
++    if(errno!=EEXIST)return -1;
++    struct stat st;
++    if(SAVE_STAT(parent,leaf,&st)<0)return -1;
++    if(S_ISDIR(st.st_mode))return 0;
++    errno=ENOTDIR;return -1;
++#endif
++}
++static int save_full_pwrite(int fd, const void *ptr, size_t size, off_t off) {
++    const uint8_t *p = ptr;
++    while (size) {
++        ssize_t n = pwrite(fd, p, size, off);
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0 || (size_t)n > size) { if (n >= 0) errno = EIO; return -1; }
++        p += n; size -= (size_t)n; off += n;
++    }
++    return 0;
++}
++/* Create a private sibling with the same creation mode as the old write path.
++ * O_EXCL prevents following an existing temp link. No data is committed until rename. */
++static int save_temp(int parent,const char *target, char *tmp, size_t cap, mode_t mode) {
++    static uint32_t seq;
++    for (unsigned i = 0; i < 32; ++i) {
++        unsigned serial = __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED);
++#ifdef _WIN32
++        (void)parent;
++        int n = snprintf(tmp, cap, "%s.tmp.%ld.%u", target, (long)getpid(), serial);
++#else
++        (void)target;
++        int n = snprintf(tmp, cap, ".vn-save-tmp-%ld.%u", (long)getpid(), serial);
++#endif
++        if (n < 0 || (size_t)n >= cap) { errno = ENAMETOOLONG; return -1; }
++        int fd = SAVE_OPEN(parent,tmp,O_WRONLY | O_CREAT | O_EXCL,mode);
++        if (fd >= 0 || errno != EEXIST) return fd;
++    }
++    return -1;
++}
++/* Preserve exactly the byte ranges not replaced by this guest operation. Bounded memory;
++ * existing sparse zero blocks remain holes in the fresh, zeroed sibling. */
++static int save_copy_range(int src, int dst, off_t from, off_t end) {
++    uint8_t data[32768];
++#if defined(SEEK_DATA) && defined(SEEK_HOLE)
++    int sparse = 1;
++#endif
++    while (from < end) {
++        off_t limit = end;
++#if defined(SEEK_DATA) && defined(SEEK_HOLE)
++        if (sparse) {
++            off_t next = lseek(src, from, SEEK_DATA);
++            if (next < 0) {
++                if (errno == ENXIO) return 0; /* the remainder is an unallocated hole */
++                if (errno == EINVAL || errno == ENOTSUP) sparse = 0;
++                else return -1;
++            } else if (next >= end) return 0;
++            else if (next < from) { errno = EIO; return -1; }
++            else {
++                from = next;
++                off_t hole = lseek(src, from, SEEK_HOLE);
++                if (hole < 0) {
++                    if (errno == EINVAL || errno == ENOTSUP) sparse = 0;
++                    else return -1;
++                } else if (hole <= from) { errno = EIO; return -1; }
++                else if (hole < limit) limit = hole;
++            }
++        }
++#endif
++        while (from < limit) {
++            size_t size = limit - from < (off_t)sizeof data ? (size_t)(limit - from) : sizeof data;
++            ssize_t n = pread(src, data, size, from);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) { if (!n) errno = EIO; return -1; }
++            int nonzero = 0; for (ssize_t i = 0; i < n; ++i) nonzero |= data[i];
++            if (nonzero && save_full_pwrite(dst, data, (size_t)n, from) < 0) return -1;
++            from += n;
++        }
++    }
++    return 0;
++}
++static int save_mode(int fd, mode_t mode) {
++#ifdef _WIN32
++    /* The existing Windows compatibility layer does not expose POSIX file modes. */
++    (void)fd; (void)mode; return 0;
++#else
++    return fchmod(fd, mode & 0777);
++#endif
++}
++static int save_file_atomic(int parent,const char *target, const void *buf, uint32_t size, off_t off, int truncate) {
++    (void)parent;
++    char tmp[1024]; struct stat before, current;
++    int existing = SAVE_STAT(parent,target,&before) == 0;
++    if (!existing && errno != ENOENT) return -1;
++    /* A regular guest save is expected; do not follow a final symlink or replace a special file. */
++    if (existing && !S_ISREG(before.st_mode)) { errno = EINVAL; return -1; }
++    int src = -1, err = 0;
++    if (existing) {
++        src = SAVE_OPEN(parent,target, O_RDWR
++#ifdef O_NOFOLLOW
++            | O_NOFOLLOW
++#endif
++        ,0);
++        if (src < 0) return -1;
++        if (fstat(src, &current) < 0) err = errno;
++        else if (!S_ISREG(current.st_mode) || current.st_dev != before.st_dev || current.st_ino != before.st_ino) err = EBUSY;
++    }
++    int fd = -1;
++    if (!err && (fd = save_temp(parent,target, tmp, sizeof tmp, 0644)) < 0) err = errno;
++    if (!err && existing && save_mode(fd, before.st_mode) < 0) err = errno;
++    off_t oldsize = existing ? before.st_size : 0;
++    off_t written_end = off + (off_t)size;
++    off_t final = truncate ? written_end : (buf && size && written_end > oldsize ? written_end : oldsize);
++    off_t keep = oldsize < final ? oldsize : final;
++    if (!err && existing && keep > 0) {
++        if (buf && size) {
++            off_t prefix = off < keep ? off : keep;
++            if (save_copy_range(src, fd, 0, prefix) < 0) err = errno;
++            if (!err && written_end < keep && save_copy_range(src, fd, written_end, keep) < 0) err = errno;
++        } else if (save_copy_range(src, fd, 0, keep) < 0) err = errno;
++    }
++    if (!err && buf && size && save_full_pwrite(fd, buf, size, off) < 0) err = errno;
++    if (!err && ftruncate(fd, final) < 0) err = errno;
++    if (!err && fsync(fd) < 0) err = errno;
++    if (fd >= 0 && close(fd) < 0 && !err) err = errno;
++    if (src >= 0 && close(src) < 0 && !err) err = errno;
++    /* Reject observed replacement/size change while staging rather than overwriting it.
++     * The normal title mount is exclusively owned; this check is not a general concurrent-writer transaction. */
++    if (!err) {
++        int present = SAVE_STAT(parent,target,&current) == 0;
++        if (!present && errno != ENOENT) err = errno;
++        else if (present != existing || (present && (current.st_dev != before.st_dev || current.st_ino != before.st_ino ||
++                 current.st_size != before.st_size || current.st_mtime != before.st_mtime || current.st_ctime != before.st_ctime))) err = EBUSY;
++    }
++    if (!err && SAVE_RENAME(parent,tmp,target) < 0) err = errno;
++    if (err) { if (fd >= 0) SAVE_UNLINK(parent,tmp); errno = err; return -1; }
++    return 0;
++}
++static int slot_write(uint32_t id, uint32_t param) {
++    char dir[1024], name[32], m[1024], tmp[1024];int parent=-1;
++    if(save_root(dir,sizeof dir)<0)return -1;
++    snprintf(name,sizeof name,".slot%u",id);
++    if(save_locate(dir,name,0,0,&parent,m,sizeof m)<0)return -1;
++    struct stat old;
++    int existing=SAVE_STAT(parent,m,&old)==0,err=0;
++    if(!existing&&errno!=ENOENT)err=errno;
++    if(existing&&!S_ISREG(old.st_mode))err=EINVAL;
++    uint8_t p[SLOT_PARAM_SIZE]={0};
++    if(!err&&param)memcpy(p,G(param),sizeof p);
++    else if(!err&&existing){
++        int oldfd=SAVE_OPEN(parent,m,O_RDONLY
++#ifdef O_NOFOLLOW
++            |O_NOFOLLOW
++#endif
++            ,0);
++        if(oldfd<0)err=errno;
++        else{
++            struct stat current;
++            if(fstat(oldfd,&current)<0)err=errno;
++            else if(!S_ISREG(current.st_mode)||current.st_dev!=old.st_dev||current.st_ino!=old.st_ino)err=EBUSY;
++            size_t done=0;
++            while(!err&&done<sizeof p){
++                ssize_t r=read(oldfd,p+done,sizeof p-done);
++                if(r<0&&errno==EINTR)continue;
++                if(r<0){err=errno;break;}if(!r)break;done+=(size_t)r;
++            }
++            if(close(oldfd)<0&&!err)err=errno;
++        }
++    }
++    time_t now=time(0);struct tm tm;localtime_r(&now,&tm);
++    uint16_t dt[6]={(uint16_t)(tm.tm_year+1900),(uint16_t)(tm.tm_mon+1),(uint16_t)tm.tm_mday,(uint16_t)tm.tm_hour,(uint16_t)tm.tm_min,(uint16_t)tm.tm_sec};
++    memcpy(p+0x30c,dt,sizeof dt);memset(p+0x318,0,4);
++    int fd=-1;
++    if(!err&&(fd=save_temp(parent,m,tmp,sizeof tmp,0666))<0)err=errno;
++    if(!err&&existing&&save_mode(fd,old.st_mode)<0)err=errno;
++    if(!err&&save_full_pwrite(fd,p,sizeof p,0)<0)err=errno;
++    if(!err&&fsync(fd)<0)err=errno;
++    if(fd>=0&&close(fd)<0&&!err)err=errno;
++    if(!err&&SAVE_RENAME(parent,tmp,m)<0)err=errno;
++    if(err&&fd>=0)SAVE_UNLINK(parent,tmp);
++    save_parent_close(parent);
++    if(err){errno=err;return -1;}return 0;
+ }
+ /* sceAppUtilSaveDataMount(SceAppUtilSaveDataMount * (title id +0, +0x10 scratch), const char *passphrase,
+  * ...) mounts ANOTHER title's saved data -- the saved-data bonus check (SSD probes four other Soul
+@@ -233,7 +496,7 @@
+ 	RET(0x80100641u);   /* SCE_APPUTIL_ERROR_SAVEDATA_SLOT_NOT_FOUND */
+ }
+ static void h_save_data_umount(Cpu *c) { (void)c; RET(0); }   /* (mount point): nothing was mounted */
+-static void h_save_slot_create(Cpu *c) { RET(slot_write(A0, A1) == 0 ? 0 : 0x80100600u); }   /* (slot id, SceAppUtilSaveDataSlotParam *, mount point) */
++static void h_save_slot_create(Cpu *c) { RET(slot_write(A0, A1) == 0 ? 0 : save_error(errno)); }   /* (slot id, SceAppUtilSaveDataSlotParam *, mount point) */
+ static void h_save_slot_delete(Cpu *c) { char m[1024]; slot_marker(A0, m, sizeof m); RET(unlink(m) == 0 ? 0 : 0x80100641u); }   /* SLOT_NOT_FOUND */
+ /* (ISSUE-21) the status (+0) is the system's answer, not what the game stored: a slot that is there reads AVAILABLE (0),
+  * as Vita3K 3ab53c9d SceAppUtil.cpp sceAppUtilSaveDataSlotGetParam. Terraria stores BROKEN (1) in its own param; read
+@@ -245,7 +508,7 @@
+ 	if (A1) memcpy(G(A1), p, SLOT_PARAM_SIZE);
+ 	RET(0);
+ }
+-static void h_save_slot_set_param(Cpu *c) { RET(slot_write(A0, A1) == 0 ? 0 : 0x80100600u); }   /* (slot id, param, mount point): a slot not yet created is created */
++static void h_save_slot_set_param(Cpu *c) { RET(slot_write(A0, A1) == 0 ? 0 : save_error(errno)); }   /* (slot id, param, mount point): a slot not yet created is created */
+ /* (MC-01) sceAppUtilSaveDataSlotSearch(SceAppUtilWorkBuffer * (buf +0, size +4), const SceAppUtilSaveDataSlotSearchCond *
+  * (type +0: 0 EXIST_SLOT, 1 EMPTY_SLOT; from +4, range +8; sort key/order +0xc/+0x10), SceAppUtilSlotSearchResult * (hitNum
+  * +0, slotList +4), mount point): the slots of [from, from+range) that exist (or are empty), ascending by id -- hitNum, and
+@@ -292,39 +555,47 @@
+ 	if (b) sched_block_end();
+ }
+ static void h_save_data_save(Cpu *c) {
+-	struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+-	char dir[1024]; snprintf(dir, sizeof dir, "%s/savedata0", fs_root()); mkdir(dir, 0755);
+-	for (uint32_t i = 0; i < A2; i++) {
+-		uint32_t f = A1 + 64 * i, path = RD32(f), buf = RD32(f + 4), size = RD32(f + 8), mode = RD32(f + 24);
+-		uint64_t off = RD64(f + 16);
+-		char hp[1024]; snprintf(hp, sizeof hp, "%s/%s", dir, path ? (char *)G(path) : "");
+-		/* '\' separates as in io.c; the console creates the parent folders (Uncharted saves
+-		 * "slot_000/saves\checkpoint.bin" without a directory entry: every save failed until 2026-10-09) */
+-		for (char *q = hp + strlen(dir); *q; q++) if (*q == '\\') *q = '/';
+-		for (char *q = hp + strlen(dir) + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(hp, 0755); *q = '/'; }
+-		if (mode == 2) { mkdir(hp, 0755); continue; }   /* a directory */
+-		/* (ISSUE-21) FILE_TRUNCATE (1) writes at the offset and then ends the file there (offset + size), as Vita3K 3ab53c9d
+-		 * SceAppUtil.cpp: what lies before the offset stays. Opened with O_TRUNC it was emptied first -- Terraria saves a
+-		 * world as two items (1 MiB at 0, the rest at 1 MiB, both mode 1): its first MiB was zeros and the world never listed */
+-		int fd = open(hp, O_WRONLY | O_CREAT, 0644);
+-		if (fd < 0) { fprintf(stderr, "    save %s (mode %u, %u bytes): host open failed: %s\n", path ? (char *)G(path) : "", mode, size, strerror(errno)); continue; }
+-		if (buf && size) { gwatch_read_open(buf, size); pwrite(fd, G(buf), size, (off_t)off); }
+-		if (mode == 1 && ftruncate(fd, (off_t)(off + size)) < 0) fprintf(stderr, "    save %s: truncate to %llu failed: %s\n", path ? (char *)G(path) : "", (unsigned long long)(off + size), strerror(errno));
+-		close(fd);
+-		fprintf(stderr, "    save %s: %u bytes at %llu\n", path ? (char *)G(path) : "", size, (unsigned long long)off);
+-	}
+-	if (A0) slot_write(RD32(A0), RD32(A0 + 4));   /* the slot: created or updated, its param replaced when one is given */
+-	if (STK(0)) WR32(STK(0), 0);
+-	save_io_time(&t0);
+-	RET(0);
+-}
+-static void h_save_data_remove(Cpu *c) {   /* (slot, SceAppUtilSaveDataRemoveItem[] (44 bytes: path +0), count, mount) */
+-	for (uint32_t i = 0; i < A2; i++) {
+-		char hp[1024]; snprintf(hp, sizeof hp, "%s/savedata0/%s", fs_root(), (char *)G(RD32(A1 + 0x2c * i)));
+-		for (char *q = hp + strlen(fs_root()); *q; q++) if (*q == '\\') *q = '/';
+-		unlink(hp);
+-	}
+-	RET(0);
++    struct timespec t0;clock_gettime(CLOCK_MONOTONIC,&t0);
++    int err=0;char dir[1024];
++    if(save_root(dir,sizeof dir)<0)err=errno;
++    for(uint32_t i=0;!err&&i<A2;i++){
++        uint32_t f=A1+64*i,path=RD32(f),buf=RD32(f+4),size=RD32(f+8),mode=RD32(f+24);
++        uint64_t off=RD64(f+16);
++        char leaf[1024];int parent=-1;
++        if(!path || (mode!=2 && off>INT64_MAX-(uint64_t)size)){err=EINVAL;break;}
++        if(save_locate(dir,(char*)G(path),1,mode==2,&parent,leaf,sizeof leaf)<0){err=errno;break;}
++        if(mode==2){if(save_dir_at(parent,leaf)<0)err=errno;}
++        else{
++            if(buf&&size)gwatch_read_open(buf,size);
++            if(save_file_atomic(parent,leaf,buf?G(buf):NULL,size,(off_t)off,mode==1)<0)err=errno;
++        }
++        save_parent_close(parent);
++        if(!err)fprintf(stderr,"    save %s: %u bytes at %llu\n",(char*)G(path),size,(unsigned long long)off);
++    }
++    if(!err&&A0&&slot_write(RD32(A0),RD32(A0+4))<0)err=errno;
++    if(!err&&STK(0))WR32(STK(0),0);
++    if(err)fprintf(stderr,"    savedata host I/O failed: %s\n",strerror(err));
++    save_io_time(&t0);RET(err?save_error(err):0);
++}
++static void h_save_data_remove(Cpu *c) {
++    char dir[1024];
++    int n=snprintf(dir,sizeof dir,"%s/savedata0",fs_root());
++    if(n<0||(size_t)n>=sizeof dir){RET(save_error(ENAMETOOLONG));return;}
++    for(uint32_t i=0;i<A2;i++){
++        uint32_t path=RD32(A1+0x2c*i);char leaf[1024];int parent=-1,err=0;
++        if(!path){RET(save_error(EINVAL));return;}
++        if(save_locate(dir,(char*)G(path),0,0,&parent,leaf,sizeof leaf)<0){
++            if(errno==ENOENT)continue;
++            RET(save_error(errno));return;
++        }
++        struct stat st;
++        if(SAVE_STAT(parent,leaf,&st)<0){if(errno!=ENOENT)err=errno;}
++        else if(!S_ISREG(st.st_mode))err=EINVAL;
++        else if(SAVE_UNLINK(parent,leaf)<0&&errno!=ENOENT)err=errno;
++        save_parent_close(parent);
++        if(err){RET(save_error(err));return;}
++    }
++    RET(0);
+ }
+ 
+ /* ---- the save-data dialog (SceSaveDataDialog): the system's own save / load / delete screens -- the

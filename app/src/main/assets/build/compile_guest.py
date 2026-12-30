@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import struct
@@ -362,7 +363,39 @@ class CompilerRssProbe:
         metrics["rss_samples"] = [(row[0], *self.jobs.get(row[0], (0,) * 6)) for row in sorted(samples)]
 
 
+def file_progress(done, total):
+    print(f"VN_FILE_PROGRESS compile {done} {total}", flush=True)
+
+
+# The bundled ARM64 Zig/LLVM 0.15.2 O2 backend emitted a reachable
+# uninitialized native spill in a large generated guest function. The
+# actual same-device O1 object eliminates that spill; retain O2 for small
+# translated functions. Use a content-based bound, never a title ID.
+LARGE_GUEST_FUNCTION_BYTES = 250_000
+GUEST_FUNCTION = re.compile(rb"(?m)^(?:__attribute__\(\(hot\)\) )?void fn_[0-9a-f]{8}\(Cpu \*c\) \{")
+
+def conservative_guest_flags(path, command):
+    if "-DRECOMP_GUEST_CODE" not in command or not re.fullmatch(
+            r"(?:game|mod_[A-Za-z0-9_]+)_part\d+\.c", path.name):
+        return []
+    if path.stat().st_size < LARGE_GUEST_FUNCTION_BYTES:
+        return []
+    raw = path.read_bytes()
+    previous = None
+    for match in GUEST_FUNCTION.finditer(raw):
+        if previous is not None and match.start() - previous >= LARGE_GUEST_FUNCTION_BYTES:
+            break
+        previous = match.start()
+    else:
+        if previous is None or len(raw) - previous < LARGE_GUEST_FUNCTION_BYTES:
+            return []
+    # Native O1 objects may link with the regular ThinLTO objects, but
+    # must not be re-optimized at O2 during the link.
+    return ["-O1", "-fno-lto"] if "-flto=thin" in command else ["-O1"]
+
+
 def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=None):
+    reused = metrics.get("cache_hits", 0) if metrics is not None else 0
     profile = metrics is not None and os.environ.get("VITA_QA_COLD_PROFILE") == "1"
     rss = CompilerRssProbe() if profile and os.environ.get("VITA_QA_PEAK_MEMORY") == "1" else None
     sizes = {}
@@ -405,6 +438,7 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                                     (time.monotonic_ns() - start) // 1_000_000))
                 objects.append(obj)
                 print(f"Compiled {path.name}", flush=True)
+                file_progress(reused + len(objects), reused + len(sources))
             if pending and not running:
                 pause.wait()
             blocked = None
@@ -431,7 +465,10 @@ def compile_objects(sources, work, compiler, cpu_count, initial_memory, metrics=
                         raise RuntimeError("Android is low on available memory. Close other apps and try again.")
                 path, cost = pending.pop(index)
                 obj = work / (path.stem + ".o")
-                process = subprocess.Popen([*compiler, "-c", str(path), "-o", str(obj)])
+                extra_flags = conservative_guest_flags(path, compiler)
+                if extra_flags:
+                    print(f"Conservative ARM64 optimization: {path.name}", flush=True)
+                process = subprocess.Popen([*compiler, *extra_flags, "-c", str(path), "-o", str(obj)])
                 running[process] = (path, cost, obj)
                 if profile:
                     seq += 1
@@ -657,6 +694,9 @@ def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit,
         for path in sources:
             state = common.copy()
             state.update(path.name.encode() + b"\0")
+            # Old O2 cache entries remain reusable only for unaffected parts.
+            for flag in conservative_guest_flags(path, command):
+                state.update(b"source-option-v1\0" + flag.encode("ascii") + b"\0")
             digest(path, state)
             item = cache / (state.hexdigest() + ".o")
             keys[path.stem] = item
@@ -673,10 +713,13 @@ def incremental_with_cache(root, sources, work, command, cpu_count, memory, kit,
                 misses[status.value] += 1
     except OSError:
         return compile_objects(sources, work, command, cpu_count, memory, metrics)
-    if metrics is not None:
-        metrics.update(cache_hits=len(hits), cache_state="on", cache_misses=misses)
+    # Even callers that do not collect timings still report the full denominator.
+    counters = {} if metrics is None else metrics
+    counters.update(cache_hits=len(hits), cache_state="on", cache_misses=misses)
     print(f"Reusing {len(hits)} of {len(sources)} compiled objects", flush=True)
-    built = compile_objects(pending, work, command, cpu_count, memory, metrics)
+    if hits:
+        file_progress(len(hits), len(sources))
+    built = compile_objects(pending, work, command, cpu_count, memory, counters)
     try:
         for obj in built:
             if shutil.disk_usage(cache).free < 2 * 1024 * MIB:
@@ -711,19 +754,55 @@ def build(zig, kit, source, runtime, guest, destination, cpu_count, memory, opti
     return build_module(*args, thin=False)
 
 
+def generated_sources(source):
+    """Check the ordinary generator handoff before creating outputs or workers."""
+    def required(path):
+        try:
+            info = path.lstat()
+            valid = stat.S_ISREG(info.st_mode) and info.st_size > 0
+        except OSError:
+            valid = False
+        if not valid:
+            raise RuntimeError(f"Generated native sources are incomplete: {path.name}")
+
+    for name in ("game.c", "rt.h", "guest_module.c", "guest_module.h", "guest_module.map"):
+        required(source / name)
+    game_parts = sorted(source.glob("game_part*.c"))
+    modules = sorted(source.glob("mod_*.c"))
+    parts = {}
+    for path in (*game_parts, *modules):
+        required(path)
+        match = re.fullmatch(r"(game|mod_[a-zA-Z0-9_.-]+)_part([0-9]+)[.]c", path.name)
+        if match:
+            group, index = match.groups()
+            if index != str(int(index)):
+                raise RuntimeError(f"Invalid generated source part: {path.name}")
+            parts.setdefault(group, set()).add(int(index))
+        elif path in game_parts:
+            raise RuntimeError(f"Invalid generated source part: {path.name}")
+    for group, indexes in parts.items():
+        required(source / f"{group}.c")
+        required(source / f"{group}.h")
+        # Parts are numbered from zero by the ordinary recompiler.
+        if min(indexes) != 0 or max(indexes) != len(indexes) - 1:
+            raise RuntimeError(f"Generated native sources are incomplete: {group} parts are not consecutive")
+    return game_parts, modules
+
+
 def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memory, *, thin):
     started = time.monotonic_ns()
     target = "aarch64-linux-android29"
+    game_parts, module_paths = generated_sources(source)
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".compile-", dir=destination) as scratch:
         work = Path(scratch)
         dispatcher = compact_lookup(source / "game.c", work / "game.c")
         modules = []
-        for path in sorted(source.glob("mod_*.c")):
+        for path in module_paths:
             if not re.search(r"_part\d+\.c$", path.name) and path.stat().st_size >= 192*1024:
                 path = compact_lookup(path, work / path.name)
             modules.append(path)
-        sources = [dispatcher, *sorted(source.glob("game_part*.c")), *modules, source / "guest_module.c"]
+        sources = [dispatcher, *game_parts, *modules, source / "guest_module.c"]
         command = [str(zig), "clang", "-target", target, "-O2", "-w", "-fPIC", "-ffp-contract=off",
                    "-mno-outline-atomics", "-DRECOMP_GUEST_CODE", "-nostdinc",
                    "-fno-semantic-interposition", "-ffunction-sections", "-fdata-sections"]
@@ -764,6 +843,7 @@ def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memor
             trainer.write_text(TRAINER)
             sources.append(trainer)
             command.append("-DVITA_TRAIN")
+        file_progress(0, len(sources))
         print(f"Compiling {len(sources)} native files", flush=True)
         objects_started = time.monotonic_ns()
         metrics = {}
@@ -824,6 +904,10 @@ def build_module(zig, kit, source, runtime, guest, destination, cpu_count, memor
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--prepared"]:
+        from build_prepared_guest import main
+        main(build, sys.argv[2:])
+        sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("zig", "kit", "source", "runtime"):
         parser.add_argument(name, type=Path)

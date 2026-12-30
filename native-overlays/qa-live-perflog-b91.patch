@@ -1,0 +1,47 @@
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -221,6 +221,8 @@
+  * background holds. SDL takes ownership on open and releases on close. */
+ static std::atomic<bool> g_android_menu_transition;
+ static std::mutex g_pause_lock;
++// Guarded by g_pause_lock; no restart after first accepted QA observation.
++static int g_qa_perflog_state;
+ extern "C" void window_android_audio_hold(int on);
+ extern "C" void window_android_rumble_cancel(void);
+ #endif
+@@ -289,6 +291,10 @@
+ #ifdef __ANDROID__
+     std::lock_guard<std::mutex> guard(g_pause_lock);
+     bool on = g_open.load() || g_paused.load() || g_android_hold.load() || g_android_menu_transition.load();
++    if (on && g_qa_perflog_state == 1) {
++        metrics_perflog_set(0);
++        g_qa_perflog_state = 2;
++    }
+     if (on == g_effective_paused.load()) return;
+     if (on) {
+         g_effective_paused.store(true);
+@@ -319,6 +325,24 @@
+         JNIEnv *, jobject, jboolean hold) {
+     g_android_hold.store(hold == JNI_TRUE);
+     apply_pause();
++}
++// Explicit hosted QA action only. No settings mutation, no runtime environment writes.
++extern "C" JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaQaSetPerfLog(
++        JNIEnv *, jobject, jboolean start) {
++    std::lock_guard<std::mutex> guard(g_pause_lock);
++    if (start != JNI_TRUE) {
++        if (g_qa_perflog_state == 1) { metrics_perflog_set(0); g_qa_perflog_state = 2; }
++        return g_qa_perflog_state == 2 ? JNI_TRUE : JNI_FALSE;
++    }
++    const char *ticket = getenv("VITANATIVE_GPU_ATTRIBUTION_ONCE");
++    const char *fetch = getenv("VITANATIVE_FETCH_COPY_ONCE");
++    const char *sink = getenv("RECOMP_PERF_LOG_DIR");
++    if (g_qa_perflog_state || !ticket || strcmp(ticket,"1") || (fetch && !strcmp(fetch,"1")) ||
++        !sink || !*sink || metrics_perflog_on() || g_effective_paused.load() || g_open.load() ||
++        g_paused.load() || g_android_hold.load() || g_android_menu_transition.load()) return JNI_FALSE;
++    metrics_perflog_set(1);
++    g_qa_perflog_state = 1;
++    return JNI_TRUE;
+ }
+ extern "C" JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaQuickSettingsOpen(
+         JNIEnv *, jobject) {

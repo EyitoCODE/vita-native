@@ -21,8 +21,8 @@ final class BuildAttemptStore {
         return context.getSharedPreferences("last_build_attempts", Context.MODE_PRIVATE);
     }
 
-    static synchronized BuildAttempt start(Context context, String title) {
-        var attempt = new BuildAttempt(UUID.randomUUID().toString(), android.os.Process.myPid(),
+    static synchronized BuildAttempt start(Context context, String title, String token) {
+        var attempt = new BuildAttempt(token == null ? UUID.randomUUID().toString() : token, android.os.Process.myPid(),
                 System.currentTimeMillis(), 0, BuildAttempt.Outcome.RUNNING, BuildFeedback.Cause.UNKNOWN, 0);
         LIVE.add(attempt.token());
         try {
@@ -67,6 +67,14 @@ final class BuildAttemptStore {
             BuildAttempt attempt = BuildAttempt.decode(prefs(context).getString(title, null));
             if (attempt == null || attempt.outcome() != BuildAttempt.Outcome.RUNNING) return attempt;
             if (LIVE.contains(attempt.token())) return null;
+            BuildAttempt completed = null;
+            try {
+                completed = attempt.recordedCompletion(title, BuildQueueHistoryStore.recoveryResults(context));
+            } catch (RuntimeException unavailable) { /* Exit diagnostics still work without queue history. */ }
+            if (completed != null) {
+                write(context, title, completed);
+                return completed;
+            }
             BuildFeedback.Cause cause = exitCause(context, attempt);
             var interrupted = attempt.finish(BuildAttempt.Outcome.INTERRUPTED, cause, 0);
             write(context, title, interrupted);

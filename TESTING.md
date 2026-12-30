@@ -2,7 +2,7 @@
 
 **Candidate status** — The [public v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) (code 19) is the upgrade baseline. The unreleased v0.15.29 candidate (code 122) passed static package checks. No device or in-place upgrade test was run on build 122. The [recorded device checks](CHANGELOG.md) apply only to local builds 119–121. See the [player upgrade guide](docs/guides/upgrade.md) for backups and older-build review.
 
-**Public source tests** — The procedures below cover this repository's v0.15.0 preview (code 25). The [RP6 signed recovery test](docs/reviews/2026-12-17-rp6-signed-upgrade.md), [isolated Tab S9 smoke test](docs/reviews/2026-12-17-isolated-v015-android-smoke.md) and [archived publication handoff](docs/releases/v0.15.0-handoff.md) belong to that earlier work. Track live updater behavior separately from CI and ADB installs.
+**Public source tests** — The source tree now includes the v0.15.29 (code 122) reviewable app, synthetic tests and portable tools. Some earlier packaging instructions and checks are historical; they do not establish a complete production APK or device qualification. The [RP6 signed recovery test](docs/reviews/2026-12-17-rp6-signed-upgrade.md), [isolated Tab S9 smoke test](docs/reviews/2026-12-17-isolated-v015-android-smoke.md) and [archived publication handoff](docs/releases/v0.15.0-handoff.md) belong to that earlier work. Track live updater behavior separately from CI and ADB installs.
 
 For an authorized candidate, fill out the [release handoff and recovery runbook](docs/release-recovery.md) before any signing or publication checks. Do not clear app data, uninstall a production package, or force a downgrade to test recovery.
 

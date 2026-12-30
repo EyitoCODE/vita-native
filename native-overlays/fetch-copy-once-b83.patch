@@ -1,0 +1,29 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -2535,7 +2535,25 @@
+  * the copy. RECOMP_GPU_FETCH_BLIT=0|1 picks. */
+ static int fetch_blit(void) {
+ 	static int v = -1;
+-	if (v < 0) { const char *e = getenv("RECOMP_GPU_FETCH_BLIT"), *dv = gpu() ? SDL_GetGPUDeviceDriver(gpu()) : 0; v = e && *e ? *e != '0' : dv && !strcmp(dv, "vulkan"); }
++	if (v < 0) {
++        const char *e = getenv("RECOMP_GPU_FETCH_BLIT"), *dv = gpu() ? SDL_GetGPUDeviceDriver(gpu()) : 0;
++        v = e && *e ? *e != '0' : dv && !strcmp(dv, "vulkan");
++#ifdef __ANDROID__
++        const char *trial=getenv("VITANATIVE_FETCH_COPY_ONCE");
++        if(trial&&strcmp(trial,"1")==0){
++            const char *name=gpu()?SDL_GetStringProperty(SDL_GetGPUDeviceProperties(gpu()),SDL_PROP_GPU_DEVICE_NAME_STRING,""):"";
++            /* Android app trial only, cached for this game process (not an Activity recreation).
++             * Not a desktop override or title rule. Never
++             * override an explicit environment choice or custom driver selection. */
++            if((!e||!*e)&&dv&&!strcmp(dv,"vulkan")&&name&&(strstr(name,"Adreno")||strstr(name,"ADRENO"))
++                    &&vk_accuracy_single_vendor==0x5143u&&vk_vendor_id==0x5143u
++                    &&!getenv("NATIV_CUSTOM_VULKAN")&&!getenv("SDL_VULKAN_LIBRARY")){
++                v=0;
++                fprintf(stderr,"    gpu: one-shot experimental framebuffer transfer: direct copy (Vulkan)\n");
++            }else fprintf(stderr,"    gpu: direct copy trial not eligible on selected GPU; retain configured framebuffer transfer\n");
++        }
++#endif
++    }
+ 	return v;
+ }
+ static int present_nosync(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PRESENT_NOSYNC"); v = !(e && *e && *e == '0'); } return v; }   /* headless present default: lazy (2026-11-07); =0 restores the eager guest-memory present */

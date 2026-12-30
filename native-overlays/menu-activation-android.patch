@@ -1,0 +1,81 @@
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -101,6 +101,16 @@
+ enum { VITA_RUNNING, VITA_DRAINING, VITA_PARKED };
+ static int vita_exit_state;
+ 
++/* The Android activity owns activation choices. Only its explicit request
++ * toggles the upstream menu; SDL event handling remains intact for gameplay
++ * and for closing/navigation when the menu is already open. */
++static int vita_menu_owner_active, vita_menu_toggle_requested;
++JNIEXPORT jboolean JNICALL Java_dev_vitanative_library_QuickMenuActivation_requestNativeToggle(JNIEnv *env,jclass cls) {
++    (void)env; (void)cls;
++    if(!__atomic_load_n(&vita_menu_owner_active,__ATOMIC_ACQUIRE))return JNI_FALSE;
++    __atomic_store_n(&vita_menu_toggle_requested,1,__ATOMIC_RELEASE);
++    return JNI_TRUE;
++}
+ JNIEXPORT jboolean JNICALL Java_org_projectnativ_app_NativActivity_vitaParkWindow(
+         JNIEnv *env, jclass type, jboolean cancel) {
+     (void)env;
+@@ -1794,6 +1804,12 @@
+ #endif
+ 	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
+ 	SDL_Gamepad *pad = 0;
++	int java_menu_owner = 0;
++#ifdef __ANDROID__
++	const char *menu_owner=getenv("VITANATIVE_ANDROID_MENU_OWNER");
++	java_menu_owner=menu_owner && !strcmp(menu_owner,"1");
++	__atomic_store_n(&vita_menu_owner_active,java_menu_owner,__ATOMIC_RELEASE);
++#endif
+ 	int pad_back = 0, pad_start = 0, pad_combo_latch = 0, pad_start_solo = 0;   /* (U12c) solo: Start pressed and released with no Select */
+ 	uint64_t last_overlay_t = 0;
+ 	int command_error_logged = 0, acquire_error_logged = 0, submit_error_logged = 0;
+@@ -1827,6 +1843,12 @@
+ 	pthread_create(&t, &at, game_main, &g);
+ 	for (;;) {
+ 		SDL_Event e;
++#ifdef __ANDROID__
++		if(java_menu_owner && __atomic_exchange_n(&vita_menu_toggle_requested,0,__ATOMIC_ACQ_REL)) {
++			overlay_toggle();
++			if(overlay_is_open()){buttons=0;touch_down=0;gamepad_touch_release();pad_back=pad_start=pad_combo_latch=pad_start_solo=0;}
++		}
++#endif
+ 		finger_script();
+ 		while (SDL_PollEvent(&e)) {
+ #ifdef __ANDROID__
+@@ -1853,7 +1875,7 @@
+ 			/* the overlay itself: always live, open or not, so it can always be reached and always
+ 			 * closed. Opening (or re-opening by the same gamepad combo) clears whatever buttons/touch
+ 			 * were down so the game never sees them as still held on resume. */
+-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.key == SDLK_F10 || e.key.key == SDLK_AC_BACK)) { overlay_toggle();   /* (AC_BACK: Android's Back button, main.c's android_start) */ if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.key == SDLK_F10 || e.key.key == SDLK_AC_BACK) && (!java_menu_owner || overlay_is_open())) { overlay_toggle();   /* (AC_BACK: Android's Back button, main.c's android_start) */ if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE) { if (overlay_is_open()) { if (!overlay_modal_open()) overlay_close(); } else overlay_bar_dismiss(); }   /* (closed: Escape hides the menu bar and its menus; a modal up: it cancels instead -- U6) */
+ 			/* the PS button's row (Guide by default; PAD-MAP: any button, a trigger too) -- not while the menu takes a binding */
+ 			{	int ps = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad_map[PADB_PS] >= 0 && e.gbutton.button == pad_map[PADB_PS];
+@@ -1862,7 +1884,7 @@
+ 					static int was[2]; const int k = pad_map[PADB_PS] == PAD_TRIGGER_RIGHT, now = was[k] ? e.gaxis.value > 8000 : e.gaxis.value > 12000;
+ 					ps = now && !was[k]; was[k] = now;
+ 				}
+-				if (ps && !overlay_pad_capturing()) { overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
++				if (ps && !overlay_pad_capturing() && (!java_menu_owner || overlay_is_open())) { overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
+ 			}
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) pad_back = 1;
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) { pad_back = 0; pad_combo_latch = 0; }
+@@ -1874,7 +1896,7 @@
+ 			}
+ 			/* Start + Select (Back on an Xbox pad, Create/Share on a DualSense), either order: the menu opens or closes
+ 			 * (for pads whose PS / Guide button the system keeps, e.g. the Game Bar or Steam) */
+-			if (pad_back && pad_start && !pad_combo_latch) { pad_combo_latch = 1; pad_start_solo = 0; overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
++			if (pad_back && pad_start && !pad_combo_latch && !java_menu_owner) { pad_combo_latch = 1; pad_start_solo = 0; overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
+ 			/* (INTRO-01) the first-start touch card: a key or a pad button that isn't part of a touch ends it, and reaches
+ 			 * nothing else (the game is paused under it; before, only a touch, Esc or F10 did, and a player pressing keys
+ 			 * saw a game that seemed hung) */
+@@ -1943,7 +1965,7 @@
+ 				if (i >= 0) {
+ 					kb_binds[i].held = dn;
+ 					if (kb_binds[i].bit) { if (dn) buttons |= kb_binds[i].bit; else buttons &= ~kb_binds[i].bit; }   /* (a PS TV layout too: its L2 / R2 / L3 / R3 keys -- KB-MAP) */
+-					if (i == KB_PS && dn) { overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }   /* the PS button: the menu, as a pad's Guide */
++					if (i == KB_PS && dn && (!java_menu_owner || overlay_is_open())) { overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }   /* the PS button: the menu, as a pad's Guide */
+ 					if (dn) { kbm_used(); kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the key %s", SDL_GetKeyName(e.key.key)); }
+ 				}
+ 			}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cpu_title">CPU scheduling</string>
+    <string name="cpu_default">Android default</string>
+    <string name="cpu_auto">Automatic (hardware-aware)</string>
+    <string name="cpu_performance">Prefer performance cores</string>
+    <string name="cpu_efficiency">Prefer efficiency cores</string>
+    <string name="cpu_manual">Manual CPU affinity</string>
+    <string name="cpu_legacy">Legacy Snapdragon hint</string>
+    <string name="cpu_priority_title">Guest worker priority</string>
+    <string name="cpu_priority_high">Higher (nice -2)</string>
+    <string name="cpu_priority_low">Lower (nice +5)</string>
+    <string name="cpu_mask_title">Allowed CPU cores</string>
+    <string name="cpu_mask_none">No cores selected</string>
+    <string name="cpu_core">CPU %1$d</string>
+    <string name="cpu_mask_apply">Apply selection</string>
+    <string name="cpu_mask_required">Select at least one CPU core.</string>
+    <string name="cpu_mask_unavailable">The Android CPU mask is not readable on this device. Manual affinity is unavailable.</string>
+    <string name="cpu_help">Android default changes nothing. Other choices request affinity for guest-created threads using native CPU capacity or an explicit CPU list. Android may deny requests; higher priority can be denied without permissions. Child threads can inherit affinity or nice. Main, SDL and renderer roles are not directly scheduled by this control. Changes apply next launch.</string>
+    <string name="cpu_unavailable">Hardware-aware modes, manual affinity and priority readback need a verified rebuilt native runtime. The legacy Snapdragon hint is available on supported devices only.</string>
+    <string name="cpu_fallback">Requested CPU scheduling is unavailable or incomplete; unsupported requests retain Android scheduling.</string>
+    <string name="cpu_legacy_status">Legacy Snapdragon high-priority worker hint requested; actual affinity not verified.</string>
+    <string name="cpu_default_status">CPU scheduling: Android default.</string>
+    <string name="cpu_status_unavailable">CPU scheduling readback unavailable.</string>
+    <string name="cpu_status">CPU scheduling: %1$s. Worker affinity accepted %2$d, unavailable/rejected %3$d; priority accepted %4$d, unavailable/rejected %5$d. Counts reflect launch-time requests, not current CPU execution.</string>
+</resources>

@@ -17,15 +17,19 @@ import uuid
 import zipfile
 
 import release_arm64
+import inventory_apk
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app/src/main"
 JAVA_PKG = "dev.vitanative.library"
 PRODUCTION_PKG = JAVA_PKG
 HOST_TESTS = ("BuildArchiveTest", "HostedSavesTest", "GameUpdateRecoveryTest", "HostedBuildPublicationTest", "StorageCopyTest", "VitaDumpTest", "FirmwareArchiveTest",
-              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "BuildPreflightTest", "BuildSourceInfoTest", "LibraryGridTest", "LibraryVisibilityTest", "DualSenseSignalsTest", "SettingsValuesTest", "SettingsResetPlanTest", "TrophyCatalogTest", "OnlineLaunchTest", "FrontendLaunchTest",
-              "AchievementChimePcmTest", "CpuTemperatureTest", "PatchPlansTest",
-              "Vita3kTrophyImportTest", "SetupTrophyDiscoveryTest", "GuestFrameTraceTest", "FreeSpaceFilesTest", "BuildResultPolicyTest", "BuildQueueRecoveryTest", "UpdateCheckScheduleTest", "UpdateCachePublicationTest", "CompatibilityReportTextTest", "HudPercentilesTest", "CatalogIconCacheTest", "HudFrameSamplesTest", "LibraryPresentationTest", "QuickSettingValuesTest", "PlainVitaSelfTest")
+              "BuildFeedbackTest", "BuildAttemptTest", "BuildTimingsTest", "GuestGenerationCacheTest", "BuildPreflightTest", "BuildSourceInfoTest", "PreparedCompilerTest", "PreparedGenerationJournalTest", "LibraryGridTest", "LibraryVisibilityTest", "DualSenseSignalsTest", "SettingsValuesTest", "SettingsResetPlanTest", "TrophyCatalogTest", "OnlineLaunchTest", "FrontendLaunchTest",
+              "AchievementChimePcmTest", "CpuTemperatureTest", "PatchPlansTest", "PlainStartupSelectionTest",
+              "LinkedLicenseReviewTest", "LinkedInstalledGameTest",
+              "CrashEvidenceTest", "DiagnosticLabelsTest", "HelpCatalogTest",
+              "ProfileDataTransferTest", "SettingsSearchIndexTest", "RemovalReviewTest",
+              "Vita3kTrophyImportTest", "SetupTrophyDiscoveryTest", "GuestFrameTraceTest", "GraphicsCaptureExportTest", "FetchCopyTrialTest", "GpuAttributionTrialTest", "FreeSpaceFilesTest", "BuildResultPolicyTest", "BuildQueueRecoveryTest", "UpdateCheckScheduleTest", "UpdateCachePublicationTest", "CompatibilityReportTextTest", "HudPercentilesTest", "CatalogIconCacheTest", "HudFrameSamplesTest", "LibraryPresentationTest", "ControllerVisualModelTest", "LauncherVisualStyleTest", "QuickSettingValuesTest", "PlainVitaSelfTest", "ShaderCacheIdentityTest", "HudTapCycleTest", "PreparedPriorCompatibilityTest", "TrophyDisplayNamesTest", "CompilerWorkerCountTest")
 TESTS = (*HOST_TESTS, "UpdateReleaseTest")
 
 
@@ -134,7 +138,7 @@ def compile_java_tests(t, android, aapt, cmd, *, all_app=False):
     classes.mkdir()
     resources = list(t.rglob("R.java"))
     require(resources, "aapt2 did not generate R.java")
-    sources = [*resources, *(ROOT / "tests" / (name + ".java") for name in TESTS)]
+    sources = [*resources, ROOT / "tests/FixtureFiles.java", *(ROOT / "tests" / (name + ".java") for name in TESTS)]
     if all_app:
         sources.extend(sorted((APP / "java").rglob("*.java")))
     args = t / "sources.txt"
@@ -253,10 +257,21 @@ class Batch:
                 with apk.open("lib/arm64-v8a/" + name) as lib:
                     elf = lib.read(20)
                     require(elf[:6] == b"\x7fELF\x02\x01" and elf[18:] == b"\xb7\0", name)
-            with apk.open("assets/builder.zip") as src, target.open("wb") as dst:
+            entries = inventory_apk.index(apk)
+            prepared = inventory_apk.PREPARED in entries
+            if prepared:
+                report = inventory_apk.inspect(self.a.apk)
+                require(not report["toolkit"]["missing_prepared_tools"], "Incomplete prepared toolkit")
+                for script in ("build_prepared_guest.py", "compile_guest.py"):
+                    require(apk.getinfo("assets/build/" + script).file_size, script)
+            name = inventory_apk.PREPARED if prepared else inventory_apk.TOOLKIT
+            require(entries[name].file_size <= inventory_apk.TOOLKIT_LIMIT, "Oversized toolkit")
+            with apk.open(name) as src, target.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
         with zipfile.ZipFile(target) as kit:
-            for name in ("generate_guest.sh", "kit/.toolchain-sha256", "regional-editions.json"):
+            inventory_apk.index(kit)
+            required = inventory_apk.PREPARED_FILES if prepared else ("generate_guest.sh", "kit/.toolchain-sha256", "regional-editions.json")
+            for name in required:
                 require(kit.getinfo(name).file_size, name)
             if generate:
                 release_arm64.generate(self.tmp, *(kit.read("nativ/recompiler/" + f).decode()
@@ -308,10 +323,13 @@ class Batch:
                 self.skip("Python fixture coverage", f"{skipped[1]} of {count[1]} tests skipped")
             return f"{int(count[1]) - (int(skipped[1]) if skipped else 0)} passed"
         self.check("Python compiler suite", python_suite)
-        def verify():
-            self.cmd("java", "-jar", self.bt / "lib/apksigner.jar", "verify", "--verbose", "--print-certs", self.a.apk)
-            self.cmd(self.build_tool("zipalign"), "-c", "-P", "16", "4", self.a.apk)
-        self.check("Signature and alignment", verify)
+        self.check("ZIP alignment", self.cmd, self.build_tool("zipalign"), "-c", "-P", "16", "4", self.a.apk)
+        self.check("APK signature", self.cmd, "java", "-jar", self.bt / "lib/apksigner.jar", "verify",
+                   "--verbose", "--print-certs", self.a.apk)
+        def release_content():
+            issues = inventory_apk.check_policy(inventory_apk.inspect(self.a.apk), release_content=True)
+            require(not issues, " ".join(issues))
+        self.check("Release content", release_content)
         self.check("ARM64 libraries and toolkit", self.builder)
         self.check("Compile Java suites", self.java_classes)
         if self.rows[-1][1] == "PASS":

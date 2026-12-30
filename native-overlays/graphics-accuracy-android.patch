@@ -1,0 +1,124 @@
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -26,6 +26,8 @@
+ #include "tex_caps.h"   /* ANDROID-PERF-06 */
+ #ifdef __ANDROID__
+ #include <SDL3/SDL_vulkan.h>
++#include <SDL3/SDL_system.h>
++#include <jni.h>
+ #include <vulkan/vulkan.h>
+ #endif
+ #include "view_swz.h"
+@@ -425,6 +427,7 @@
+ #ifdef __ANDROID__
+ static int vk_sampler_aniso_limit = 1;
+ static float vk_sampler_lod_limit;
++static uint32_t vk_accuracy_single_vendor; /* zero unless the selected loader's probe saw exactly one device */
+ #endif
+ static uint32_t vk_vendor_id;   /* the device's, from the Android probe below; 0: unknown, and on desktop (tex_caps.h) */
+ SDL_GPUGraphicsPipeline *gfx_pipeline_create(SDL_GPUDevice *device, const SDL_GPUGraphicsPipelineCreateInfo *info) {
+@@ -438,6 +441,7 @@
+ static void vk_caps_probe(VkCapsInfo *c) {
+ 	memset(c, 0, sizeof *c);
+ 	vk_sampler_aniso_limit = 1; vk_sampler_lod_limit = 0;
++	vk_accuracy_single_vendor = 0;
+ 	if (!SDL_Vulkan_LoadLibrary(NULL)) { fprintf(stderr, "    gpu: Vulkan capability probe: %s\n", SDL_GetError()); return; }
+ 	PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+ 	PFN_vkCreateInstance create = gipa ? (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance") : 0;
+@@ -457,6 +461,7 @@
+ 		/* A single enumerated physical device on the already-selected Vulkan
+ 		 * loader gives a conservative cap. Ambiguous/probe-failed stays at 1x. */
+ 		if (r == VK_SUCCESS && ndev == 1) {
++			vk_accuracy_single_vendor = pp.vendorID;
+ 			const float a = pp.limits.maxSamplerAnisotropy, bias = pp.limits.maxSamplerLodBias;
+ 			if (f.samplerAnisotropy && isfinite(a))
+ 				vk_sampler_aniso_limit = a >= 16 ? 16 : a >= 8 ? 8 : a >= 4 ? 4 : a >= 2 ? 2 : 1;
+@@ -501,6 +506,43 @@
+ 	if (!d || (mkdir(d, 0755) && errno != EEXIST)) return 0;
+ 	snprintf(out, n, "%s/vulkan_pipelines.bin", d); return 1;
+ }
++#ifdef __ANDROID__
++/* GPU-specific accuracy resolution must occur after real device creation.
++ * Do not infer native Vulkan support from Android's EGL renderer or model.
++ * Unknown/multi-device and non-Adreno devices retain the compatible default,
++ * as do any explicit authored precision choice or manual exact override. */
++static void accuracy_report(int requested, int active, int reason) {
++	JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
++	if (!env) return;
++	jobject activity = (jobject)SDL_GetAndroidActivity();
++	if (!activity) return;
++	jclass cls = (*env)->GetObjectClass(env, activity);
++	jmethodID cb = cls ? (*env)->GetMethodID(env, cls, "onVitaGraphicsAccuracyResolved", "(III)V") : NULL;
++	if (cb && !(*env)->ExceptionCheck(env))
++		(*env)->CallVoidMethod(env, activity, cb, (jint)requested, (jint)active, (jint)reason);
++	if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
++	if (cls) (*env)->DeleteLocalRef(env, cls);
++	(*env)->DeleteLocalRef(env, activity);
++}
++static void accuracy_gpu_default(const char *name, int exact_half) {
++	const char *mode = getenv("VITANATIVE_GRAPHICS_ACCURACY");
++	int requested = mode && mode[0] >= '1' && mode[0] <= '3' && !mode[1] ? mode[0] - '0' : 1;
++	int actual = requested, reason = 0;
++	const char *override = getenv("RECOMP_GPU_F16");
++	int allowed = !exact_half && name && (strstr(name, "Adreno") || strstr(name, "ADRENO"))
++		&& vk_accuracy_single_vendor == 0x5143u && vk_vendor_id == 0x5143u;
++	int fast = requested == 3 && allowed && (!override || !*override);
++	usse_spirv_set_f16_fast_default(fast);
++	if (requested == 3 && !fast) {
++		actual = 1;
++		reason = override && *override ? 2 : 1;
++		fprintf(stderr, "    gpu: Fast accuracy shortcut not selected; retain compatible/title precision\n");
++	} else if (fast) {
++		fprintf(stderr, "    gpu: Fast accuracy uses native F16 rounding on selected Adreno (not bit-exact Vita rounding)\n");
++	}
++	accuracy_report(requested, actual, reason);
++}
++#endif
+ static SDL_GPUDevice *create_gpu_device(void) {
+ 	SDL_GPUDevice *d = 0;
+ #ifdef __ANDROID__
+@@ -603,6 +645,7 @@
+ 		/* Samsung's Xclipse 940 compiler can fault when linking shaders with UnpackHalf2x16. */
+ 		int exact_half = !strcmp(name, "Samsung Xclipse 940");
+ 		usse_spirv_set_f16_exact_default(exact_half);
++		accuracy_gpu_default(name, exact_half);
+ 		const char *override = getenv("RECOMP_GPU_F16");
+ 		if (exact_half && (!override || !*override))
+ 			fprintf(stderr, "    gpu: exact F16 conversion enabled for Samsung Xclipse 940\n");
+--- a/runtime/gfx/usse_spirv.c
++++ b/runtime/gfx/usse_spirv.c
+@@ -269,15 +269,20 @@
+ 	for (int k = k0; k < k1; k++) { int n; vary_sem(vl, k, &n); w |= (uint32_t)n << (3 * (k - k0)); }
+ 	return w;
+ }
+-static int f16_exact_default;
++static int f16_exact_default, f16_fast_default;
+ void usse_spirv_set_f16_exact_default(int on) { f16_exact_default = on != 0; }
++void usse_spirv_set_f16_fast_default(int on) { f16_fast_default = on != 0; }
+ static int f16_mode(void) {
+ 	static int m = -1;
+ 	if (m < 0) {
+ 		const char *e = getenv("RECOMP_GPU_F16");
+ 		m = !e || !*e ? 3 : !strcmp(e, "masked") ? 1 : !strcmp(e, "native") ? 2 : 0;
+ 	}
+-	return m == 3 ? !f16_exact_default : m;
++	/* An exact driver default always wins over the optional Fast default.
++	 * Explicit authored/precise environment values still win as before.
++	 * The offline translator does not set Fast; its portable masked archive
++	 * remains guarded by vita_spv_defaults() below. */
++	return m == 3 ? (f16_exact_default ? 0 : f16_fast_default ? 2 : 1) : m;
+ }
+ static uint32_t half_to_float_spv(Spv *s, uint32_t h_u32) {
+ 	if (f16_mode()) {   /* GLSL.std.450 UnpackHalf2x16: the low half of the word, exact */
+--- a/runtime/gfx/usse_spirv.h
++++ b/runtime/gfx/usse_spirv.h
+@@ -119,6 +119,9 @@
+ void usse_spirv_set_f16_lean(int on);
+ /* Apply the GPU's default before translating shaders. RECOMP_GPU_F16 takes precedence. */
+ void usse_spirv_set_f16_exact_default(int on);
++/* Android selected-device Fast policy only. Never override an explicit
++ * title choice or exact default. Must be set before GPU translation. */
++void usse_spirv_set_f16_fast_default(int on);
+ /* canonical varyings: a vertex module writes Location k = semantic k (TEXCOORD0-9, COLOR0, COLOR1, FOG: USSE_CANON_VARY,
+  * the components its program lacks as 0, w 1), and a fragment module reads them by semantic, taking the count of components
+  * the draw's vertex program writes from UsseDrawUniforms.vfetch[2..3] (usse_spirv_vary_ncomp: 3 bits a semantic, TEXCOORD0-9

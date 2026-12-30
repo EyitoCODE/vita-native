@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="worker_auto">Automatic</string>
+    <string name="worker_serial">No helpers (caller only)</string>
+    <string name="worker_count">%1$d</string>
+    <string name="worker_sync">Synchronous</string>
+    <string name="worker_render_async">Ordered renderer only</string>
+    <string name="worker_compile_async">Compilation only</string>
+    <string name="worker_both_async">Renderer and compilation</string>
+    <string name="worker_total_title">Compute helper budget</string>
+    <string name="worker_render_title">Rendering helper limit</string>
+    <string name="worker_compile_title">Shader / pipeline build workers</string>
+    <string name="worker_async_title">Asynchronous execution</string>
+    <string name="worker_limits_help">Automatic keeps the engine and title defaults. A manual combined budget is distributed between shader/pipeline build workers and texture decode, bounds and software fallback helpers. Separate limits are ceilings, clamped to available CPU count and smaller title limits. This is not a total process thread count: guest, Android, driver, audio, indexing and the single ordered draw thread are excluded.</string>
+    <string name="worker_async_help">Ordered renderer uses one serialized draw queue; Vulkan command recording is not parallelized across arbitrary threads. Async shader compilation may delay the appearance of some objects. Synchronous compilation may cause stutter and disables async shader/pipeline warm-up. Title restrictions take priority. Changes apply on next launch.</string>
+    <string name="worker_blocked">An authored title or headless compatibility restriction prevents an asynchronous request; keeping the compatible path.</string>
+    <string name="worker_sync_warning">Synchronous shader compilation may stutter; async shader and pipeline warm-up is unavailable.</string>
+    <string name="worker_not_started">not started / disabled</string>
+    <string name="worker_plan">Requested task mode: %1$s. Compute helper budget %2$s; compile %3$s; texture decode %4$s; bounds %5$s; software fallback helpers %6$s.</string>
+    <string name="worker_actual">Started workers: compile %1$s; decode %2$s; bounds %3$s; software fallback helpers %4$s; ordered renderer %5$s. Counts exclude the caller and other native threads.</string>
+    <string name="worker_legacy_status">Actual started-worker readback requires the rebuilt native runtime. These are launch requests, not measured counts.</string>
+</resources>

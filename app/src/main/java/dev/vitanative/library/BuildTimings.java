@@ -7,7 +7,7 @@ final class BuildTimings {
     enum Phase {
         PREFLIGHT, FIRMWARE, TOOLKIT, GAME_COPY, GAME_REUSE, GAME_UPDATE, EXECUTABLES,
         GUEST_GENERATION, COMPILER_SETUP, STOCK_COMPILE_LINK, PATCH_COMPILE_LINK, PACKAGE_IMAGES, VARIANTS,
-        SHADERS, VERIFY_PUBLISH, CLEANUP
+        SHADERS, VERIFY_PUBLISH, CLEANUP, PREPARED_INPUT, PREPARED_COMPILE_LINK
     }
 
     private final long queueMs, startedAt;
@@ -96,7 +96,8 @@ final class BuildTimings {
                 : generationCache ? "hit" : "miss").append('\n');
         if (compiler == null) return report.append("Compiler breakdown: not measured\n")
                 .append("Compiler memory: not measured (QA sampling only)").toString();
-        report.append("Primary compiler breakdown (within stock compile/link):\n")
+        String compileScope = visited[Phase.PREPARED_COMPILE_LINK.ordinal()] ? "prepared" : "stock";
+        report.append("Primary compiler breakdown (within ").append(compileScope).append(" compile/link):\n")
                 .append("Object phase: ").append(compiler.objectsMs()).append("\nLinker: ").append(compiler.linkMs())
                 .append("\nMode: ").append(compiler.mode()).append("\nObject cache: ").append(compiler.cache())
                 .append("\nReused objects: ").append(compiler.hits()).append('/').append(compiler.sources())

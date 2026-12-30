@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_unknown">Unavailable</string>
+    <string name="battery_percent">%1$d%%</string>
+    <string name="battery_charging">Charging</string>
+    <string name="battery_full">Full</string>
+    <string name="battery_absent">No battery reported</string>
+    <string name="battery_not_charging">Not charging</string>
+    <string name="battery_plugged_not_charging">Plugged in, not charging</string>
+    <string name="battery_plugged_unknown">Plugged in, charge status unknown</string>
+    <string name="battery_saver_on">On</string>
+    <string name="battery_saver_off">Off</string>
+    <string name="battery_summary">Battery: %1$s (%2$s). Android battery saver: %3$s. Battery warnings do not change Vita Native performance settings.</string>
+    <string name="battery_warning_low">Battery is at %1$d%%. Consider connecting power.</string>
+    <string name="battery_warning_very_low">Battery is at %1$d%%. Save your progress and connect power.</string>
+    <string name="battery_warning_critical">Battery is at %1$d%%. Save now; the device may shut down.</string>
+    <string name="battery_policy_help">Low-battery warnings are always enabled during gameplay, even with the FPS overlay off. Vita Native no longer automatically reduces render resolution or pauses interpolation on low battery or Android battery saver. Android retains control of its own battery protections.</string>
+</resources>

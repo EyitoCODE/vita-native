@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_pause_unavailable">Automatisches Anhalten von Spiel und Spielton benötigt eine aktualisierte Laufzeit. Das Spiel läuft möglicherweise weiter.</string>
+    <string name="menu_pause_native_busy">Das native Einstellungsmenü ist noch nicht bereit. Bitte erneut versuchen.</string>
+</resources>

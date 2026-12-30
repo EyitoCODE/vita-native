@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_confirm_settings_title">Restart game to apply settings?</string>
+    <string name="session_confirm_settings_message">Your settings are saved. Restarting ends the current session. Save your progress in the game before restarting.</string>
+    <string name="session_confirm_language_title">Restart game to apply language?</string>
+    <string name="session_confirm_language_message">Your language choice is saved. Restarting ends the current session. Save your progress in the game before restarting.</string>
+    <string name="session_confirm_now">Restart Now</string>
+    <string name="session_confirm_later">Restart Later</string>
+    <string name="session_confirm_legacy">Use the Android quick menu to restart or exit with confirmation. The separate native menu in this older runtime may exit directly.</string>
+</resources>

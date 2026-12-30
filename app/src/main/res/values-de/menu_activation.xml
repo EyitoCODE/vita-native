@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_activation_title">Schnellmenü-Aktivierung</string>
+    <string name="menu_methods">Aktivierungsmethoden</string>
+    <string name="menu_back">Android-Zurück</string>
+    <string name="menu_controller">Controller-Kombination</string>
+    <string name="menu_left">Vom linken Rand nach innen wischen</string>
+    <string name="menu_right">Vom rechten Rand nach innen wischen</string>
+    <string name="menu_floating_label">Schwebende Menütaste</string>
+    <string name="menu_keyboard_method">Tastenkürzel</string>
+    <string name="menu_controller_chord">Controller-Kombination</string>
+    <string name="menu_keyboard_shortcut">Tastenkürzel-Taste</string>
+    <string name="menu_chord_first">Erste Controller-Taste auswählen</string>
+    <string name="menu_chord_second">Zweite Controller-Taste auswählen</string>
+    <string name="menu_restore_default">Standard wiederherstellen</string>
+    <string name="menu_one_method">Mindestens eine Aktivierungsmethode eingeschaltet lassen.</string>
+    <string name="menu_activation_help">Standard: Android-Zurück, Start + Select und Wischen vom linken Rand. Gewählte Controller-Tasten gleichzeitig drücken; ein Einzeldruck kann kurz verzögert werden, damit die Kombination keine ungewollte Spieleingabe sendet. Optional Menütaste, rechter Rand und F10/F11. Physische Zurück-Taste eine Sekunde halten, um das Menü im Notfall zu öffnen. Gilt beim nächsten Start.</string>
+    <string name="menu_legacy_warning">Diese Laufzeit behält ältere Start + Select / Guide-Kürzel. Ausschließliche Controller-Neubelegung und Deaktivierung benötigen einen verifizierten neuen nativen Runtime-Build; Einstellungen bleiben gespeichert.</string>
+    <string name="menu_external">Schnellmenü-Kürzel sind für gehostete Vita-Native-Spiele anpassbar, nicht für externe eigenständige Builds.</string>
+</resources>

@@ -40,7 +40,7 @@ final class SettingsValues {
     }
 
     enum AudioSlider {
-        VOLUME("volume", 0, 100), SYNC("audio_sync_trim_ms", -100, 100);
+        VOLUME("volume", 0, 100), MASTER("audio_master_volume", 0, 100), SYNC("audio_sync_trim_ms", -100, 100), SHARPEN("sharpen", 0, 100);
 
         final String key;
         final int min, max;
@@ -57,15 +57,15 @@ final class SettingsValues {
 
         int position(String value) {
             BigDecimal number = parse(value);
-            if (number == null) number = this == VOLUME ? BigDecimal.ONE : BigDecimal.ZERO;
-            if (this == VOLUME) number = number.movePointRight(2);
+            if (number == null) number = (this == VOLUME || this == MASTER) ? BigDecimal.ONE : BigDecimal.ZERO;
+            if (this != SYNC) number = number.movePointRight(2);
             return number.max(BigDecimal.valueOf(min)).min(BigDecimal.valueOf(max))
                     .setScale(0, java.math.RoundingMode.HALF_UP).intValue() - min;
         }
 
         String valueAt(int position) {
             int value = min + Math.max(0, Math.min(max - min, position));
-            return display(this == VOLUME ? BigDecimal.valueOf(value, 2) : BigDecimal.valueOf(value));
+            return display(this != SYNC ? BigDecimal.valueOf(value, 2) : BigDecimal.valueOf(value));
         }
     }
 
@@ -76,7 +76,7 @@ final class SettingsValues {
         String spacing = switch (key) {
             case "audio_sync_trim_ms" -> "10";
             case "fov", "osb_size", "stick_l_dead", "stick_r_dead" -> "0.05";
-            case "volume", "sharpen" -> "0.1";
+            case "volume", "audio_master_volume", "sharpen" -> "0.1";
             case "ssao_strength", "view_distance", "touch_cursor_speed", "gyro_sens",
                     "stick_l_sens", "stick_r_sens" -> "0.25";
             case "mouse_sens" -> "0.5";
@@ -132,11 +132,13 @@ final class SettingsValues {
         BigDecimal n = parse(value);
         if (n == null) return value;
         return switch (key) {
-            case "volume" -> n.signum() == 0 ? "Mute (0%)" : display(n.movePointRight(2)) + "%";
+            case "volume", "audio_master_volume" -> n.signum() == 0 ? "Mute (0%)" : display(n.movePointRight(2)) + "%";
             case "sharpen", "ssao_strength", "stick_l_dead", "stick_r_dead", "osb_size" ->
                     display(n.movePointRight(2)) + "%";
             case "stick_l_sens", "stick_r_sens", "mouse_sens" ->
                     (n.stripTrailingZeros().scale() <= 0 ? n.setScale(1).toPlainString() : display(n)) + "×";
+            case "texture_lod_bias" -> n.signum() == 0 ? "Original (0)"
+                    : (n.signum() > 0 ? "+" : "") + display(n) + " mip";
             case "audio_sync_trim_ms" -> n.signum() == 0 ? "No adjustment (0 ms)"
                     : (n.signum() > 0 ? "+" : "") + display(n) + " ms";
             default -> display(n) + "×";

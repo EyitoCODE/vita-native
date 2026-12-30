@@ -4,4 +4,8 @@
         <item name="android:windowEnterAnimation">@anim/vita_drawer_enter</item>
         <item name="android:windowExitAnimation">@anim/vita_drawer_exit</item>
     </style>
+    <style name="VitaDrawerAnimationLeft">
+        <item name="android:windowEnterAnimation">@anim/vita_drawer_left_enter</item>
+        <item name="android:windowExitAnimation">@anim/vita_drawer_left_exit</item>
+    </style>
 </resources>

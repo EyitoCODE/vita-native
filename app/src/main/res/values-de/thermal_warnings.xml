@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="thermal_none">Keine gemeldet</string>
+    <string name="thermal_light">Leicht</string>
+    <string name="thermal_moderate">Moderat</string>
+    <string name="thermal_severe">Stark</string>
+    <string name="thermal_critical">Kritisch</string>
+    <string name="thermal_emergency">Notfall</string>
+    <string name="thermal_shutdown">Abschaltung bevorstehend</string>
+    <string name="thermal_unknown">Nicht verfügbar</string>
+    <string name="thermal_battery_value">%1$.1f °C</string>
+    <string name="thermal_summary">Android-Thermalstatus: %1$s. Akkutemperatur: %2$s. Hitzewarnungen ändern keine Leistungseinstellungen. Android-Thermalschutz bleibt aktiv.</string>
+    <string name="thermal_warning_moderate">Android meldet moderate Wärmebelastung. Eine Abkühlpause erwägen.</string>
+    <string name="thermal_warning_severe">Android meldet starke Wärmebelastung. Spielstand speichern und Gerät abkühlen lassen.</string>
+    <string name="thermal_warning_critical">Android meldet kritische Hitze. Spiel beenden und Gerät abkühlen lassen.</string>
+    <string name="thermal_warning_battery_warm">Akkusensor meldet %1$.1f °C. Eine Abkühlpause erwägen.</string>
+    <string name="thermal_warning_battery_hot">Akkusensor meldet %1$.1f °C. Spielstand speichern, pausieren und Gerät abkühlen lassen.</string>
+    <string name="thermal_policy_help">Hitzewarnungen bleiben auch ohne FPS-Anzeige aktiv. Sie ändern keine Leistungseinstellungen; Android verwaltet seinen Thermalschutz. Die Akkutemperatur ist keine CPU- oder GPU-Temperatur.</string>
+    <string name="thermal_battery_label">Akkutemperatur</string>
+</resources>

@@ -42,6 +42,37 @@ public final class BuildQueueRecoveryTest {
                     BuildQueueRecovery.Stage.WAITING);
             after.put(next);
             require(new BuildQueueRecovery(dir).entries().contains(next));
+            var prepared = new BuildQueueRecovery.Entry("PCSE00004", BuildQueueRecovery.Kind.PREPARED,
+                    BuildQueueRecovery.Stage.WAITING);
+            after.put(prepared);
+            require(new BuildQueueRecovery(dir).entries().contains(prepared));
+            var reviewed = new BuildQueueRecovery.Entry(prepared.title(), prepared.kind(), prepared.stage(), null, "01.02");
+            after.put(reviewed);
+            after.waitingOrder(java.util.List.of(reviewed.title(), next.title()));
+            var restored = new BuildQueueRecovery(dir).entries();
+            require(restored.indexOf(reviewed) >= 0 && restored.indexOf(reviewed) < restored.indexOf(next));
+            require(!restored.contains(prepared));
+            after.putAll(java.util.List.of(next, reviewed));
+            restored = after.entries();
+            require(restored.indexOf(next) >= 0 && restored.indexOf(next) < restored.indexOf(reviewed));
+            String token = "aaaaaaaa-1111-2222-3333-444444444444";
+            var active = new BuildQueueRecovery.Entry(next.title(), BuildQueueRecovery.Kind.PREPARED,
+                    BuildQueueRecovery.Stage.ACTIVE, token, "01.02");
+            var interrupted = new BuildAttempt(token, 1, 1, 6, BuildAttempt.Outcome.INTERRUPTED,
+                    BuildFeedback.Cause.INTERRUPTED, 0);
+            require(active.interruptedStage(interrupted).equals(BuildFeedback.stageName(6)));
+            require(reviewed.interruptedStage(interrupted).isEmpty());
+            require(active.interruptedStage(interrupted.finish(BuildAttempt.Outcome.SUCCESS,
+                    BuildFeedback.Cause.UNKNOWN, 0)).isEmpty());
+            require(active.interruptedStage(new BuildAttempt("bbbbbbbb-1111-2222-3333-444444444444", 1, 1, 6,
+                    interrupted.outcome(), interrupted.cause(), 0)).isEmpty());
+            after.remove(prepared);
+            require(after.entries().contains(reviewed));
+            try {
+                new BuildQueueRecovery.Entry(prepared.title(), prepared.kind(), prepared.stage(), null, "../01");
+                throw new AssertionError("Invalid edition");
+            } catch (IllegalArgumentException expected) { }
+
             require(!Files.exists(dir.resolve("build-queue-review-v1.pending")));
         } finally {
             if (child.isAlive()) {
@@ -59,6 +90,39 @@ public final class BuildQueueRecoveryTest {
             hangAfterStaging(java.nio.file.Path.of(args[1]), args[2]);
             return;
         }
+        var queue = new PendingBuildQueue<String>();
+        queue.put("A", "first");
+        Object first = queue.handle("A");
+        queue.put("A", "replacement");
+        queue.put("B", "other");
+        require(!queue.moveReviewed("A", first, false) && queue.removeReviewed("A", first) == null);
+        Object replacement = queue.handle("A");
+        require(queue.moveReviewed("A", replacement, false) && queue.peek().equals("other"));
+        require(queue.removeFirst(queue.peek()) && queue.handle("B") == null);
+        require("replacement".equals(queue.removeReviewed("A", replacement)) && queue.handle("A") == null);
+        String pkgId = "PCSA00011", revision = "01.00";
+        var original = new PreparedPlay.Edition(pkgId, revision, 123L, "a".repeat(64));
+        var changed = new PreparedPlay.Edition(pkgId, revision, 124L, "a".repeat(64));
+        var buildPlan = new BuildQueueRecovery.Plan("aaaaaaaa-1111-2222-3333-444444444444", "b".repeat(64), 1, 1, false, true);
+        var pending = new BuildQueueRecovery.Entry(pkgId, BuildQueueRecovery.Kind.PREPARED,
+                BuildQueueRecovery.Stage.WAITING, null, revision, buildPlan);
+        require(pending.packageTarget(pkgId, revision, original, original, false, false, false, false));
+        require(!pending.packageTarget("PCSB00011", revision, original, original, false, false, false, false));
+        require(!pending.packageTarget(pkgId, "01.01", original, original, false, false, false, false));
+        require(!pending.packageTarget(pkgId, revision, original, changed, false, false, false, false));
+        require(!pending.packageTarget(pkgId, revision, original, null, true, false, false, false));
+        require(!pending.packageTarget(pkgId, revision, null, null, true, false, false, false));
+        require(!pending.packageTarget(pkgId, revision, original, original, false, true, false, false));
+        require(!pending.packageTarget(pkgId, revision, original, original, false, false, true, false));
+        require(!pending.packageTarget(pkgId, revision, original, original, false, false, false, true));
+        var freshPlan = new BuildQueueRecovery.Plan(buildPlan.id(), buildPlan.source(), 1, 1, false, false);
+        var pendingFresh = new BuildQueueRecovery.Entry(pkgId, BuildQueueRecovery.Kind.PREPARED,
+                BuildQueueRecovery.Stage.WAITING, null, revision, freshPlan);
+        require(pendingFresh.packageTarget(pkgId, revision, null, null, true, false, false, false));
+        require(!pendingFresh.packageTarget(pkgId, revision, null, original, false, false, false, false));
+        require(!pendingFresh.packageTarget(pkgId, revision, original, original, false, false, false, false));
+        require(!new BuildQueueRecovery.Entry(pkgId, BuildQueueRecovery.Kind.PREPARED, BuildQueueRecovery.Stage.WAITING,
+                null, revision).packageTarget(pkgId, revision, null, null, true, false, false, false));
         killedWriterIsReviewOnly("fresh");
         killedWriterIsReviewOnly("committed");
         int start = 23 * 60, end = 7 * 60;
@@ -111,6 +175,29 @@ public final class BuildQueueRecoveryTest {
             require(recovered.subList(1, 64).equals(batch.subList(7, 70)));
             store.putAll(java.util.List.of());
             require(store.entries().equals(recovered));
+            for (var e : recovered) store.remove(e);
+            var full = java.util.stream.IntStream.range(0, 64).mapToObj(i ->
+                    new BuildQueueRecovery.Entry("PCSB" + String.format(java.util.Locale.ROOT, "%05d", i),
+                            BuildQueueRecovery.Kind.PREPARED, BuildQueueRecovery.Stage.ACTIVE,
+                            java.util.UUID.randomUUID().toString(), "1234.56")).toList();
+            store.putAll(full);
+            require(new BuildQueueRecovery(dir).entries().equals(full));
+            var scoped = full.stream().map(e -> new BuildQueueRecovery.Entry(e.title(), e.kind(), e.stage(),
+                    e.attemptToken(), e.revision(), new BuildQueueRecovery.Plan(java.util.UUID.randomUUID().toString(),
+                    "a".repeat(64), 2, 3, true, false, java.util.UUID.randomUUID().toString()))).toList();
+            store.putAll(scoped);
+            require(new BuildQueueRecovery(dir).entries().equals(scoped));
+            var firstJob = scoped.get(0);
+            var old = new BuildQueueRecovery.Entry(firstJob.title(), firstJob.kind(), BuildQueueRecovery.Stage.WAITING,
+                    null, firstJob.revision(), firstJob.plan());
+            var newer = new BuildQueueRecovery.Entry(old.title(), old.kind(), old.stage(), null, old.revision(),
+                    new BuildQueueRecovery.Plan(java.util.UUID.randomUUID().toString(), old.plan().source(), 2, 3, true, false));
+            store.put(old);
+            store.put(newer);
+            store.remove(old);
+            require(store.entries().contains(newer) && !store.entries().contains(old));
+            Files.writeString(file, "1\n" + newer.encode() + "/invalid\n");
+            require(store.entries().isEmpty());
         } finally { Files.deleteIfExists(staged); Files.deleteIfExists(file); Files.delete(dir); }
         System.out.println("Build queue recovery tests passed.");
     }
