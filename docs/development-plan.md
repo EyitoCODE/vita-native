@@ -1,6 +1,6 @@
 # Vita Native development and release plan
 
-> These development notes describe an earlier interface. For the v0.15.29 preview, see the [player guides](guides/README.md).
+> These development notes describe an earlier interface. For v0.15.29, see the [player guides](guides/README.md).
 
 ## Phase 1 implementation awaiting release testing
 

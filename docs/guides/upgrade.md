@@ -1,9 +1,9 @@
-# Prepare to upgrade Vita Native from v0.12.0 to v0.15.29
+# Upgrade Vita Native from v0.12.0 to v0.15.29
 
 > [!NOTE]
-> **v0.15.29 is still in testing. There is no public APK yet.** If you are installing today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+> Check [GitHub Releases](https://github.com/EyitoCODE/vita-native/releases/latest) for the signed update. If you still use v0.12.0, consult its [historical guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
-You can back up your saves now. Wait for the signed release before updating. **Do not uninstall Vita Native or clear its storage.** A [local test](../../CHANGELOG.md) went directly from v0.12.0 to build 119 without intermediate versions. The signed build 122 candidate has no on-device upgrade test result.
+Back up your saves before installing the signed update. **Do not uninstall Vita Native or clear its storage.** A [local test](../../CHANGELOG.md) went directly from v0.12.0 to build 119 without intermediate versions. The signed build 122 has no on-device upgrade test result.
 
 ## 1. Save, exit, and export
 
@@ -13,7 +13,7 @@ Save inside each game you want to keep, then exit to the library. Open that game
 
 ## 2. Install over your current copy
 
-Once v0.15.29 is published, check the version on the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest) and download the signed APK under **Assets**. Don't select **Source code**, a debug APK, or a ZIP. Open the APK and accept Android's **update** prompt. Cancel if it appears to be installing a separate copy instead.
+Check that the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest) lists v0.15.29, then download its signed APK under **Assets**. Do not select **Source code**, a debug APK, or a ZIP. Open the APK and accept Android's **update** prompt. Cancel if it appears to be installing a separate copy instead.
 
 ## 3. Check the same profile before changing anything
 

@@ -2,7 +2,7 @@
 
 **Vita Native v0.15.0 · Android**
 
-> **Archived walkthrough.** These controls and screenshots belong to the earlier v0.15.0 test build on a Retroid Pocket 6. For the v0.15.29 preview, see [Choose a game source](../first-build.md).
+> **Archived walkthrough.** These controls and screenshots belong to the earlier v0.15.0 test build on a Retroid Pocket 6. For the v0.15.29 guide, see [Choose a game source](../first-build.md).
 
 Before you start, make sure you have the Vita Native build with on-device building, your own files for a supported title, and enough internal storage for the compiler plus space for your game data. Check the [current-release guides](../README.md) if you need to set up or update your app.
 

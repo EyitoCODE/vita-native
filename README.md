@@ -32,20 +32,20 @@ Vita Native uses [Project Nativ](https://github.com/TheLostPantheon/nativ) to re
 
 ## Get started
 
-**[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** · [v0.12.0 release notes](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) · [v0.12.0 player guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md)
+**[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** · [Player guides](docs/guides/README.md) · [Changelog](CHANGELOG.md)
 
-**v0.12.0 is the current public release.** Start with an ARM64 Android device running Android 13 or later.
+These instructions describe **v0.15.29 — New Year Update**. Check that GitHub Releases lists the version you want; if you have v0.12.0, use its [historical player guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md). Start with an ARM64 Android device running Android 13 or later.
 
-1. Under **Assets**, choose **vita-native-0.12.0.apk**. Open it on Android and confirm installation.
+1. Under **Assets**, choose the signed APK for the version shown (for v0.15.29, `vita-native-0.15.29.apk`). Open it on Android and confirm installation.
 2. Choose private storage or link a supported game folder. Open **Firmware setup** to prepare the official PS Vita 3.74 update if the game needs it.
-3. Select a supported extracted game or ZIP, review the title and build it on your device. Keep the original files.
+3. Tap **Add game** and review a compatible local PKG, archive or extracted folder. Confirm the matching title ID, region and revision, then queue a build. Keep the original files.
 
 > [!IMPORTANT]
-> **Updating an existing installation?** Export each game's saves to a ZIP outside the app before updating. Install over your existing copy. Uninstalling or clearing storage can erase private data. [Prepare for the next update](docs/guides/upgrade.md).
+> **Updating an existing installation?** Export each game's saves to a ZIP outside the app before updating. Install over your existing copy. Uninstalling or clearing storage can erase private data. [Upgrade guide](docs/guides/upgrade.md).
 
-### Preview the New Year Update
+### New Year Update — v0.15.29
 
-**v0.15.29 is unreleased.** The [player guides](docs/guides/README.md) preview the candidate. The public source checkout now tracks the reviewable v0.15.29 (build 122) app, test and tool sources. It is not yet a standalone production APK build recipe. The release notes and [changelog](CHANGELOG.md) distinguish what was checked on each build.
+The [player guides](docs/guides/README.md) cover v0.15.29. The public source checkout includes the reviewable app, tests and portable tools for build 122; it does not independently reproduce the complete production APK. The [changelog](CHANGELOG.md) distinguishes the actual checks on each build.
 
 <details>
 <summary>Build the public development version from source</summary>
@@ -58,13 +58,13 @@ python tools/build_debug.py --jdk "/path/to/jdk" --platform "/path/to/android-35
 adb install build/vita-native-debug.apk
 ```
 
-That build includes the library, setup, and support for compatible standalone ports. To compile games directly on the handheld, assemble the builder-enabled APK using the [on-device build guide](docs/building.md#build-on-the-handheld). It requires a shared native runtime and ARM64 build toolkit.
+That plain-launcher development build includes the library, setup and support for compatible standalone ports. It does not assemble the full production builder; see the [build guide](docs/building.md#build-on-the-handheld) for historical tooling and the additional matching inputs required.
 
 </details>
 
 ## What you can do
 
-The v0.15.29 preview includes these changes.
+Vita Native v0.15.29 includes these features.
 
 - **Find and resume a game.** Search by name or title ID, filter by region, switch between six layouts or pick up the last ready game with **Continue**.
 - **[Build on Android](docs/guides/first-build.md).** Review a supported folder, ZIP, VPK or compatible local PKG and its matching inputs. Follow the title, artwork and progress in **Build Queue**. Start with one compiler worker. Higher counts can use more memory, increase heat and cause failed builds.
@@ -73,7 +73,7 @@ The v0.15.29 preview includes these changes.
 
 ## Screenshots
 
-These are cropped Galaxy Tab S9 screenshots from the **v0.15.29 preview**. Build 121 shows the library toolbar and **Continue**. Build 120 shows how to choose a source and open the in-game menu.
+These cropped Galaxy Tab S9 screenshots show the interface on local builds 120 and 121. Build 121 shows the library toolbar and **Continue**. Build 120 shows how to choose a source and open the in-game menu. They are not screenshots of build 122.
 
 ![Build 121 library toolbar with Add game, search, layout controls and Continue](docs/guides/assets/preview-0.15.29/library-121.png)
 
@@ -85,14 +85,14 @@ See [firmware setup](docs/guides/setup-and-firmware.md), the [PKG review](docs/g
 
 ## Compatibility
 
-**Android 13+ on ARM64 is recommended.** The candidate's installation minimum is Android 11 (API 30). Android 11/12 and broad Mali GPU support remain unverified.
+**Android 13+ on ARM64 is recommended.** The installation minimum for v0.15.29 is Android 11 (API 30). Android 11/12 and broad Mali GPU support remain unverified.
 
 | Device check | What worked |
 | --- | --- |
 | Muramasa Rebirth (PCSE00240) | An in-place update from public v0.12.0 to local build 119, a reviewed rebuild and loading an existing save. |
 | Gravity Rush (US, PCSA00011) | Local build 120 installed a matching PKG, compiled the game, reached a 3D scene and exited normally. Build 121 launched the same eligible build after the older-build warning. |
 
-The European Gravity Rush edition, other games and full playthroughs need separate evidence. Signed candidate **build 122** passed static package and compiler checks. No device upgrade or gameplay test was run on 122.
+The European Gravity Rush edition, other games and full playthroughs need separate evidence. Signed **build 122** passed static package and compiler checks. No device upgrade or gameplay test was run on 122.
 
 [Compatibility evidence](docs/compatibility/README.md) · [Known limitations](docs/guides/known-limitations.md) · [Regional patch support](patches/SUPPORT.md) · [Troubleshooting](docs/guides/troubleshooting.md) · [FAQ](docs/guides/faq.md)
 

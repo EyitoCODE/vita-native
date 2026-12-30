@@ -1,15 +1,15 @@
 # Vita Native player guides
 
-**Installing today?** [Download v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and follow the [instructions for the current public APK](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
+**[Download the signed APK](https://github.com/EyitoCODE/vita-native/releases/latest)** · [Historical v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md)
 
-The guides below preview the **unreleased [v0.15.29 New Year Update](../../CHANGELOG.md)**. The screenshots show actual local builds 120 and 121 on a Galaxy Tab S9. Build 122 has no on-device test results.
+These guides cover the **[v0.15.29 New Year Update](../../CHANGELOG.md)**. Match your installed version to the guides. The screenshots show actual local builds 120 and 121 on a Galaxy Tab S9. Build 122 has no on-device test results.
 
 ![Build 121 library showing the toolbar and Continue card](assets/preview-0.15.29/library-121.png)
 
 ## Start here
 
 - [New install: device requirements, folders, and firmware](setup-and-firmware.md)
-- [Prepare for v0.15.29, back up saves and review older builds](upgrade.md)
+- [Upgrade to v0.15.29, back up saves and review older builds](upgrade.md)
 - [Build and play your first game](first-build.md)
 - [Storage, SD cards, and clearing temporary files](storage.md)
 

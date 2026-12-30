@@ -1,6 +1,6 @@
 # Report a problem without sharing private files
 
-Start with the [v0.12.0 troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/troubleshooting.md) for the public APK or [candidate troubleshooting](troubleshooting.md) for the unreleased v0.15.29 build.
+Start with [v0.15.29 troubleshooting](troubleshooting.md), or the [historical v0.12.0 troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/troubleshooting.md) if that is your installed version.
 
 For a repeatable bug, use **Report compatibility** where available or search [GitHub Issues](https://github.com/EyitoCODE/vita-native/issues) before [opening the bug-report form](https://github.com/EyitoCODE/vita-native/issues/new?template=bug_report.yml). For setup questions, the [official community Discord](https://discord.gg/zcxVEgkZR) has a **#build-help** forum.
 

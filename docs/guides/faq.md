@@ -1,6 +1,6 @@
 # Vita Native FAQ
 
-The [v0.12.0 player guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) cover the current public APK. The answers below cover the **unreleased v0.15.29 candidate**. Menu names may differ in older builds.
+These answers cover **v0.15.29**. Menu names may differ in older builds; see the [historical v0.12.0 player guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
 For errors, start with [Troubleshooting](troubleshooting.md). See [Known limitations](known-limitations.md) for device and game coverage.
 
@@ -8,7 +8,7 @@ For errors, start with [Troubleshooting](troubleshooting.md). See [Known limitat
 
 **Is Vita Native an emulator, and do I need a PC?** Vita Native recompiles supported PS Vita games for Android. You can prepare firmware and build games on the device. Bring your own compatible game files and follow [setup and firmware](setup-and-firmware.md).
 
-**Will Android 11/12, Mali, or my ARM64 phone work?** Start with ARM64 Android 13 or later and the system GPU driver. The candidate's installation minimum is Android 11. Coverage for Android 11/12 and Mali GPUs is limited.
+**Will Android 11/12, Mali, or my ARM64 phone work?** Start with ARM64 Android 13 or later and the system GPU driver. The installation minimum is Android 11. Coverage for Android 11/12 and Mali GPUs is limited.
 
 **Why can't I choose the root of a drive or Download in the picker?** Android limits access to some folders. Choose a dedicated subfolder you can open. You can use private internal storage without granting **All files access**.
 
@@ -16,9 +16,9 @@ For errors, start with [Troubleshooting](troubleshooting.md). See [Known limitat
 
 **Can I link my Vita3K folder and play everything immediately?** Linking a Vita3K or Vita3K Plus folder lets you review eligible, already readable game files. Each game still needs a supported edition and a compatible executable. Check the title ID, region and revision before building.
 
-**Can I install a PKG?** The v0.15.29 preview includes a [local base-game PKG review](first-build.md#installing-a-compatible-pkg). Use the matching license for that edition. The US Gravity Rush check (PCSA00011) does not verify the European edition or other packages.
+**Can I install a PKG?** Vita Native v0.15.29 includes a [local base-game PKG review](first-build.md#installing-a-compatible-pkg). Use the matching license for that edition. The US Gravity Rush check (PCSA00011) does not verify the European edition or other packages.
 
-**Why is the game missing or why do I see a letter instead of art?** Clear the library filters and check access to the source folder. A game can still be present if its artwork is missing. The build queue uses the Vita Native logo when artwork is unavailable.
+**Why is the game missing or why is its artwork unavailable?** Clear the library filters and check access to the source folder. A game can still be present if its artwork is missing. The build queue uses the Vita Native logo when artwork is unavailable.
 
 **Do I need to download firmware for every game?** Prepare supported firmware once and wait for verification. Vita Native reuses it. See [firmware setup](setup-and-firmware.md#4-prepare-firmware-once-on-the-android-device).
 
@@ -46,6 +46,6 @@ For errors, start with [Troubleshooting](troubleshooting.md). See [Known limitat
 
 **Why does my patched launch look like it lost progress?** Where **Patched Play** is available, check which variant and profile you launched. Stock and patched saves can be separate. Verify both before restoring anything.
 
-**Do I have to uninstall or rebuild after updating?** [Back up your saves](upgrade.md) and keep the original game files. Once the update is published, install it over your current copy. The app won't rebuild games automatically. An eligible game may offer **Play older build** after a warning. Other games require a reviewed rebuild from the matching source.
+**Do I have to uninstall or rebuild after updating?** [Back up your saves](upgrade.md) and keep the original game files. Install the signed update over your current copy. The app won't rebuild games automatically. An eligible game may offer **Play older build** after a warning. Other games require a reviewed rebuild from the matching source.
 
 **Which logs should I send?** Include the stage, the exact message and a short redacted excerpt if needed. Never share games, firmware, keys, licenses or saves. See [the bug report guide](report-a-problem.md).

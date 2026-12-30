@@ -1,6 +1,6 @@
 # Release handoff and recovery
 
-Use this runbook only for separately authorized work. The [public v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) (code 19) is the upgrade baseline. The v0.15.29 candidate (code 122) remains unpublished. Its device and in-place upgrade paths are untested. Keep live updater evidence separate from installation checks.
+Use this runbook only for separately authorized work. The [v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) (code 19) is the historical upgrade baseline. The signed v0.15.29 APK (code 122) passed static and compiler checks; its device and in-place upgrade paths are untested. Keep live updater evidence separate from installation checks.
 
 See the [player upgrade guide](guides/upgrade.md) for backup and rebuild decisions and [TESTING.md](../TESTING.md) for the scope of the checks. The packaging instructions in [Releasing Vita Native](releasing.md) describe the earlier v0.15.0 public source preview.
 

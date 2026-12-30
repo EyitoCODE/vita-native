@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.15.29 — New Year Update (unreleased)
+## 0.15.29 — New Year Update
 
-[v0.12.0](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) remains the public download. The signed v0.15.29 candidate (build 122) is still under review. The public tree now includes the reviewable v0.15.29 (build 122) source update; production APK reproduction still requires additional matching inputs. See the [illustrated player guides](docs/guides/README.md).
+Vita Native v0.15.29 (build 122) brings together the redesigned library, prepared runtime and safer on-device build workflow. See the [illustrated player guides](docs/guides/README.md) and [GitHub Releases](https://github.com/EyitoCODE/vita-native/releases/latest) for available signed downloads. Production APK reproduction requires additional matching inputs.
 
 - Choose from six library layouts, find games with search and filters, and return to the last game from the compact Continue card.
 - Adjust per-game settings in the two-pane Quick Settings menu. Resolution labels now show the pixel dimensions, such as 1920×1088 at 2×.
@@ -22,13 +22,13 @@ These checks covered the listed steps on a Galaxy Tab S9. They do not establish 
 
 ### Build 122 verification
 
-The signed candidate passed static package, signature and compiler cross-checks. There was no on-device upgrade or gameplay test on build 122. The physical observations above belong to builds 119–121. [See the evidence by game and build](docs/compatibility/README.md).
+The signed build passed static package, signature and compiler cross-checks. There was no on-device upgrade or gameplay test on build 122. The physical observations above belong to builds 119–121. [See the evidence by game and build](docs/compatibility/README.md).
 
-## 0.15.0 (unreleased)
+## 0.15.0 (historical development milestone)
 
-> This historical section describes an earlier development version. For current controls and layouts, use the [v0.15.29 preview guides](docs/guides/README.md).
+> This historical section describes an earlier development version. For current controls and layouts, use the [v0.15.29 player guides](docs/guides/README.md).
 
-Changes since the [public v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. The [v0.12.0 APK](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) is still the public download. See the [upgrade guide](docs/guides/upgrade.md) for the planned update.
+Changes since the [v0.12.0 release](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0). v0.13.0 and v0.14.0 were development milestones and were not published as separate releases. See the [upgrade guide](docs/guides/upgrade.md) for v0.15.29.
 
 Highlights: a redesigned library, Build All and live queue, Quick Settings with Save, safer storage and save tools, trophies, and exact-edition patch support.
 

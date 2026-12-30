@@ -1,6 +1,6 @@
 # Settings cleanup
 
-> These development notes describe an earlier interface. For the v0.15.29 preview, see the [settings and controls](guides/playing-and-settings.md).
+> These development notes describe an earlier interface. For v0.15.29, see the [settings and controls](guides/playing-and-settings.md).
 
 Launcher audit: Library and storage actions, Game and Audio, Graphics, Controls (navigation, touch, sticks, motion, controller and keyboard/mouse bindings), Display, Profiles, App, Help, Developer, and About. Numeric free-text controls were limited to the 16 schema-backed knobs and the two graphics dimension fields. The in-game runtime already offers sliders for numeric controls; user-facing profile names, search and report notes remain text. Storage, firmware, updates, diagnostics and input-mapping controls are retained.
 

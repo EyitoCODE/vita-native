@@ -1,6 +1,6 @@
 # Troubleshoot Vita Native by stage
 
-For the current public APK, use the [v0.12.0 troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/troubleshooting.md). The steps below cover the **unreleased v0.15.29 candidate**. Some options vary by version.
+The steps below cover **v0.15.29**. Some options vary by version. For v0.12.0, use the [historical troubleshooting guide](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/troubleshooting.md).
 
 Start with the first step that failed.
 

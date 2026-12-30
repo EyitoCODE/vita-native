@@ -1,6 +1,6 @@
 # Library and controller setup
 
-> These development notes describe an earlier interface. For the v0.15.29 preview, see the [controller and Quick menu guide](guides/playing-and-settings.md).
+> These development notes describe an earlier interface. For v0.15.29, see the [controller and Quick menu guide](guides/playing-and-settings.md).
 
 ## External launchers
 

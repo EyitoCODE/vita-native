@@ -1,6 +1,6 @@
 # Known limitations
 
-The [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md) cover the public APK. **v0.15.29 is an unreleased candidate.** See the [compatibility evidence table](../compatibility/README.md) for test conditions and player reports.
+These limitations apply to **v0.15.29**. See the [compatibility evidence table](../compatibility/README.md) for test conditions and player reports. Earlier versions have separate [historical guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
 The [local device checks](../../CHANGELOG.md) covered a direct upgrade from v0.12.0 to build 119, a reviewed rebuild of Muramasa Rebirth (PCSE00240) and loading an existing save. Build 120 installed US Gravity Rush (PCSA00011) from a compatible PKG, built it and reached a 3D scene. After an in-place update to 121, the same game build launched through **Play older build** and exited normally.
 
@@ -8,7 +8,7 @@ These checks do not cover the European edition, other titles or full playthrough
 
 | Area | What to expect |
 | --- | --- |
-| Android and GPUs | Start with ARM64 Android 13 or newer and the system GPU driver. The candidate can install from Android 11. Android 11/12 and broad Mali compatibility remain unverified. |
+| Android and GPUs | Start with ARM64 Android 13 or newer and the system GPU driver. The installation minimum is Android 11 (API 30). Android 11/12 and broad Mali compatibility remain unverified. |
 | Games and inputs | Check the title ID, region and revision. Linked Vita3K folders can expose eligible files for review. A library entry alone cannot establish whether the game will build or launch. Follow the [input checklist](first-build.md). |
 | Upgrades | Some older compiled games require a reviewed rebuild. [Back up your saves](upgrade.md) and keep the original matching game files. |
 | Compiler workers | Start with one worker. CPU and available memory can limit the selected count. Thermal behavior and speed at high worker counts remain untested on large games on a physical device. |

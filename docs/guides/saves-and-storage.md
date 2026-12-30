@@ -1,6 +1,6 @@
 # Back up, import, and transfer saves
 
-**v0.15.29 preview** · [Guides for the current v0.12.0 release](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md)
+**v0.15.29** · [Historical v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md)
 
 ## Back up before making changes
 

@@ -1,6 +1,6 @@
 # Release dependency sources
 
-> **Version scope** — This index describes the v0.15.0 public source preview. The [v0.15.29 candidate](guides/README.md) uses [FFmpeg 7.1.1](https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz). Its firmware and compatible PKG tools require separate source and notice checks. The candidate remains unpublished.
+> **Version scope** — This historical index describes the v0.15.0 source preview. The v0.15.29 runtime uses [FFmpeg 7.1.1](https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz). Its firmware and compatible PKG tools have separate source and notice requirements. The matching runtime source, component notices and partial application source materials accompany the APK; complete corresponding source and standalone production packaging inputs are not established by this index.
 
 Vita Native's source code is [GPL-2.0-or-later](../LICENSE). Dependencies retain their original licenses. The builder APK carries third-party license texts in `assets/licenses` and additional component notices in `assets/builder.zip`.
 

@@ -1,6 +1,6 @@
 # v0.15 library presentation
 
-The [v0.15.29 preview](guides/README.md) puts **Add game**, search, filters, layouts, the queue and settings in the library toolbar. Depending on the screen width, **Add game** may appear as a plus sign. Search by name or title ID and check the region when two editions share a title. Switch between six layouts without losing your filter.
+The [v0.15.29 library](guides/README.md) puts **Add game**, search, filters, layouts, the queue and settings in the library toolbar. Depending on the screen width, **Add game** may appear as a plus sign. Search by name or title ID and check the region when two editions share a title. Switch between six layouts without losing your filter.
 
 ![Library toolbar and Continue card on local build 121](guides/assets/preview-0.15.29/library-121.png)
 

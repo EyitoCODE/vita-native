@@ -1,13 +1,13 @@
 # Install and set up Vita Native
 
 > [!NOTE]
-> **v0.15.29 is in testing.** For an installation today, use the [v0.12.0 download](https://github.com/EyitoCODE/vita-native/releases/tag/v0.12.0) and [v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md). The steps below preview the upcoming setup.
+> These steps describe **v0.15.29**. Match your version on the [official release page](https://github.com/EyitoCODE/vita-native/releases/latest). For an earlier installation, consult the [historical v0.12.0 guides](https://github.com/EyitoCODE/vita-native/blob/899798ac2f939fac398fe6934668a13e02a48d7e/docs/guides/README.md).
 
 Start with an **ARM64 device running Android 13 or later**. The installation minimum is Android 11 (API 30). Compatibility on Android 11 and 12 remains unverified. Keep internal storage free for the compiler and active saves.
 
 ## 1. Install the signed APK
 
-Check the version on the [official GitHub release page](https://github.com/EyitoCODE/vita-native/releases/latest). Under **Assets**, choose the signed APK for that release. For v0.12.0, the file is **vita-native-0.12.0.apk**. Open the APK on your device and confirm the Android installer prompt.
+Check the version on the [official GitHub release page](https://github.com/EyitoCODE/vita-native/releases/latest). Under **Assets**, choose the signed APK for that version, `vita-native-0.15.29.apk` for v0.15.29. Open it on your device and confirm the Android installer prompt.
 
 Already have Vita Native? [Export your saves](saves-and-storage.md) and follow the [upgrade guide](upgrade.md). Install over the existing copy without clearing storage. If Android refuses the update, see [installation checks](troubleshooting.md#1-android-wont-install-or-update).
 
