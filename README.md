@@ -73,9 +73,11 @@ Vita Native v0.15.29 includes these features.
 
 ## Screenshots
 
-These cropped Galaxy Tab S9 screenshots show the interface on local builds 120 and 121. Build 121 shows the library toolbar and **Continue**. Build 120 shows how to choose a source and open the in-game menu. They are not screenshots of build 122.
+![Vita Native library on a Retroid Pocket 6 with a grid of games and a Continue card for Gravity Rush](docs/screenshots/library-rp6.png)
 
-![Build 121 library toolbar with Add game, search, layout controls and Continue](docs/guides/assets/preview-0.15.29/library-121.png)
+**Retroid Pocket 6** · Use **Continue** to jump back into the last game you played.
+
+The two previews below show the game source picker and quick menu on a Galaxy Tab S9 (local build 120).
 
 | [Add a game · build 120](docs/guides/first-build.md) | [Quick menu · build 120](docs/guides/playing-and-settings.md) |
 | --- | --- |
